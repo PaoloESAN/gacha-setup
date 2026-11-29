@@ -194,6 +194,14 @@ def _is_color_wheel(obj_or_mat) -> bool:
     return "colorwheel" in name_low or "color-wheel" in name_low or "color_wheel" in name_low
 
 
+def _ensure_channel_packed(image):
+    if image is not None and getattr(image, "alpha_mode", None) != 'CHANNEL_PACKED':
+        try:
+            image.alpha_mode = 'CHANNEL_PACKED'
+        except Exception:
+            pass
+
+
 def _ensure_low_material_setup(low_mat, src_mat):
     """Wires the diffuse into an Emission shader straight into Material Output Surface
     (flat unlit passthrough, fully compatible with classic EEVEE and Goo Engine).
@@ -263,6 +271,11 @@ def _ensure_low_material_setup(low_mat, src_mat):
                 if not any(l.from_socket == out_socket for l in color_in.links):
                     tree.links.new(out_socket, color_in)
 
+        if low_pt.node_tree:
+            for n in low_pt.node_tree.nodes:
+                if n.type == 'TEX_IMAGE' and getattr(n, "image", None):
+                    _ensure_channel_packed(n.image)
+
         if "Vector" in low_pt.inputs and not low_pt.inputs["Vector"].links:
             uv_lerp_src = src_mat.node_tree.nodes.get("UV Lerp") if (src_mat and src_mat.node_tree) else None
             if uv_lerp_src and uv_lerp_src.node_tree:
@@ -303,7 +316,11 @@ def _ensure_low_material_setup(low_mat, src_mat):
         tex_node = tree.nodes.new("ShaderNodeTexImage")
         tex_node.name = 'Low_Diffuse'
     if tex_node is not None and diff_img is not None:
+        _ensure_channel_packed(diff_img)
         tex_node.image = diff_img
+    for n in tree.nodes:
+        if n.type == 'TEX_IMAGE' and getattr(n, "image", None):
+            _ensure_channel_packed(n.image)
 
     color_in = emission.inputs.get("Color")
     if color_in:
