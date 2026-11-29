@@ -6,13 +6,15 @@ import bpy
 from bpy.props import EnumProperty
 from bpy.types import Operator, Panel
 
+from setup_wizard.utilites import npr_lights
 from setup_wizard.utils.modifier_utils import get_modifier_property, set_modifier_property
 
 TAG = '_gacha_lights_plus'
 MODE = '_gacha_lights_plus_mode'
+MODE_NPR = 3
 VERSION = '_gacha_lights_plus_version'
 COLOR_VERSION = '_gacha_lights_plus_color_version'
-CURRENT_COLOR_VERSION = 4
+CURRENT_COLOR_VERSION = 5
 
 
 def supported():
@@ -115,12 +117,22 @@ def is_eye_specular(material):
     return 'eyespecular' in compact
 
 
+def is_eye_shadow(material):
+    names = [material.name, str(material.get('_original_material_name', ''))]
+    if material.node_tree:
+        names.extend(n.node_tree.name for n in material.node_tree.nodes
+                     if n.type == 'GROUP' and n.node_tree)
+    compact = ''.join(c for c in ' '.join(names).lower() if c.isalnum())
+    return 'eyeshadow' in compact
+
+
 def excluded_materials(objects, owner):
     materials = {m for obj in objects for m in object_materials(obj)}
     wheels = {m for obj in objects if is_color_wheel(obj) for m in object_materials(obj)}
     return wheels | {
         m for m in materials
-        if is_color_wheel(m) or is_genshin_highlight(m, owner) or is_eye_specular(m)
+        if is_color_wheel(m) or is_genshin_highlight(m, owner)
+        or is_eye_specular(m) or is_eye_shadow(m)
     }
 
 
@@ -324,7 +336,7 @@ def _wrap_goo_links(tree, source_socket, light_node, target_socket):
         tree['gacha_goo_links'] = json.dumps(variants)
 
 
-def setup_material(material, owner, group, exclusions=None):
+def setup_material(material, owner, group, exclusions=None, clone_cache=None):
     if material.is_grease_pencil:
         return 0
     excluded = material in (exclusions if exclusions is not None
@@ -348,6 +360,7 @@ def setup_material(material, owner, group, exclusions=None):
                 for link in list(output.links):
                     tree.links.new(source, link.to_socket)
         tree.nodes.remove(node)
+    npr_lights.cleanup_npr_nodes(tree)
     if removed_names:
         _unwrap_goo_links(tree, removed_names)
     if excluded:
@@ -370,6 +383,7 @@ def setup_material(material, owner, group, exclusions=None):
         node.width = 200
         tree.links.new(source, node.inputs['Shader'])
         tree.links.new(node.outputs['Shader'], target_socket)
+        npr_lights.wire_npr_inputs(material, tree, source, node, clone_cache=clone_cache)
         _wrap_goo_links(tree, source, node, target_socket)
         for socket in node.inputs:
             if socket.name != 'Shader':
@@ -386,20 +400,41 @@ def get_mode(self):
 
 
 def set_mode(self, value):
-    self[MODE] = int(value)
+    mode_val = int(value)
+    self[MODE] = mode_val
     if has_setup(self):
         # Store the selected mode in the materials too: it survives saving and
         # Append without depending on evaluation of unused GN material drivers.
         objects = character_objects(self)
         materials = localize_materials(objects, self)
         excluded = excluded_materials(objects, self)
+        clone_cache = {}
         for material in materials:
             if not material.node_tree or material in excluded:
                 continue
             for node in material.node_tree.nodes:
                 if node.get(TAG):
-                    node.inputs['Index'].default_value = int(value)
+                    idx_in = node.inputs.get('Index')
+                    if idx_in is None:
+                        continue
+                    idx_in.default_value = mode_val
+                    if mode_val == MODE_NPR:
+                        npr_in = node.inputs.get('NPR Color')
+                        shader_in = node.inputs.get('Shader')
+                        if npr_in is not None and not npr_in.is_linked and shader_in and shader_in.is_linked:
+                            npr_lights.wire_npr_inputs(
+                                material,
+                                material.node_tree,
+                                shader_in.links[0].from_socket,
+                                node,
+                                clone_cache=clone_cache,
+                            )
             material.node_tree.update_tag()
+    if mode_val == MODE_NPR:
+        npr_lights.ensure_npr_scene_lights(bpy.context, owner=self)
+        npr_lights.set_lighting_collections_hidden(self, True, bpy.context)
+    else:
+        npr_lights.set_lighting_collections_hidden(self, False, bpy.context)
     self.update_tag()
 
 
@@ -429,8 +464,12 @@ class GACHA_OT_SetupNewLights(Operator):
             localize_materials(wheels, owner, force=True)
         materials = localize_materials(objects, owner)
         excluded = excluded_materials(objects, owner)
-        count = sum(bool(setup_material(m, owner, group, excluded)) for m in materials)
+        clone_cache = {}
+        count = sum(bool(setup_material(m, owner, group, excluded, clone_cache=clone_cache)) for m in materials)
         owner[TAG] = True
+        if int(owner.get(MODE, 0)) == MODE_NPR:
+            npr_lights.ensure_npr_scene_lights(context, owner=owner)
+            npr_lights.set_lighting_collections_hidden(owner, True, context)
         _clear_lights_cache()
         self.report({'INFO'}, f'Lights+ configured on {count} character materials')
         return {'FINISHED'}
@@ -493,16 +532,83 @@ def draw_lights_plus(layout, context):
         box.prop(owner, 'gacha_lights_plus_mode', text='Mode')
 
 
+_NPR_LIGHT_PROPS = (
+    'Sharp Lit Colour',
+    'Sharp Shadow Colour',
+    'PointLight',
+    'RimLight',
+    'AnimePointLight_RimColor',
+    'AnimePointLight_RimBrightness',
+)
+
+
+class GACHA_PT_NPRLightSettings(Panel):
+    bl_label = 'Light Settings'
+    bl_idname = 'GACHA_PT_NPRLightSettings'
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'Item'
+    bl_order = 1
+
+    @classmethod
+    def poll(cls, context):
+        if not supported():
+            return False
+        obj = context.active_object
+        if obj is None or obj.type != 'LIGHT' or obj.data is None:
+            return False
+        return any(p in obj.data for p in _NPR_LIGHT_PROPS)
+
+    def draw(self, context):
+        layout = self.layout
+        light = context.active_object.data
+
+        box = layout.box()
+        col = box.column(align=True)
+        col.prop(light, 'color', text='Color')
+        col.prop(light, 'energy', text='Strength' if light.type == 'SUN' else 'Power')
+        if hasattr(light, 'exposure'):
+            col.prop(light, 'exposure', text='Exposure')
+
+        if 'Sharp Lit Colour' in light or 'Sharp Shadow Colour' in light:
+            sbox = layout.box()
+            sbox.label(text='NPR Sun', icon='LIGHT_SUN')
+            scol = sbox.column(align=True)
+            if 'Sharp Lit Colour' in light:
+                scol.prop(light, '["Sharp Lit Colour"]', text='Sharp Lit Colour')
+            if 'Sharp Shadow Colour' in light:
+                scol.prop(light, '["Sharp Shadow Colour"]', text='Sharp Shadow Colour')
+
+        if any(p in light for p in ('PointLight', 'RimLight', 'AnimePointLight_RimColor', 'AnimePointLight_RimBrightness')):
+            pbox = layout.box()
+            pbox.label(text='NPR PointLight', icon='LIGHT_POINT')
+            pcol = pbox.column(align=True)
+            row = pcol.row(align=True)
+            if 'PointLight' in light:
+                row.prop(light, '["PointLight"]', text='PointLight')
+            if 'RimLight' in light:
+                row.prop(light, '["RimLight"]', text='RimLight')
+            rim_col = pcol.column(align=True)
+            rim_col.active = bool(light.get('RimLight', True))
+            if 'AnimePointLight_RimColor' in light:
+                rim_col.prop(light, '["AnimePointLight_RimColor"]', text='Rim Color')
+            if 'AnimePointLight_RimBrightness' in light:
+                rim_col.prop(light, '["AnimePointLight_RimBrightness"]', text='Rim Brightness')
+
+
 def register():
     bpy.types.Object.gacha_lights_plus_mode = EnumProperty(
         name='Mode', items=[('DEFAULT', 'Default', '', 0),
                                  ('LIGHT_COLOR', 'Light Color', '', 1),
-                                 ('DIFFUSE', 'Diffuse', '', 2)],
+                                 ('DIFFUSE', 'Diffuse', '', 2),
+                                 ('NPR', 'NPR', '', 3)],
         get=get_mode, set=set_mode,
     )
     bpy.utils.register_class(GACHA_OT_SetupNewLights)
+    bpy.utils.register_class(GACHA_PT_NPRLightSettings)
 
 
 def unregister():
+    bpy.utils.unregister_class(GACHA_PT_NPRLightSettings)
     bpy.utils.unregister_class(GACHA_OT_SetupNewLights)
     del bpy.types.Object.gacha_lights_plus_mode
