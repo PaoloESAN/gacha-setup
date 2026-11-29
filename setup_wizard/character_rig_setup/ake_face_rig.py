@@ -22,6 +22,9 @@ ENDFIELD_FACE_MAPPING = {
     "browLineLf01Joint": {"master": "Eye-Master.L", "deform": "eyebrow_Inn_L"},
     "browLineLf02Joint": {"master": "Eye-Master.L", "deform": "eyebrow_Mid_L"},
     "browLineLf03Joint": {"master": "Eye-Master.L", "deform": "eyebrow_Out_L"},
+    "browLineLfUp01Joint": {"master": "Eye-Master.L", "deform": "eyebrow_Inn_L"},
+    "browLineLfUp02Joint": {"master": "Eye-Master.L", "deform": "eyebrow_Mid_L"},
+    "browLineLfUp03Joint": {"master": "Eye-Master.L", "deform": "eyebrow_Out_L"},
 
     # Eyebrows Right
     "browRt01Joint": {"master": "Eyebrow-Master.R", "deform": "brow_Inn_R"},
@@ -32,6 +35,9 @@ ENDFIELD_FACE_MAPPING = {
     "browLineRt01Joint": {"master": "Eye-Master.R", "deform": "eyebrow_Inn_R"},
     "browLineRt02Joint": {"master": "Eye-Master.R", "deform": "eyebrow_Mid_R"},
     "browLineRt03Joint": {"master": "Eye-Master.R", "deform": "eyebrow_Out_R"},
+    "browLineRtUp01Joint": {"master": "Eye-Master.R", "deform": "eyebrow_Inn_R"},
+    "browLineRtUp02Joint": {"master": "Eye-Master.R", "deform": "eyebrow_Mid_R"},
+    "browLineRtUp03Joint": {"master": "Eye-Master.R", "deform": "eyebrow_Out_R"},
 
     # Eyes & Eyelids Left
     "eyeLf01Joint": {"master": "Eye-Master.L", "deform": "eyeconner_inn_L"},
@@ -42,6 +48,12 @@ ENDFIELD_FACE_MAPPING = {
     "eyeLf06Joint": {"master": "Eye-Master.L", "deform": "eyedn_out_L"},
     "eyeLf07Joint": {"master": "Eye-Master.L", "deform": "eyedn_M_L"},
     "eyeLf08Joint": {"master": "Eye-Master.L", "deform": "eyedn_inn_L"},
+    "eyeLfEyelash_a_01_jnt": {"master": "Eye-Master.L", "deform": "eyeup_out_L"},
+    "eyeLfEyelash_b_01_jnt": {"master": "Eye-Master.L", "deform": "eyeup_M_L"},
+    "eyeLidLf01Joint": {"master": "Eye-Master.L", "deform": "eyebrow_Mid_L"},
+    "eyeLineLf01Joint": {"master": "Eye-Master.L", "deform": "eyedn_inn_L"},
+    "eyeLineLf02Joint": {"master": "Eye-Master.L", "deform": "eyedn_M_L"},
+    "eyeLineLf03Joint": {"master": "Eye-Master.L", "deform": "eyedn_out_L"},
 
     # Eyes & Eyelids Right
     "eyeRt01Joint": {"master": "Eye-Master.R", "deform": "eyeconner_inn_R"},
@@ -52,43 +64,72 @@ ENDFIELD_FACE_MAPPING = {
     "eyeRt06Joint": {"master": "Eye-Master.R", "deform": "eyedn_out_R"},
     "eyeRt07Joint": {"master": "Eye-Master.R", "deform": "eyedn_M_R"},
     "eyeRt08Joint": {"master": "Eye-Master.R", "deform": "eyedn_inn_R"},
+    "eyeRtEyelash_a_01_jnt": {"master": "Eye-Master.R", "deform": "eyeup_out_R"},
+    "eyeRtEyelash_b_01_jnt": {"master": "Eye-Master.R", "deform": "eyeup_M_R"},
+    "eyeLidRt01Joint": {"master": "Eye-Master.R", "deform": "eyebrow_Mid_R"},
+    "eyeLineRt01Joint": {"master": "Eye-Master.R", "deform": "eyedn_inn_R"},
+    "eyeLineRt02Joint": {"master": "Eye-Master.R", "deform": "eyedn_M_R"},
+    "eyeLineRt03Joint": {"master": "Eye-Master.R", "deform": "eyedn_out_R"},
 
     # Mouth & Lips
     "lipMupJoint": {"mouth_chain": True, "deform": "lipUpper_M"},
     "lipMdnJoint": {"mouth_chain": True, "deform": "lipLower_M"},
+    "lipL1Joint": {"mouth_chain": True, "deform": "lipConner_L"},
     "lipLup1Joint": {"mouth_chain": True, "deform": "lipConner_L"},
     "lipLup2Joint": {"mouth_chain": True, "deform": "lipUpper_01_L"},
     "lipLup3Joint": {"mouth_chain": True, "deform": "lipUpper_00_L"},
     "lipLup4Joint": {"mouth_chain": True, "deform": "lipUpper_00_L"},
+    "lipLup5Joint": {"mouth_chain": True, "deform": "lipUpper_00_L"},
+    "lipLup6Joint": {"mouth_chain": True, "deform": "lipUpper_00_L"},
+    "lipLup7Joint": {"mouth_chain": True, "deform": "lipUpper_M"},
+    "lipLup8Joint": {"mouth_chain": True, "deform": "lipUpper_M"},
     "lipLdn1Joint": {"mouth_chain": True, "deform": "lipConner_L"},
     "lipLdn2Joint": {"mouth_chain": True, "deform": "lipLower_01_L"},
     "lipLdn3Joint": {"mouth_chain": True, "deform": "lipLower_00_L"},
     "lipLdn4Joint": {"mouth_chain": True, "deform": "lipLower_00_L"},
+    "lipLdn5Joint": {"mouth_chain": True, "deform": "lipLower_00_L"},
+    "lipLdn6Joint": {"mouth_chain": True, "deform": "lipLower_00_L"},
+    "lipLdn7Joint": {"mouth_chain": True, "deform": "lipLower_M"},
+    "lipLdn8Joint": {"mouth_chain": True, "deform": "lipLower_M"},
+    "lipR1Joint": {"mouth_chain": True, "deform": "lipConner_R"},
     "lipRup1Joint": {"mouth_chain": True, "deform": "lipConner_R"},
     "lipRup2Joint": {"mouth_chain": True, "deform": "lipUpper_01_R"},
     "lipRup3Joint": {"mouth_chain": True, "deform": "lipUpper_00_R"},
     "lipRup4Joint": {"mouth_chain": True, "deform": "lipUpper_00_R"},
+    "lipRup5Joint": {"mouth_chain": True, "deform": "lipUpper_00_R"},
+    "lipRup6Joint": {"mouth_chain": True, "deform": "lipUpper_00_R"},
+    "lipRup7Joint": {"mouth_chain": True, "deform": "lipUpper_M"},
+    "lipRup8Joint": {"mouth_chain": True, "deform": "lipUpper_M"},
     "lipRdn1Joint": {"mouth_chain": True, "deform": "lipConner_R"},
     "lipRdn2Joint": {"mouth_chain": True, "deform": "lipLower_01_R"},
     "lipRdn3Joint": {"mouth_chain": True, "deform": "lipLower_00_R"},
     "lipRdn4Joint": {"mouth_chain": True, "deform": "lipLower_00_R"},
+    "lipRdn5Joint": {"mouth_chain": True, "deform": "lipLower_00_R"},
+    "lipRdn6Joint": {"mouth_chain": True, "deform": "lipLower_00_R"},
+    "lipRdn7Joint": {"mouth_chain": True, "deform": "lipLower_M"},
+    "lipRdn8Joint": {"mouth_chain": True, "deform": "lipLower_M"},
 
-    # Cheeks Left & Right
+    # Cheeks & Nasolabial Left & Right
     "faceLfCheekOtJoint": {"mouth_master": True, "deform": "chhek_L"},
     "faceLfCheekOtUpJoint": {"mouth_master": True, "deform": "chhek_L"},
     "faceLfCheekOtDnJoint": {"mouth_master": True, "deform": "mouthUpper_03_L.001"},
     "faceLfCheekOtInJoint": {"mouth_master": True, "deform": "mouthUpper_01_L.001"},
+    "nasolabialLf01Joint": {"mouth_master": True, "deform": "mouthUpper_01_L.001"},
+    "nasolabialLf02Joint": {"mouth_master": True, "deform": "mouthUpper_02_L.001"},
+    "nasolabialLf03Joint": {"mouth_master": True, "deform": "mouthUpper_03_L.001"},
     "faceRtCheekOtJoint": {"mouth_master": True, "deform": "chhek_R"},
     "faceRtCheekOtUpJoint": {"mouth_master": True, "deform": "chhek_R"},
     "faceRtCheekOtDnJoint": {"mouth_master": True, "deform": "mouthUpper_03_R.001"},
     "faceRtCheekOtInJoint": {"mouth_master": True, "deform": "mouthUpper_01_R.001"},
+    "nasolabialRt01Joint": {"mouth_master": True, "deform": "mouthUpper_01_R.001"},
+    "nasolabialRt02Joint": {"mouth_master": True, "deform": "mouthUpper_02_R.001"},
+    "nasolabialRt03Joint": {"mouth_master": True, "deform": "mouthUpper_03_R.001"},
 
     # Jaw & Teeth
     "jawJoint": {"deform": "mouthLower_M.001"},
     "faceMdJawDnJoint": {"deform": "mouthLower_M.001"},
     "faceMdToothUpJoint": {"mouth_chain": True, "deform": "UpTeeth"},
     "faceMdToothDnJoint": {"mouth_chain": True, "deform": "DownTeeth"},
-    "line_toothJoint": {"mouth_chain": True, "deform": "DownTeeth"},
 
     # Tongue
     "TongueMd01Joint": {"mouth_chain": True, "deform": "tongue_01"},
@@ -463,9 +504,42 @@ def separate_endfield_browline_controls(rig, context):
     context.view_layer.update()
 
 
+def _extended_lip_blend(bone_name):
+    """Return smooth (deform_a, weight_a, deform_b, weight_b) for 8-joint AKE lip chains."""
+    for side in ("L", "R"):
+        for kind, prefix in (("up", "lipUpper"), ("dn", "lipLower")):
+            if bone_name == f"lip{side}{kind}2Joint":
+                return (f"{prefix}_01_{side}", 0.50, f"lipConner_{side}", 0.50)
+            if bone_name == f"lip{side}{kind}3Joint":
+                return (f"{prefix}_01_{side}", 1.00, None, 0.0)
+            if bone_name == f"lip{side}{kind}4Joint":
+                return (f"{prefix}_01_{side}", 0.75, f"{prefix}_00_{side}", 0.25)
+            if bone_name == f"lip{side}{kind}5Joint":
+                return (f"{prefix}_00_{side}", 0.60, f"{prefix}_01_{side}", 0.40)
+            if bone_name == f"lip{side}{kind}6Joint":
+                return (f"{prefix}_00_{side}", 1.00, None, 0.0)
+            if bone_name == f"lip{side}{kind}7Joint":
+                return (f"{prefix}_00_{side}", 0.60, f"{prefix}_M", 0.40)
+            if bone_name == f"lip{side}{kind}8Joint":
+                return (f"{prefix}_M", 0.75, f"{prefix}_00_{side}", 0.25)
+    return None
+
+
 def bind_isaac_face_deformations(body_rig, face_mapping):
     """Refresh imported facial bindings without appending another control rig."""
     assigned_count = 0
+    has_extended_lips = any(
+        n in body_rig.pose.bones
+        for n in ("lipLup5Joint", "lipLdn5Joint", "lipRup5Joint", "lipRdn5Joint")
+    )
+    # Clear stale Isaac_* constraints on child tooth-line bones whose parent is already constrained
+    # (prevents double-transformation when refreshing an older fused rig).
+    line_tooth = body_rig.pose.bones.get("line_toothJoint")
+    if line_tooth and line_tooth.parent and line_tooth.parent.name in face_mapping:
+        for c in list(line_tooth.constraints):
+            if c.name.startswith("Isaac_"):
+                line_tooth.constraints.remove(c)
+
     for bone_name, mapping in face_mapping.items():
         pb = body_rig.pose.bones.get(bone_name)
         if not pb:
@@ -497,7 +571,7 @@ def bind_isaac_face_deformations(body_rig, face_mapping):
             assigned_count += 1
 
         elif mapping.get("mouth_chain"):
-            # Mouth chain: Mouth-Master -> Lip-Master -> Specific Deform Bone
+            # Mouth chain: Mouth-Master -> Lip-Master -> Specific Deform Bone(s)
             c1 = pb.constraints.new('COPY_TRANSFORMS')
             c1.name = "Isaac_MouthMaster"
             c1.target = body_rig
@@ -513,13 +587,54 @@ def bind_isaac_face_deformations(body_rig, face_mapping):
             c2.target_space = 'LOCAL_OWNER_ORIENT'
             c2.mix_mode = 'AFTER'
 
-            c3 = pb.constraints.new('COPY_TRANSFORMS')
-            c3.name = f"Isaac_Deform_{mapping['deform']}"
-            c3.target = body_rig
-            c3.subtarget = mapping["deform"]
-            c3.owner_space = 'LOCAL'
-            c3.target_space = 'LOCAL_OWNER_ORIENT'
-            c3.mix_mode = 'AFTER'
+            blend = _extended_lip_blend(bone_name) if has_extended_lips else None
+            if blend:
+                deform_a, weight_a, deform_b, weight_b = blend
+                c3 = pb.constraints.new('COPY_TRANSFORMS')
+                c3.name = f"Isaac_Deform_{deform_a}"
+                c3.target = body_rig
+                c3.subtarget = deform_a
+                c3.owner_space = 'LOCAL'
+                c3.target_space = 'LOCAL_OWNER_ORIENT'
+                c3.mix_mode = 'AFTER'
+                c3.influence = weight_a
+                if deform_b and weight_b > 0.0:
+                    c4 = pb.constraints.new('COPY_TRANSFORMS')
+                    c4.name = f"Isaac_Deform_{deform_b}"
+                    c4.target = body_rig
+                    c4.subtarget = deform_b
+                    c4.owner_space = 'LOCAL'
+                    c4.target_space = 'LOCAL_OWNER_ORIENT'
+                    c4.mix_mode = 'AFTER'
+                    c4.influence = weight_b
+            else:
+                # Isaac's tongue_01..04 form a parented chain while Endfield's
+                # TongueMd01..04Joint are siblings under face_Head. Inherit the
+                # ancestor tongue_* transforms so moving Tongue-Master moves the
+                # whole tongue instead of leaving the body/tip floating high.
+                deform_name = mapping["deform"]
+                if deform_name in ("tongue_02", "tongue_03", "tongue_04") and (
+                    not pb.parent or not pb.parent.name.startswith("TongueMd")
+                ):
+                    idx = int(deform_name.split("_")[-1])
+                    for anc_idx in range(1, idx):
+                        anc_name = f"tongue_0{anc_idx}"
+                        if anc_name in body_rig.pose.bones:
+                            ca = pb.constraints.new('COPY_TRANSFORMS')
+                            ca.name = f"Isaac_TongueChain_{anc_name}"
+                            ca.target = body_rig
+                            ca.subtarget = anc_name
+                            ca.owner_space = 'LOCAL'
+                            ca.target_space = 'LOCAL_OWNER_ORIENT'
+                            ca.mix_mode = 'AFTER'
+
+                c3 = pb.constraints.new('COPY_TRANSFORMS')
+                c3.name = f"Isaac_Deform_{deform_name}"
+                c3.target = body_rig
+                c3.subtarget = deform_name
+                c3.owner_space = 'LOCAL'
+                c3.target_space = 'LOCAL_OWNER_ORIENT'
+                c3.mix_mode = 'AFTER'
             assigned_count += 1
 
         elif mapping.get("mouth_master"):
@@ -605,6 +720,10 @@ def setup_endfield_isaac_face_rig(body_rig, context=None, face_mapping=None, eye
             if is_endfield:
                 bind_endfield_iris_scale(body_rig, eyes, context)
                 lower_endfield_upper_face_widgets(body_rig)
+                try:
+                    setup_ake_shapekey_panel(body_rig, context)
+                except Exception as sk_err:
+                    print(f"[AKE FACE RIG] Shapekey panel refresh notice: {sk_err}")
             print("[AKE FACE RIG] FaceRig already fused; facial bindings and eye tracking refreshed.")
             return body_rig
     except Exception:
@@ -1143,6 +1262,7 @@ def setup_ake_shapekey_panel(armature, context=None):
 
     main_sections = []
     side_sections = []
+    third_sections = []
 
     # -------------------------------------------------------------------------
     # 1. BROWS SECTION (2D Brow R & Brow L offset pads + brow_* R/L expressions)
@@ -1297,7 +1417,8 @@ def setup_ake_shapekey_panel(armature, context=None):
                 'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
             })
         if len(m_items) > 28:
-            side_sections.append({'title': 'Mouth Expr', 'rows': [{'type': 'grid', 'cols': 2, 'items': m_items}]})
+            target_col = third_sections if side_sections else side_sections
+            target_col.append({'title': 'Mouth Expr', 'rows': [{'type': 'grid', 'cols': 2, 'items': m_items}]})
         else:
             mouth_rows.append({'type': 'grid', 'cols': 2, 'items': m_items})
 
@@ -1324,7 +1445,8 @@ def setup_ake_shapekey_panel(armature, context=None):
                 'group': 'Face Extra Keys',
                 'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
             })
-        (side_sections if side_sections else main_sections).append({
+        extra_col = third_sections if third_sections else (side_sections if side_sections else main_sections)
+        extra_col.append({
             'title': 'Extra',
             'rows': [{'type': 'grid', 'cols': 2, 'items': rem_items}],
         })
@@ -1334,6 +1456,8 @@ def setup_ake_shapekey_panel(armature, context=None):
         panel_columns.append({'title': 'Main', 'sections': main_sections})
     if side_sections:
         panel_columns.append({'title': 'Extra', 'sections': side_sections})
+    if third_sections:
+        panel_columns.append({'title': 'Mouth Expr', 'sections': third_sections})
     if not panel_columns:
         return 0
 
@@ -1485,6 +1609,37 @@ def setup_ake_shapekey_panel(armature, context=None):
                 'lim': c['lim'],
             })
 
+    # Bind 3D Isaac Eye-Blink-Top.L/R controls to native Blink_L/Blink_R shape keys
+    # when available, and mute the baked March-7th m7eyetop bone action on those eyes
+    # so closing the eye produces a clean native blink (no twisted outer eyelid or
+    # iris poke-through) while keeping individual eyelid tweak widgets active.
+    for side in ("L", "R"):
+        blink_key = f"Blink_{side}"
+        blink_ctrl_name = f"Eye-Blink-Top.{side}"
+        blink_pb = armature.pose.bones.get(blink_ctrl_name)
+        if blink_key not in sk_to_meshes or not blink_pb:
+            continue
+        lim_z = 0.03
+        for con in blink_pb.constraints:
+            if con.type == 'LIMIT_LOCATION' and (con.use_min_z or con.use_max_z):
+                cand = max(abs(con.min_z), abs(con.max_z))
+                if cand > 1e-5:
+                    lim_z = cand
+                    break
+        # Determine whether dragging the bone downward in world Z moves local +Z or -Z
+        z_world = (armature.matrix_world.to_3x3() @ blink_pb.bone.matrix_local.to_3x3() @ Vector((0.0, 0.0, 1.0)))
+        down_dir = +1 if z_world.z < 0.0 else -1
+        agg.setdefault(blink_key, []).append({
+            'bone': blink_ctrl_name,
+            'axis': 'Z',
+            'dir': down_dir,
+            'lim': lim_z,
+        })
+        for pb in armature.pose.bones:
+            for con in pb.constraints:
+                if con.type == 'ACTION' and con.subtarget == blink_ctrl_name:
+                    con.mute = True
+
     driven_count = 0
     for key_name, entries in agg.items():
         for m_obj in sk_to_meshes.get(key_name, []):
@@ -1510,7 +1665,7 @@ def setup_ake_shapekey_panel(armature, context=None):
                 tgt.transform_type = 'LOC_' + e['axis']
                 tgt.transform_space = 'LOCAL_SPACE'
                 sign = '' if e['dir'] > 0 else '-'
-                terms.append(f"max(0.0, {sign}{vn} / {e['lim']!r})")
+                terms.append(f"min(1.0, max(0.0, {sign}{vn} / {e['lim']!r}))")
             drv.expression = terms[0] if len(terms) == 1 else "max(" + ", ".join(terms) + ")"
             driven_count += 1
 
