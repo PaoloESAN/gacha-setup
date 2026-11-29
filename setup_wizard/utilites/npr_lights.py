@@ -127,6 +127,26 @@ def configure_point_properties(light_data):
     except Exception:
         pass
 
+    if 'Range' not in light_data:
+        light_data['Range'] = 0.0
+    try:
+        light_data.id_properties_ui('Range').update(
+            min=0.0, max=100.0, default=0.0,
+            description='Spherical light cutoff range in meters (0 = unlimited normal falloff)',
+        )
+    except Exception:
+        pass
+
+    if 'Fade Size' not in light_data:
+        light_data['Fade Size'] = 0.5
+    try:
+        light_data.id_properties_ui('Fade Size').update(
+            min=0.0, max=1.0, default=0.5,
+            description='Falloff softness inside Range',
+        )
+    except Exception:
+        pass
+
 
 def _character_head_top_location(owner):
     """Return a world-space position slightly above the character's head."""

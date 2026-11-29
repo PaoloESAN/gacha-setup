@@ -14,7 +14,7 @@ MODE = '_gacha_lights_plus_mode'
 MODE_NPR = 3
 VERSION = '_gacha_lights_plus_version'
 COLOR_VERSION = '_gacha_lights_plus_color_version'
-CURRENT_COLOR_VERSION = 5
+CURRENT_COLOR_VERSION = 6
 
 
 def supported():
@@ -539,6 +539,8 @@ _NPR_LIGHT_PROPS = (
     'RimLight',
     'AnimePointLight_RimColor',
     'AnimePointLight_RimBrightness',
+    'Range',
+    'Fade Size',
 )
 
 
@@ -579,7 +581,7 @@ class GACHA_PT_NPRLightSettings(Panel):
             if 'Sharp Shadow Colour' in light:
                 scol.prop(light, '["Sharp Shadow Colour"]', text='Sharp Shadow Colour')
 
-        if any(p in light for p in ('PointLight', 'RimLight', 'AnimePointLight_RimColor', 'AnimePointLight_RimBrightness')):
+        if any(p in light for p in ('PointLight', 'RimLight', 'AnimePointLight_RimColor', 'AnimePointLight_RimBrightness', 'Range', 'Fade Size')):
             pbox = layout.box()
             pbox.label(text='NPR PointLight', icon='LIGHT_POINT')
             pcol = pbox.column(align=True)
@@ -594,6 +596,14 @@ class GACHA_PT_NPRLightSettings(Panel):
                 rim_col.prop(light, '["AnimePointLight_RimColor"]', text='Rim Color')
             if 'AnimePointLight_RimBrightness' in light:
                 rim_col.prop(light, '["AnimePointLight_RimBrightness"]', text='Rim Brightness')
+            if 'Range' in light or 'Fade Size' in light:
+                fcol = pcol.column(align=True)
+                if 'Range' in light:
+                    fcol.prop(light, '["Range"]', text='Range')
+                if 'Fade Size' in light:
+                    frow = fcol.row(align=True)
+                    frow.active = float(light.get('Range', 0.0)) > 0.001
+                    frow.prop(light, '["Fade Size"]', text='Fade Size', slider=True)
 
 
 def register():
