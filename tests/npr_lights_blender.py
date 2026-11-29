@@ -79,9 +79,11 @@ def test_lights_creation_and_collection_hiding():
 
     # Check Point custom properties (no hidden _npr_ flags)
     pd = pts[0].data
-    assert set(pd.keys()) == {'PointLight', 'RimLight', 'AnimePointLight_RimColor', 'AnimePointLight_RimBrightness', 'Range', 'Fade Size'}, f'Unexpected Point props: {set(pd.keys())}'
+    assert set(pd.keys()) == {'PointLight', 'RimLight', 'AnimePointLight_RimColor', 'AnimePointLight_RimBrightness', 'Rim Size', 'Rim Focus', 'Range', 'Fade Size'}, f'Unexpected Point props: {set(pd.keys())}'
     assert pd.get('PointLight') is True
     assert pd.get('RimLight') is True
+    assert abs(pd.get('Rim Size', -1.0) - 0.28) < 1e-4
+    assert abs(pd.get('Rim Focus', -1.0) - 0.35) < 1e-4
     assert abs(pd.get('Range', -1.0)) < 1e-6
     assert abs(pd.get('Fade Size', -1.0) - 0.5) < 1e-6
 

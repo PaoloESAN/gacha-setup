@@ -127,6 +127,26 @@ def configure_point_properties(light_data):
     except Exception:
         pass
 
+    if 'Rim Size' not in light_data:
+        light_data['Rim Size'] = 0.28
+    try:
+        light_data.id_properties_ui('Rim Size').update(
+            min=0.01, max=0.95, default=0.28,
+            description='RimLight edge thickness',
+        )
+    except Exception:
+        pass
+
+    if 'Rim Focus' not in light_data:
+        light_data['Rim Focus'] = 0.35
+    try:
+        light_data.id_properties_ui('Rim Focus').update(
+            min=0.0, max=0.95, default=0.35,
+            description='Directional cutoff to keep RimLight on one side and avoid overshoot',
+        )
+    except Exception:
+        pass
+
     if 'Range' not in light_data:
         light_data['Range'] = 0.0
     try:
