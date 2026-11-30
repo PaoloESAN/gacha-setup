@@ -1131,12 +1131,14 @@ class GI_OT_FixTransformations(Operator, CustomOperatorProperties):
         dz, dy = self._armature_upright_axes(armature, world_space=True)
         return dz > dy and dz > 0.0
 
-    def _normalize_pgr_scale(self, armature, context):
-        """Remove a redundant FBX centimeter scale from meter-sized PGR assets.
+    def _normalize_redundant_fbx_scale(self, armature, context):
+        """Remove a redundant FBX centimeter scale (0.01) from meter-sized assets.
 
         Use the bound meshes rather than character height: standalone weapons
         can have very small skeletons. This also recognizes previously applied
-        armature scale, which Blender transfers to its mesh children.
+        armature scale, which Blender transfers to its mesh children, as well as
+        Genshin Kanban/Cs_Avatar FBXs whose root Armature has scale=0.01 and
+        rotation=+90deg X directly (no parent Empty).
         """
         meshes = [obj for obj in context.scene.objects
                   if obj.type == 'MESH' and obj.find_armature() == armature]
@@ -1155,7 +1157,7 @@ class GI_OT_FixTransformations(Operator, CustomOperatorProperties):
                 and all(abs(abs(value) - 0.01) < 0.0001 for value in world_scale)):
             armature.scale *= 100.0
             context.view_layer.update()
-            self.report({'INFO'}, 'Corrected redundant PGR FBX scale (100x).')
+            self.report({'INFO'}, 'Corrected redundant FBX centimeter scale (100x).')
             return True
         return False
 
@@ -1176,9 +1178,10 @@ class GI_OT_FixTransformations(Operator, CustomOperatorProperties):
 
         armature = self._find_target_armature(context)
 
-        if armature and self.game_type == GameType.PUNISHING_GRAY_RAVEN.name:
+        scale_normalized = False
+        if armature:
             context.view_layer.update()
-            self._normalize_pgr_scale(armature, context)
+            scale_normalized = self._normalize_redundant_fbx_scale(armature, context)
 
         # Check if weapon / equipment
         fbx_path = context.scene.get("setup_wizard_imported_fbx_path", "")
@@ -1261,7 +1264,7 @@ class GI_OT_FixTransformations(Operator, CustomOperatorProperties):
         # meshes stay at full size. Evaluate all character meshes together,
         # restoring their visibility after the transform has been baked.
         hidden_children = []
-        if should_force_upright_rotation:
+        if should_force_upright_rotation or scale_normalized:
             for child in armature.children_recursive:
                 if child.type == 'MESH' and (child.hide_viewport or child.hide_get()):
                     hidden_children.append((child, child.hide_viewport, child.hide_get()))
