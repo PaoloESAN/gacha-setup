@@ -75,10 +75,20 @@ def rig_character(
                     if bip_pattern.match(vg.name) and not vg.name.startswith("Bip001"):
                         vg.name = re.sub(r'^Bip\d{3}', 'Bip001', vg.name)
 
-    # Unify multi-branch duplicated armatures (e.g. models exported with separate sub-model skeletons)
+    # Unify multi-branch duplicated armatures and (exclusively for Sam) *_Mirror bones
     try:
-        from setup_wizard.character_rig_setup.armature_unification import unify_multi_branch_armature
+        from setup_wizard.character_rig_setup.armature_unification import (
+            bake_mirror_pose_bones,
+            is_sam_character,
+            unify_mirror_bones,
+            unify_multi_branch_armature,
+        )
+        is_sam = is_sam_character(head_bone_arm_target)
+        if is_sam:
+            bake_mirror_pose_bones(head_bone_arm_target)
         unify_multi_branch_armature(head_bone_arm_target)
+        if is_sam:
+            unify_mirror_bones(head_bone_arm_target)
     except Exception as e:
         print(f"[HSR RIG] Armature unification notice: {e}")
 
