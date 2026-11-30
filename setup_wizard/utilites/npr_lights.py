@@ -4,6 +4,7 @@ import math
 from pathlib import Path
 
 import bpy
+from bpy.app.handlers import persistent
 
 NPR_NODE_TAG = '_gacha_npr_node'
 NPR_TREE_TAG = '_gacha_npr_tree'
@@ -1028,8 +1029,109 @@ def cleanup_npr_nodes(tree):
             tree.nodes.remove(node)
 
 
+def _wire_eye_and_expression_masks(tree, source_socket, light_node):
+    """Connect shader-driven Sclera / Pupil / Expr masks on `light_node`.
+
+    For unified face shaders like HSR's `StellarToon - Face`:
+    - `Eye Factor` (FaceMap.R in 0.49..0.51) -> `Pupil Mask` (exact iris/pupil)
+    - `Face Lightmap.Face Lightmap Color.X > 0.75` -> `Sclera Mask` (exact white sclera)
+    - `ExpressionMap` * (`Expression Cheek/Shy Intensity`) -> `Expr Mask`
+    """
+    sclera_mask_in = light_node.inputs.get('Sclera Mask')
+    pupil_mask_in = light_node.inputs.get('Pupil Mask')
+    eye_mask_in = light_node.inputs.get('Eye Mask')
+    expr_mask_in = light_node.inputs.get('Expr Mask')
+    expr_col_in = light_node.inputs.get('Expr Color')
+    if not any((sclera_mask_in, pupil_mask_in, eye_mask_in, expr_mask_in)):
+        return
+
+    # Find the main face shader group node (preferring the direct source node)
+    candidates = []
+    if source_socket is not None:
+        src = _resolve_reroute(source_socket).node
+        if src.type == 'GROUP' and src.node_tree and not src.get(NPR_NODE_TAG):
+            candidates.append(src)
+    for n in tree.nodes:
+        if n.type == 'GROUP' and n.node_tree and not n.get(NPR_NODE_TAG) and n not in candidates:
+            candidates.append(n)
+
+    # 1. Pupil Mask: HSR `StellarToon - Face` outputs `Eye Factor` (exact iris/pupil)
+    if pupil_mask_in is not None and not pupil_mask_in.is_linked:
+        for grp_node in candidates:
+            eye_out = grp_node.outputs.get('Eye Factor')
+            if eye_out is not None:
+                tree.links.new(eye_out, pupil_mask_in)
+                break
+
+    # 2. Sclera Mask: HSR `Face Lightmap` (FaceMap.R > 0.75 is the white sclera behind the iris)
+    if sclera_mask_in is not None and not sclera_mask_in.is_linked:
+        for grp_node in candidates:
+            flm_out = grp_node.outputs.get('Face Lightmap Color')
+            if flm_out is not None:
+                sep = tree.nodes.new('ShaderNodeSeparateXYZ')
+                sep[NPR_NODE_TAG] = True
+                sep.location = (light_node.location.x - 420, light_node.location.y - 120)
+                tree.links.new(flm_out, sep.inputs['Vector'])
+
+                gt = tree.nodes.new('ShaderNodeMath')
+                gt.operation = 'GREATER_THAN'
+                gt.inputs[1].default_value = 0.75
+                gt[NPR_NODE_TAG] = True
+                gt.location = (light_node.location.x - 220, light_node.location.y - 120)
+                tree.links.new(sep.outputs['X'], gt.inputs[0])
+                tree.links.new(gt.outputs['Value'], sclera_mask_in)
+                break
+
+    if expr_mask_in is not None and not expr_mask_in.is_linked:
+        for grp_node in candidates:
+            expr_map_in = grp_node.inputs.get('Expression Map Color')
+            cheek_in = grp_node.inputs.get('Expression Cheek Intensity')
+            shy_in = grp_node.inputs.get('Expression Shy Intensity')
+            if expr_map_in is None or not expr_map_in.is_linked or (cheek_in is None and shy_in is None):
+                continue
+
+            comb = tree.nodes.new('ShaderNodeCombineXYZ')
+            comb[NPR_NODE_TAG] = True
+            comb.location = (light_node.location.x - 520, light_node.location.y - 260)
+            if cheek_in is not None:
+                if cheek_in.is_linked:
+                    tree.links.new(cheek_in.links[0].from_socket, comb.inputs['X'])
+                else:
+                    comb.inputs['X'].default_value = float(cheek_in.default_value)
+            if shy_in is not None:
+                if shy_in.is_linked:
+                    tree.links.new(shy_in.links[0].from_socket, comb.inputs['Y'])
+                else:
+                    comb.inputs['Y'].default_value = float(shy_in.default_value)
+            comb.inputs['Z'].default_value = 0.0
+
+            dot = tree.nodes.new('ShaderNodeVectorMath')
+            dot.operation = 'DOT_PRODUCT'
+            dot[NPR_NODE_TAG] = True
+            dot.location = (light_node.location.x - 340, light_node.location.y - 260)
+            tree.links.new(expr_map_in.links[0].from_socket, dot.inputs[0])
+            tree.links.new(comb.outputs['Vector'], dot.inputs[1])
+
+            clamp = tree.nodes.new('ShaderNodeClamp')
+            clamp[NPR_NODE_TAG] = True
+            clamp.inputs['Min'].default_value = 0.0
+            clamp.inputs['Max'].default_value = 1.0
+            clamp.location = (light_node.location.x - 180, light_node.location.y - 260)
+            tree.links.new(dot.outputs['Value'], clamp.inputs['Value'])
+            tree.links.new(clamp.outputs['Result'], expr_mask_in)
+
+            if expr_col_in is not None:
+                cheek_col_in = grp_node.inputs.get('Expression Cheek Color')
+                if cheek_col_in is not None:
+                    if cheek_col_in.is_linked:
+                        tree.links.new(cheek_col_in.links[0].from_socket, expr_col_in)
+                    else:
+                        expr_col_in.default_value = tuple(cheek_col_in.default_value)
+            break
+
+
 def wire_npr_inputs(material, tree, source_socket, light_node, clone_cache=None):
-    """Wire 'NPR Color' and 'Base Color' on a 'New Light Type' group node."""
+    """Wire 'NPR Color', 'Base Color', and Eye/Expression masks on a 'New Light Type' group node."""
     npr_in = light_node.inputs.get('NPR Color')
     base_in = light_node.inputs.get('Base Color')
     if npr_in is None:
@@ -1049,6 +1151,8 @@ def wire_npr_inputs(material, tree, source_socket, light_node, clone_cache=None)
             tree.links.new(base_sock, base_in)
         elif npr_color_socket is not None:
             tree.links.new(npr_color_socket, base_in)
+
+    _wire_eye_and_expression_masks(tree, source_socket, light_node)
 
     return npr_color_socket is not None
 
@@ -1211,3 +1315,206 @@ def _build_npr_color_for_socket(tree, source_socket, sun_props_ng, clone_cache, 
 
     # Case 4: Generic fallback (Principled / Diffuse / unknown shader)
     return _extract_color_from_shader_socket(tree, source_socket)
+
+
+def _read_world_color_and_strength(scene):
+    """Extract (r, g, b, strength) from the active Blender World shader."""
+    world = getattr(scene, 'world', None) if scene else None
+    if world is None:
+        return (0.0, 0.0, 0.0), 0.0
+
+    if getattr(world, 'use_nodes', False) and world.node_tree:
+        nt = world.node_tree
+        bg = None
+        out = next((n for n in nt.nodes if n.type == 'OUTPUT_WORLD' and n.is_active_output), None)
+        if out is None:
+            out = next((n for n in nt.nodes if n.type == 'OUTPUT_WORLD'), None)
+        if out and out.inputs.get('Surface') and out.inputs['Surface'].is_linked:
+            src = _resolve_reroute(out.inputs['Surface'].links[0].from_socket).node
+            if src.type == 'BACKGROUND':
+                bg = src
+        if bg is None:
+            bg = next((n for n in nt.nodes if n.type == 'BACKGROUND'), None)
+        if bg is not None:
+            strength_in = bg.inputs.get('Strength')
+            strength = float(strength_in.default_value) if strength_in is not None else 1.0
+            col_in = bg.inputs.get('Color')
+            if col_in is not None:
+                if col_in.is_linked:
+                    csrc = _resolve_reroute(col_in.links[0].from_socket).node
+                    if csrc.type == 'RGB':
+                        c = csrc.outputs[0].default_value
+                        return (float(c[0]), float(c[1]), float(c[2])), strength
+                    # Fallback for linked Environment/Sky textures
+                    wc = getattr(world, 'color', (1.0, 1.0, 1.0))
+                    return (float(wc[0]), float(wc[1]), float(wc[2])), strength
+                c = col_in.default_value
+                return (float(c[0]), float(c[1]), float(c[2])), strength
+
+    wc = getattr(world, 'color', (0.05, 0.05, 0.05))
+    return (float(wc[0]), float(wc[1]), float(wc[2])), 1.0
+
+
+def _scene_has_active_sun(scene, is_render=False):
+    """Return True if the scene has at least one visible, non-zero-energy SUN light."""
+    if scene is None:
+        return False
+    for obj in scene.objects:
+        if obj.type != 'LIGHT' or obj.data is None or obj.data.type != 'SUN':
+            continue
+        if float(getattr(obj.data, 'energy', 0.0)) <= 1e-4:
+            continue
+        if is_render:
+            if not obj.hide_render:
+                return True
+        else:
+            try:
+                if obj.visible_get():
+                    return True
+            except Exception:
+                if not obj.hide_viewport and not obj.hide_get():
+                    return True
+    return False
+
+
+def sync_npr_world_light(scene=None, is_render=False):
+    """Sync NPR shader's World fallback color/strength when no SUN light is active."""
+    if scene is None:
+        scene = getattr(bpy.context, 'scene', None)
+    if scene is None:
+        return
+
+    npr_groups = [
+        g for g in bpy.data.node_groups
+        if g.nodes.get('NPR_WorldColor') is not None and g.nodes.get('NPR_WorldStrength') is not None
+    ]
+    if not npr_groups:
+        return
+
+    if _scene_has_active_sun(scene, is_render=is_render):
+        target_col = None
+        target_str = 0.0
+    else:
+        target_col, target_str = _read_world_color_and_strength(scene)
+
+    for grp in npr_groups:
+        col_node = grp.nodes.get('NPR_WorldColor')
+        str_node = grp.nodes.get('NPR_WorldStrength')
+        changed = False
+        if target_col is not None and col_node is not None:
+            cur = col_node.outputs[0].default_value
+            if (abs(cur[0] - target_col[0]) > 1e-5
+                    or abs(cur[1] - target_col[1]) > 1e-5
+                    or abs(cur[2] - target_col[2]) > 1e-5):
+                col_node.outputs[0].default_value = (target_col[0], target_col[1], target_col[2], 1.0)
+                changed = True
+        if str_node is not None:
+            cur_s = float(str_node.outputs[0].default_value)
+            if abs(cur_s - target_str) > 1e-5:
+                str_node.outputs[0].default_value = float(target_str)
+                changed = True
+        if changed:
+            grp.update_tag()
+
+
+def sync_npr_eye_expr_settings(scene=None):
+    """Sync Scene-level Sclera / Pupil / Expressions settings into the shared NPR node group."""
+    if scene is None:
+        scene = getattr(bpy.context, 'scene', None)
+    if scene is None:
+        return
+
+    s_tint = tuple(scene.get('_gacha_npr_sclera_tint', (1.0, 1.0, 1.0)))
+    s_emi = float(scene.get('_gacha_npr_sclera_emission', 0.0))
+    p_tint = tuple(scene.get('_gacha_npr_pupil_tint', (1.0, 1.0, 1.0)))
+    p_emi = float(scene.get('_gacha_npr_pupil_emission', 0.0))
+    x_emi = float(scene.get('_gacha_npr_expr_emission', 0.0))
+
+    for grp in bpy.data.node_groups:
+        n_st = grp.nodes.get('NPR_ScleraTint')
+        n_se = grp.nodes.get('NPR_ScleraEmission')
+        n_pt = grp.nodes.get('NPR_PupilTint')
+        n_pe = grp.nodes.get('NPR_PupilEmission')
+        n_xe = grp.nodes.get('NPR_ExprEmission')
+        if not any((n_st, n_se, n_pt, n_pe, n_xe)):
+            continue
+        changed = False
+        if n_st is not None:
+            cur = n_st.outputs[0].default_value
+            if abs(cur[0] - s_tint[0]) > 1e-5 or abs(cur[1] - s_tint[1]) > 1e-5 or abs(cur[2] - s_tint[2]) > 1e-5:
+                n_st.outputs[0].default_value = (s_tint[0], s_tint[1], s_tint[2], 1.0)
+                changed = True
+        if n_se is not None and abs(float(n_se.outputs[0].default_value) - s_emi) > 1e-5:
+            n_se.outputs[0].default_value = s_emi
+            changed = True
+        if n_pt is not None:
+            cur = n_pt.outputs[0].default_value
+            if abs(cur[0] - p_tint[0]) > 1e-5 or abs(cur[1] - p_tint[1]) > 1e-5 or abs(cur[2] - p_tint[2]) > 1e-5:
+                n_pt.outputs[0].default_value = (p_tint[0], p_tint[1], p_tint[2], 1.0)
+                changed = True
+        if n_pe is not None and abs(float(n_pe.outputs[0].default_value) - p_emi) > 1e-5:
+            n_pe.outputs[0].default_value = p_emi
+            changed = True
+        if n_xe is not None and abs(float(n_xe.outputs[0].default_value) - x_emi) > 1e-5:
+            n_xe.outputs[0].default_value = x_emi
+            changed = True
+        if changed:
+            grp.update_tag()
+
+
+@persistent
+def _on_depsgraph_update_npr_world(scene, depsgraph=None):
+    try:
+        sync_npr_world_light(scene, is_render=False)
+    except Exception:
+        pass
+
+
+@persistent
+def _on_load_post_npr_world(_dummy=None):
+    try:
+        scene = getattr(bpy.context, 'scene', None)
+        sync_npr_world_light(scene, is_render=False)
+        sync_npr_eye_expr_settings(scene)
+    except Exception:
+        pass
+
+
+@persistent
+def _on_render_pre_npr_world(scene, _dummy=None):
+    try:
+        sync_npr_world_light(scene, is_render=True)
+    except Exception:
+        pass
+
+
+@persistent
+def _on_render_post_npr_world(scene, _dummy=None):
+    try:
+        sync_npr_world_light(scene, is_render=False)
+    except Exception:
+        pass
+
+
+def register_world_sync_handlers():
+    pairs = (
+        (bpy.app.handlers.depsgraph_update_post, _on_depsgraph_update_npr_world),
+        (bpy.app.handlers.load_post, _on_load_post_npr_world),
+        (bpy.app.handlers.render_pre, _on_render_pre_npr_world),
+        (bpy.app.handlers.render_post, _on_render_post_npr_world),
+    )
+    for handler_list, fn in pairs:
+        if fn not in handler_list:
+            handler_list.append(fn)
+
+
+def unregister_world_sync_handlers():
+    pairs = (
+        (bpy.app.handlers.depsgraph_update_post, _on_depsgraph_update_npr_world),
+        (bpy.app.handlers.load_post, _on_load_post_npr_world),
+        (bpy.app.handlers.render_pre, _on_render_pre_npr_world),
+        (bpy.app.handlers.render_post, _on_render_post_npr_world),
+    )
+    for handler_list, fn in pairs:
+        while fn in handler_list:
+            handler_list.remove(fn)
