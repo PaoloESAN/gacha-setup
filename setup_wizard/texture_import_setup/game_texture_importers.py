@@ -22,6 +22,42 @@ from setup_wizard.utils.texture_utils import fix_missing_textures, load_or_get_i
 from setup_wizard.utils.zzz_material_json import texture_environments
 
 
+def _should_invert_wuwa_rgid(face_id_image):
+    """Return True when the WuWa Face ID texture has Red > 0.55 on the majority
+    of the face while inverted Alpha does not (e.g. Aemeath), meaning body RGID
+    should be inverted so body shading matches the face.
+    """
+    if face_id_image is None:
+        return False
+    try:
+        w, h = face_id_image.size
+    except Exception:
+        return False
+    total_px = w * h
+    if total_px <= 0:
+        return False
+    try:
+        px = face_id_image.pixels[:]
+    except Exception:
+        return False
+    step = max(1, total_px // 2048)
+    r_shadow = 0
+    a_shadow = 0
+    samples = 0
+    for i in range(0, total_px, step):
+        o = i * 4
+        if px[o] > 0.55:
+            r_shadow += 1
+        if (1.0 - px[o + 3]) > 0.55:
+            a_shadow += 1
+        samples += 1
+    if samples == 0:
+        return False
+    r_ratio = r_shadow / samples
+    a_ratio = a_shadow / samples
+    return r_ratio > 0.5 and a_ratio < r_ratio
+
+
 class GameTextureImporter(ABC):
     @abstractmethod
     def import_textures(self):
@@ -1969,6 +2005,7 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
         has_het_any = False
         has_id_any = False
         has_rgid_any = False
+        should_invert_rgid = False
 
         # Process each WW - * material in the scene
         for mat in bpy.data.materials:
@@ -2116,6 +2153,9 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
                         has_id_any = True
                         print(f"[WUWA TEXTURES] Fallback: Assigned Face Diffuse ({face_diff_node.image.name}) to {mask_id_node.name} on {mat.name}")
 
+                if mask_id_node and mask_id_node.image and _should_invert_wuwa_rgid(mask_id_node.image):
+                    should_invert_rgid = True
+
             # Fallback for FTM texture: If no FTM image was assigned, use Diffuse (D) image as fallback
             ftm_node = (
                 mat.node_tree.nodes.get("FTM")
@@ -2244,6 +2284,16 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
                     inp.outputs["Use ID Color"].default_value = 1.0
                 if has_rgid_any and "Use New Shading" in inp.outputs:
                     inp.outputs["Use New Shading"].default_value = 1.0
+
+        # Invert RGID on body/main materials when Face ID requires it so body shadows match the face
+        if should_invert_rgid:
+            for mat in bpy.data.materials:
+                if not mat.node_tree:
+                    continue
+                for n in mat.node_tree.nodes:
+                    if n.type == 'GROUP' and n.inputs.get("Invert RGID") is not None:
+                        n.inputs["Invert RGID"].default_value = True
+                        print(f"[WUWA TEXTURES] Set 'Invert RGID' = True on {mat.name}.{n.name}")
 
         # Setup WuWa Outlines Materials and LD Textures
         base_outline_mat = bpy.data.materials.get("WW - Outlines")
