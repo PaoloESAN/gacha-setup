@@ -1183,8 +1183,11 @@ def split_shape_keys(mesh_obj, shape_names=None):
     bpy.context.view_layer.objects.active = mesh_obj
     mesh_obj.select_set(True)
 
-    for source_name in shape_names:
-        if source_name not in keys:
+    for base_name in shape_names:
+        source_name = base_name if base_name in keys else (
+            f"{base_name}_100" if f"{base_name}_100" in keys else None
+        )
+        if not source_name:
             continue
         if f"{source_name}.L" in keys and f"{source_name}.R" in keys:
             continue

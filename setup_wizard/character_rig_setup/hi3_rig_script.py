@@ -1768,7 +1768,7 @@ def rig_character(
             if m_obj.parent_type == 'BONE' and m_obj.parent_bone in wb_names:
                 has_real_weapon_mesh = True
                 break
-            if any(mod.type == 'ARMATURE' and mod.object == obj for mod in m_obj.modifiers):
+            if any(mod.type == 'ARMATURE' and mod.object == ob for mod in m_obj.modifiers):
                 vg_indices = {g.index for g in m_obj.vertex_groups if g.name in wb_names}
                 if vg_indices and any(
                     g.group in vg_indices and g.weight > 0.01

@@ -30,7 +30,12 @@ def _ensure_hi3_pupil_scale_keys(mesh_obj):
     kb = sk.key_blocks
     if any(k in kb for k in ('Pupil_Scale', 'Pupil_Scale.L', 'Pupil_Scale.R')):
         return
-    lookat_kbs = [kb[k] for k in ('Eye_Lookat_Top', 'Eye_Lookat_Bottom', 'Eye_Lookat_Left', 'Eye_Lookat_Right') if k in kb]
+    lookat_kbs = [
+        kb[k]
+        for base in ('Eye_Lookat_Top', 'Eye_Lookat_Bottom', 'Eye_Lookat_Left', 'Eye_Lookat_Right')
+        for k in (base, f'{base}_100')
+        if k in kb
+    ]
     if not lookat_kbs:
         return
     basis = kb.get('Basis') or kb[0]
@@ -72,8 +77,9 @@ def build_wuwa_face_on_model(context, rig, primary, head_name):
         _ensure_hi3_pupil_scale_keys(mesh)
 
     def centroid(keys, side=None):
+        expanded = [c for k in keys for c in (k, f'{k}_100')]
         for mesh in [face] + [m for m in meshes if m != face]:
-            point = shared.feature_centroid(mesh, keys, side=side)
+            point = shared.feature_centroid(mesh, expanded, side=side)
             if point is not None:
                 return point
         return None
@@ -357,7 +363,12 @@ def build_wuwa_face_on_model(context, rig, primary, head_name):
             drive(key, f'max(0,min(1,{sign}*v/{distance*unit!r}))', [('v', bone, channel)])
 
         def first_key(*candidates):
-            return next((c for c in candidates if c in keys.key_blocks), None)
+            for c in candidates:
+                if c in keys.key_blocks:
+                    return c
+                if f'{c}_100' in keys.key_blocks:
+                    return f'{c}_100'
+            return None
 
         def drive_shared(key, bone_l, bone_r, channel='location.y', distance=.02, sign=1):
             drive(key, f'max(0,min(1,max({sign}*l,{sign}*r)/{distance*unit!r}))',
@@ -408,9 +419,11 @@ def build_wuwa_face_on_model(context, rig, primary, head_name):
                 key = f'E_Smile_{side}' if name == 'Smile' else f'E_{name}.{side}'
                 if key in keys.key_blocks:
                     linear(key, f'{name}.{side}')
-                elif name == 'Smile' and f'Eye_Wink02_{side}' in keys.key_blocks:
-                    linear(f'Eye_Wink02_{side}', f'{name}.{side}')
-                    hi3_mapped_keys.add(f'Eye_Wink02_{side}')
+                elif name == 'Smile':
+                    wink2 = first_key(f'Eye_Wink02_{side}')
+                    if wink2:
+                        linear(wink2, f'{name}.{side}')
+                        hi3_mapped_keys.add(wink2)
             for key, sign in [(f'M_Smile_{side}', 1), (f'M_Ennui_{side}', -1)]:
                 linear(key, f'Mouth.{side}', sign=sign)
             close_side = first_key(f'E_Close.{side}', f'Eye_Wink01_{side}', f'Eye_Wink02_{side}')
@@ -527,7 +540,9 @@ def build_wuwa_face_on_model(context, rig, primary, head_name):
     # WuWa-style triangle controls for any remaining undriven expression shapekeys
     # right above the brow row, below the eye/brow row, and below the mouth row.
     is_hi3_face = any(
-        any(sig in m.data.shape_keys.key_blocks for sig in ('Eyebrow_Angry', 'Eye_Wink01_L', 'Mouth_A01'))
+        any(sig in m.data.shape_keys.key_blocks
+            for base in ('Eyebrow_Angry', 'Eye_Wink01_L', 'Mouth_A01')
+            for sig in (base, f'{base}_100'))
         for m in meshes
     )
     if is_hi3_face:
@@ -559,8 +574,10 @@ def build_wuwa_face_on_model(context, rig, primary, head_name):
                 # Skip global base keys whose split .L/.R copies are already driven (avoids double-deform)
                 if f'key_blocks["{kn}.L"].value' in driven_by_mesh[m] or f'key_blocks["{kn}.R"].value' in driven_by_mesh[m]:
                     continue
-                # Skip single-sided _L/_R eyebrow copies when bilateral Eyebrow_* is already present
+                # Skip single-sided _L/_R (or _L_100/_R_100) eyebrow copies when bilateral Eyebrow_* is already present
                 if kn.endswith(('_L', '_R')) and kn[:-2] in sk_data.key_blocks and kl.startswith('eyebrow_'):
+                    continue
+                if kn.endswith(('_L_100', '_R_100')) and (kn[:-6] + '_100') in sk_data.key_blocks and kl.startswith('eyebrow_'):
                     continue
                 extra_sk_to_meshes.setdefault(kn, []).append(m)
 
