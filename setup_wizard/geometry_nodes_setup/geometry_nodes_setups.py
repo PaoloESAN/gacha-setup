@@ -2432,10 +2432,10 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
             # 1. Add Light Vectors Geometry Nodes Modifier
             if lv_group:
                 mod_name = f"Light Vectors {mesh.name}"
-                mod = mesh.modifiers.get(mod_name) or mesh.modifiers.get("Light Vectors")
+                mod = next((m for m in mesh.modifiers if m.type == 'NODES' and m.node_group == lv_group), None)
                 if not mod:
                     mod = mesh.modifiers.new(name=mod_name, type='NODES')
-                mod.node_group = lv_group
+                    mod.node_group = lv_group
 
                 # Assign object inputs using Blender 5.2 sock.value and dictionary fallbacks
                 if hasattr(lv_group, "interface") and hasattr(lv_group.interface, "items_tree"):
@@ -2460,10 +2460,10 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
             # 2. Add WW - Outlines Geometry Nodes Modifier
             if outlines_group:
                 mod_name = f"WW - Outlines {mesh.name}"
-                mod = mesh.modifiers.get(mod_name) or mesh.modifiers.get("WW - Outlines") or mesh.modifiers.get("Outlines")
+                mod = next((m for m in mesh.modifiers if m.type == 'NODES' and m.node_group == outlines_group), None)
                 if not mod:
                     mod = mesh.modifiers.new(name=mod_name, type='NODES')
-                mod.node_group = outlines_group
+                    mod.node_group = outlines_group
 
                 # Assign camera and outline materials
                 outline_mat = bpy.data.materials.get("WW - Outlines")
