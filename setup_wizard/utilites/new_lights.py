@@ -261,21 +261,41 @@ def localize_materials(objects, owner=None, force=False):
 
 
 def light_group():
-    group = next((g for g in bpy.data.node_groups if g.get(VERSION) == 1), None)
-    if group and group.get(COLOR_VERSION) == CURRENT_COLOR_VERSION:
-        npr_lights.ensure_npr_eye_expr_exposed(group)
-        return group
+    candidates = [
+        g for g in bpy.data.node_groups
+        if g.bl_idname == 'ShaderNodeTree' and (
+            g.get(VERSION) == 1
+            or (g.name.startswith('New Light Type') and any(
+                getattr(i, 'item_type', '') == 'SOCKET' and i.in_out == 'INPUT' and i.name == 'Index'
+                for i in g.interface.items_tree
+            ))
+        )
+    ]
+    current = next((g for g in candidates if g.get(COLOR_VERSION) == CURRENT_COLOR_VERSION), None)
+    if current is not None:
+        current[VERSION] = 1
+        npr_lights.ensure_npr_eye_expr_exposed(current)
+        for old in candidates:
+            if old is current:
+                continue
+            old.user_remap(current)
+            bpy.data.node_groups.remove(old)
+        return current
+
     path = Path(__file__).with_name('NewLights.blend')
     with bpy.data.libraries.load(str(path), link=False) as (source, target):
         target.node_groups = ['New Light Type']
     updated = target.node_groups[0]
-    if group:
-        name = group.name
-        group.user_remap(updated)
-        bpy.data.node_groups.remove(group)
-        updated.name = name
-    npr_lights.ensure_npr_eye_expr_exposed(updated)
+    primary_name = candidates[0].name if candidates else 'New Light Type'
+    for old in candidates:
+        if old is updated:
+            continue
+        old.user_remap(updated)
+        bpy.data.node_groups.remove(old)
+    updated.name = primary_name
+    updated[VERSION] = 1
     updated[COLOR_VERSION] = CURRENT_COLOR_VERSION
+    npr_lights.ensure_npr_eye_expr_exposed(updated)
     return updated
 
 

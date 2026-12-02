@@ -1468,7 +1468,16 @@ def _ensure_group_input_socket(tree, name, socket_type, default_value):
 
 def ensure_npr_eye_expr_exposed(light_group=None):
     """Expose Sclera/Pupil/Expressions controls directly on `NPR` and `New Light Type` nodes."""
-    npr_grp = find_npr_eye_expr_group()
+    npr_grp = None
+    if light_group is not None:
+        for n in light_group.nodes:
+            if n.type == 'GROUP' and n.node_tree and any(
+                n.node_tree.nodes.get(name) is not None for name in _NPR_EYE_EXPR_NODE_NAMES
+            ):
+                npr_grp = n.node_tree
+                break
+    if npr_grp is None:
+        npr_grp = find_npr_eye_expr_group()
     if npr_grp is None:
         return
     gi_npr = next((n for n in npr_grp.nodes if n.type == 'GROUP_INPUT'), None)
