@@ -19,7 +19,7 @@ from setup_wizard.import_order import (
 )
 from setup_wizard.texture_import_setup.texture_importer_types import GenshinTextureImporter, TextureImporterFactory, TextureImporterType
 from setup_wizard.utils.texture_utils import fix_missing_textures, load_or_get_image, scan_directory_for_textures
-from setup_wizard.utils.zzz_material_json import texture_environments
+from setup_wizard.utils.zzz_material_json import load_zzz_material_jsons, texture_environments
 
 
 def _should_invert_wuwa_rgid(face_id_image):
@@ -645,19 +645,6 @@ class ZenlessZoneZeroTextureImporterFacade(GameTextureImporter):
         return best
 
     def _build_zzz_json_texture_map(self, folder):
-        candidates_dirs = [folder]
-        if os.path.isdir(folder):
-            for entry in sorted(os.listdir(folder), key=str.casefold):
-                full_entry = os.path.join(folder, entry)
-                if os.path.isdir(full_entry) and entry.lower() in ("materials", "material"):
-                    candidates_dirs.append(full_entry)
-
-        materials_dir = None
-        for d in candidates_dirs:
-            if os.path.isdir(d) and any(f.lower().endswith(".json") and not f.startswith("._") and not f.startswith(".") for f in os.listdir(d)):
-                materials_dir = d
-                break
-
         # Find texture directory (case-insensitive for Linux)
         tex_dir = folder
         if os.path.isdir(folder):
@@ -668,7 +655,8 @@ class ZenlessZoneZeroTextureImporterFacade(GameTextureImporter):
                         tex_dir = sub
                         break
 
-        if not materials_dir or not os.path.isdir(tex_dir):
+        mat_jsons = load_zzz_material_jsons(folder)
+        if not mat_jsons or not os.path.isdir(tex_dir):
             return {}, tex_dir
 
         image_files = [os.path.basename(path) for path in scan_directory_for_textures(folder)[0].values()]
@@ -691,18 +679,8 @@ class ZenlessZoneZeroTextureImporterFacade(GameTextureImporter):
             return None
 
         mat_map = {}
-        for jf in sorted(os.listdir(materials_dir), key=str.casefold):
-            if not jf.lower().endswith(".json") or jf.startswith("._") or jf.startswith("."):
-                continue
-            jpath = os.path.join(materials_dir, jf)
-            try:
-                with open(jpath, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-            except Exception:
-                continue
-                
+        for mat_key, data in mat_jsons.items():
             tex_envs = texture_environments(data) or {}
-            mat_key = os.path.splitext(jf)[0].lower()
             
             extracted = {}
             slot_mappings = {
