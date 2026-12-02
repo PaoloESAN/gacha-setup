@@ -14,7 +14,7 @@ MODE = '_gacha_lights_plus_mode'
 MODE_NPR = 3
 VERSION = '_gacha_lights_plus_version'
 COLOR_VERSION = '_gacha_lights_plus_color_version'
-CURRENT_COLOR_VERSION = 8
+CURRENT_COLOR_VERSION = 9
 
 
 def supported():
@@ -263,6 +263,7 @@ def localize_materials(objects, owner=None, force=False):
 def light_group():
     group = next((g for g in bpy.data.node_groups if g.get(VERSION) == 1), None)
     if group and group.get(COLOR_VERSION) == CURRENT_COLOR_VERSION:
+        npr_lights.ensure_npr_eye_expr_exposed(group)
         return group
     path = Path(__file__).with_name('NewLights.blend')
     with bpy.data.libraries.load(str(path), link=False) as (source, target):
@@ -273,6 +274,8 @@ def light_group():
         group.user_remap(updated)
         bpy.data.node_groups.remove(group)
         updated.name = name
+    npr_lights.ensure_npr_eye_expr_exposed(updated)
+    updated[COLOR_VERSION] = CURRENT_COLOR_VERSION
     return updated
 
 
@@ -411,9 +414,16 @@ def setup_material(material, owner, group, exclusions=None, clone_cache=None):
         tree.links.new(node.outputs['Shader'], target_socket)
         npr_lights.wire_npr_inputs(material, tree, source, node, clone_cache=clone_cache)
         _wrap_goo_links(tree, source, node, target_socket)
+        visible_sockets = {
+            'Shader',
+            'Sclera Color',
+            'Sclera Glow',
+            'Pupil Color',
+            'Pupil Glow',
+            'Expressions Glow',
+        }
         for socket in node.inputs:
-            if socket.name != 'Shader':
-                socket.hide = True
+            socket.hide = socket.name not in visible_sockets
         node.inputs['Index'].default_value = int(owner.get(MODE, 0))
         _sync_node_eye_expr(node, material)
         count += 1
@@ -684,18 +694,30 @@ class GACHA_PT_NPRLightSettings(Panel):
                     frow.active = float(light.get('Range', 0.0)) > 0.001
                     frow.prop(light, '["Fade Size"]', text='Fade Size', slider=True)
 
-        scene = context.scene
-        if scene is not None:
+        npr_grp = npr_lights.find_npr_eye_expr_group()
+        if npr_grp is not None:
             ebox = layout.box()
             ebox.label(text='Eyes & Expressions', icon='HIDE_OFF')
             ecol = ebox.column(align=True)
-            row = ecol.row(align=True)
-            row.prop(scene, 'gacha_npr_sclera_tint', text='')
-            row.prop(scene, 'gacha_npr_sclera_emission', text='Sclera Glow', slider=True)
-            row = ecol.row(align=True)
-            row.prop(scene, 'gacha_npr_pupil_tint', text='')
-            row.prop(scene, 'gacha_npr_pupil_emission', text='Pupil Glow', slider=True)
-            ecol.prop(scene, 'gacha_npr_expr_emission', text='Expressions Glow', slider=True)
+            n_st = npr_grp.nodes.get('NPR_ScleraTint')
+            n_se = npr_grp.nodes.get('NPR_ScleraEmission')
+            if n_st is not None or n_se is not None:
+                row = ecol.row(align=True)
+                if n_st is not None:
+                    row.prop(n_st.outputs[0], 'default_value', text='')
+                if n_se is not None:
+                    row.prop(n_se.outputs[0], 'default_value', text='Sclera Glow')
+            n_pt = npr_grp.nodes.get('NPR_PupilTint')
+            n_pe = npr_grp.nodes.get('NPR_PupilEmission')
+            if n_pt is not None or n_pe is not None:
+                row = ecol.row(align=True)
+                if n_pt is not None:
+                    row.prop(n_pt.outputs[0], 'default_value', text='')
+                if n_pe is not None:
+                    row.prop(n_pe.outputs[0], 'default_value', text='Pupil Glow')
+            n_xe = npr_grp.nodes.get('NPR_ExprEmission')
+            if n_xe is not None:
+                ecol.prop(n_xe.outputs[0], 'default_value', text='Expressions Glow')
 
 
 def register():

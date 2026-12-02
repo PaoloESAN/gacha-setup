@@ -1417,49 +1417,145 @@ def sync_npr_world_light(scene=None, is_render=False):
             grp.update_tag()
 
 
-def sync_npr_eye_expr_settings(scene=None):
-    """Sync Scene-level Sclera / Pupil / Expressions settings into the shared NPR node group."""
-    if scene is None:
-        scene = getattr(bpy.context, 'scene', None)
-    if scene is None:
+_NPR_EYE_EXPR_NODE_NAMES = (
+    'NPR_ScleraTint',
+    'NPR_ScleraEmission',
+    'NPR_PupilTint',
+    'NPR_PupilEmission',
+    'NPR_ExprEmission',
+)
+
+
+def find_npr_eye_expr_group():
+    """Return the shared NPR ShaderNodeTree containing the Sclera/Pupil/Expr nodes."""
+    for grp in bpy.data.node_groups:
+        if grp.bl_idname != 'ShaderNodeTree':
+            continue
+        if any(grp.nodes.get(name) is not None for name in _NPR_EYE_EXPR_NODE_NAMES):
+            return grp
+    return None
+
+
+_NPR_EXPOSED_EYE_EXPR_SPECS = (
+    ('Sclera Color', 'NodeSocketColor', (1.0, 1.0, 1.0, 1.0), 'NPR_ScleraTint', 'MULTIPLY'),
+    ('Sclera Glow', 'NodeSocketFloat', 0.0, 'NPR_ScleraEmission', 'ADD'),
+    ('Pupil Color', 'NodeSocketColor', (1.0, 1.0, 1.0, 1.0), 'NPR_PupilTint', 'MULTIPLY'),
+    ('Pupil Glow', 'NodeSocketFloat', 0.0, 'NPR_PupilEmission', 'ADD'),
+    ('Expressions Glow', 'NodeSocketFloat', 0.0, 'NPR_ExprEmission', 'ADD'),
+)
+
+
+def _ensure_group_input_socket(tree, name, socket_type, default_value):
+    if hasattr(tree, 'interface'):
+        for item in tree.interface.items_tree:
+            if getattr(item, 'item_type', '') == 'SOCKET' and item.in_out == 'INPUT' and item.name == name:
+                return item
+        sock = tree.interface.new_socket(name=name, in_out='INPUT', socket_type=socket_type)
+        sock.default_value = default_value
+        if socket_type == 'NodeSocketFloat':
+            sock.min_value = 0.0
+            sock.max_value = 5.0
+        return sock
+    if name in tree.inputs:
+        return tree.inputs[name]
+    sock = tree.inputs.new(socket_type, name)
+    sock.default_value = default_value
+    if socket_type == 'NodeSocketFloat':
+        sock.min_value = 0.0
+        sock.max_value = 5.0
+    return sock
+
+
+def ensure_npr_eye_expr_exposed(light_group=None):
+    """Expose Sclera/Pupil/Expressions controls directly on `NPR` and `New Light Type` nodes."""
+    npr_grp = find_npr_eye_expr_group()
+    if npr_grp is None:
+        return
+    gi_npr = next((n for n in npr_grp.nodes if n.type == 'GROUP_INPUT'), None)
+    if gi_npr is None:
         return
 
-    s_tint = tuple(scene.get('_gacha_npr_sclera_tint', (1.0, 1.0, 1.0)))
-    s_emi = float(scene.get('_gacha_npr_sclera_emission', 0.0))
-    p_tint = tuple(scene.get('_gacha_npr_pupil_tint', (1.0, 1.0, 1.0)))
-    p_emi = float(scene.get('_gacha_npr_pupil_emission', 0.0))
-    x_emi = float(scene.get('_gacha_npr_expr_emission', 0.0))
-
-    for grp in bpy.data.node_groups:
-        n_st = grp.nodes.get('NPR_ScleraTint')
-        n_se = grp.nodes.get('NPR_ScleraEmission')
-        n_pt = grp.nodes.get('NPR_PupilTint')
-        n_pe = grp.nodes.get('NPR_PupilEmission')
-        n_xe = grp.nodes.get('NPR_ExprEmission')
-        if not any((n_st, n_se, n_pt, n_pe, n_xe)):
+    changed_npr = False
+    for sock_name, sock_type, default_val, src_node_name, op in _NPR_EXPOSED_EYE_EXPR_SPECS:
+        _ensure_group_input_socket(npr_grp, sock_name, sock_type, default_val)
+        src_node = npr_grp.nodes.get(src_node_name)
+        gi_out = gi_npr.outputs.get(sock_name)
+        if src_node is None or gi_out is None:
             continue
-        changed = False
-        if n_st is not None:
-            cur = n_st.outputs[0].default_value
-            if abs(cur[0] - s_tint[0]) > 1e-5 or abs(cur[1] - s_tint[1]) > 1e-5 or abs(cur[2] - s_tint[2]) > 1e-5:
-                n_st.outputs[0].default_value = (s_tint[0], s_tint[1], s_tint[2], 1.0)
-                changed = True
-        if n_se is not None and abs(float(n_se.outputs[0].default_value) - s_emi) > 1e-5:
-            n_se.outputs[0].default_value = s_emi
-            changed = True
-        if n_pt is not None:
-            cur = n_pt.outputs[0].default_value
-            if abs(cur[0] - p_tint[0]) > 1e-5 or abs(cur[1] - p_tint[1]) > 1e-5 or abs(cur[2] - p_tint[2]) > 1e-5:
-                n_pt.outputs[0].default_value = (p_tint[0], p_tint[1], p_tint[2], 1.0)
-                changed = True
-        if n_pe is not None and abs(float(n_pe.outputs[0].default_value) - p_emi) > 1e-5:
-            n_pe.outputs[0].default_value = p_emi
-            changed = True
-        if n_xe is not None and abs(float(n_xe.outputs[0].default_value) - x_emi) > 1e-5:
-            n_xe.outputs[0].default_value = x_emi
-            changed = True
-        if changed:
+        comb_name = f'NPR_Exposed_{src_node_name}'
+        if npr_grp.nodes.get(comb_name) is not None:
+            continue
+        outgoing = [l.to_socket for l in list(src_node.outputs[0].links)]
+        if not outgoing:
+            continue
+        if op == 'MULTIPLY':
+            comb = npr_grp.nodes.new('ShaderNodeMix')
+            comb.data_type = 'RGBA'
+            comb.blend_type = 'MULTIPLY'
+            comb.inputs['Factor'].default_value = 1.0
+            comb.name = comb_name
+            comb.location = (src_node.location.x + 180, src_node.location.y)
+            npr_grp.links.new(src_node.outputs[0], comb.inputs['A'])
+            npr_grp.links.new(gi_out, comb.inputs['B'])
+            out_sock = comb.outputs['Result']
+        else:
+            comb = npr_grp.nodes.new('ShaderNodeMath')
+            comb.operation = 'ADD'
+            comb.name = comb_name
+            comb.location = (src_node.location.x + 180, src_node.location.y)
+            npr_grp.links.new(src_node.outputs[0], comb.inputs[0])
+            npr_grp.links.new(gi_out, comb.inputs[1])
+            out_sock = comb.outputs['Value']
+        for dst in outgoing:
+            npr_grp.links.new(out_sock, dst)
+        changed_npr = True
+    if changed_npr:
+        npr_grp.update_tag()
+
+    # Forward the 5 sockets through any wrapper `New Light Type` group that instances `npr_grp`
+    targets = [light_group] if light_group is not None else [
+        g for g in bpy.data.node_groups if g.bl_idname == 'ShaderNodeTree'
+    ]
+    for grp in targets:
+        if grp is None or grp == npr_grp:
+            continue
+        npr_nodes = [n for n in grp.nodes if n.type == 'GROUP' and n.node_tree == npr_grp]
+        if not npr_nodes:
+            continue
+        gi = next((n for n in grp.nodes if n.type == 'GROUP_INPUT'), None)
+        if gi is None:
+            continue
+        changed_lg = False
+        for sock_name, sock_type, default_val, _, _ in _NPR_EXPOSED_EYE_EXPR_SPECS:
+            _ensure_group_input_socket(grp, sock_name, sock_type, default_val)
+            gi_out = gi.outputs.get(sock_name)
+            if gi_out is None:
+                continue
+            for nn in npr_nodes:
+                nn_in = nn.inputs.get(sock_name)
+                if nn_in is not None and not nn_in.is_linked:
+                    grp.links.new(gi_out, nn_in)
+                    changed_lg = True
+        if changed_lg:
             grp.update_tag()
+
+    # Keep the 5 exposed sockets visible on every `New Light Type` node in materials
+    exposed_names = {spec[0] for spec in _NPR_EXPOSED_EYE_EXPR_SPECS}
+    for mat in bpy.data.materials:
+        nt = getattr(mat, 'node_tree', None)
+        if not nt:
+            continue
+        for node in nt.nodes:
+            if node.type == 'GROUP' and node.node_tree and any(n in node.inputs for n in exposed_names):
+                for name in exposed_names:
+                    inp = node.inputs.get(name)
+                    if inp is not None and inp.hide:
+                        inp.hide = False
+
+
+def sync_npr_eye_expr_settings(scene=None):
+    """Ensure NPR Sclera / Pupil / Expressions sockets are exposed directly on New Light Type."""
+    ensure_npr_eye_expr_exposed()
 
 
 @persistent
