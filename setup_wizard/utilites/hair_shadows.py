@@ -120,7 +120,7 @@ def character_masks(obj):
 def _group(scope, scene):
     """Append the original Sandrone group; keep its nodes, links and defaults."""
     from pathlib import Path
-    template = next((g for g in bpy.data.node_groups if g.get('csw_hair_shadow_template') and g.get('csw_library_version') == 1), None)
+    template = next((g for g in bpy.data.node_groups if g.get('csw_hair_shadow_template') and g.get('csw_library_version') == 2), None)
     if template is None:
         asset = Path(__file__).with_name('hair_shadows.blend')
         with bpy.data.libraries.load(str(asset), link=False) as (source, target):
@@ -129,7 +129,7 @@ def _group(scope, scene):
     group = template.copy()
     group.name = 'Hair Shadows'
     del group['csw_hair_shadow_template']
-    group['csw_effect'], group['csw_scope'], group['csw_version'] = 'hair', scope, 4
+    group['csw_effect'], group['csw_scope'], group['csw_version'] = 'hair', scope, 5
     if group.animation_data:
         for curve in group.animation_data.drivers:
             for variable in curve.driver.variables:
@@ -147,7 +147,7 @@ def _replace_group(node, group):
     inputs = [(aliases.get(s.name, s.name), l.from_socket) for s in node.inputs for l in list(s.links)]
     consumers = [(s.name, l.to_socket) for s in node.outputs for l in list(s.links)]
     controls = {}
-    for name in ('Offset X', 'Offset Y', 'Shadow Tint', 'Strength'):
+    for name in ('Offset X', 'Offset Y', 'Shadow Tint', 'Strength', 'Distance Scale'):
         old_name = next((old for old, new in aliases.items() if new == name and old in node.inputs), name)
         if old_name in node.inputs:
             value = node.inputs[old_name].default_value
@@ -538,7 +538,7 @@ def execute_hair_shadows(context):
         goo_tint = _detect_goo_face_shadow_tint(meshes, masks)
         if goo_tint is not None and 'Shadow Tint' in node.inputs:
             node.inputs['Shadow Tint'].default_value = goo_tint
-    elif node.node_tree.get('csw_version', 0) < 4:
+    elif node.node_tree.get('csw_version', 0) < 5:
         _replace_group(node, _group(scope, context.scene))
     for pass_name, input_name in zip(aovs, ('face_mask', 'hair_mask', 'Depth')):
         output = rl_hs.outputs.get(pass_name)
@@ -548,7 +548,7 @@ def execute_hair_shadows(context):
     tree.links.new(rl_hs.outputs['Depth'], node.inputs['Camera Distance'])
     insert_effect(tree, context.scene, rl, node)
     for s in node.inputs:
-        s.hide = s.name not in ('Offset X', 'Offset Y', 'Shadow Tint', 'Strength')
+        s.hide = s.name not in ('Offset X', 'Offset Y', 'Shadow Tint', 'Strength', 'Distance Scale')
     node.outputs['Shadow Mask'].hide = True
     set_viewport_compositor_always(context)
     return True, f'Hair Shadows applied to {owner.name} (using Render Layer "{hs_vl.name}"). Adjust Offset X, Offset Y, Shadow Tint and Strength in the compositor group.'

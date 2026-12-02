@@ -13,7 +13,7 @@ def build():
         raise RuntimeError('Build this library with Blender 4.5.')
     group = bpy.data.node_groups.new('Sandrone Hair Shadow - Danica', 'CompositorNodeTree')
     group['csw_hair_shadow_template'] = True
-    group['csw_library_version'] = 1
+    group['csw_library_version'] = 2
     group['csw_library_blender'] = bpy.app.version_string
     inputs = (
         ('Image', 'NodeSocketColor', (0, 0, 0, 1)),
@@ -27,12 +27,16 @@ def build():
         ('Strength', 'NodeSocketFloat', 1),
         ('Shadow Tint', 'NodeSocketColor', (.95, .69, .65, 1)),
         ('Camera Distance', 'NodeSocketFloat', 0),
-        ('Distance Fade Start', 'NodeSocketFloat', .7),
-        ('Distance Fade End', 'NodeSocketFloat', 1),
+        ('Distance Fade Start', 'NodeSocketFloat', 50.0),
+        ('Distance Fade End', 'NodeSocketFloat', 100.0),
+        ('Distance Scale', 'NodeSocketFloat', 1.0),
     )
     for name, kind, default in inputs:
         item = group.interface.new_socket(name=name, in_out='INPUT', socket_type=kind)
         item.default_value = default
+        if name == 'Distance Scale':
+            item.min_value = 0.0
+            item.max_value = 1.0
     for name, kind in (('Image', 'NodeSocketColor'), ('Shadow Mask', 'NodeSocketFloat')):
         group.interface.new_socket(name=name, in_out='OUTPUT', socket_type=kind)
 
@@ -68,14 +72,25 @@ def build():
     # Intentionally unbound in the library; Append binds the destination scene.
     x = math('Scale Offset X', 'MULTIPLY', c['Offset X'], render_scale.outputs[0])
     y = math('Scale Offset Y', 'MULTIPLY', c['Offset Y'], render_scale.outputs[0])
+    safe_dist = math('Safe Camera Distance', 'MAXIMUM', c['Camera Distance'], 0.15)
+    raw_scale = math('Perspective Ratio', 'DIVIDE', 0.5, safe_dist)
+    ratio_min = math('Ratio Min', 'MAXIMUM', raw_scale, 0.08)
+    ratio_clamped = math('Ratio Max', 'MINIMUM', ratio_min, 2.0)
+    scale_delta = math('Scale Delta', 'SUBTRACT', ratio_clamped, 1.0)
+    scaled_delta = math('Scale Delta Weighted', 'MULTIPLY', scale_delta, c['Distance Scale'])
+    persp_scale = math('Final Distance Scale', 'ADD', 1.0, scaled_delta)
+    dx = math('Displace X', 'MULTIPLY', x, persp_scale)
+    dy = math('Displace Y', 'MULTIPLY', y, persp_scale)
+    comb_vec = node('CompositorNodeCombineXYZ', 'Displace Vector')
+    link(dx, comb_vec.inputs['X'])
+    link(dy, comb_vec.inputs['Y'])
     samples = []
     for name, source in (('Sample Depth', c['Depth']), ('Sample Hair', c['hair_mask'])):
-        n = node('CompositorNodeTranslate', name)
-        n.use_relative = False
-        n.interpolation = 'BILINEAR'
+        n = node('CompositorNodeDisplace', name)
         link(source, n.inputs['Image'])
-        link(x, n.inputs['X'])
-        link(y, n.inputs['Y'])
+        link(comb_vec.outputs['Vector'], n.inputs['Vector'])
+        n.inputs['X Scale'].default_value = 1.0
+        n.inputs['Y Scale'].default_value = 1.0
         samples.append(n.outputs[0])
     biased = math('View Depth minus Threshold', 'SUBTRACT', c['Depth'], c['Threshold'])
     difference = math('Sample minus Biased Depth', 'SUBTRACT', samples[0], biased)
