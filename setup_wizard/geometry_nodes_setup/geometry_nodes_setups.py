@@ -2432,14 +2432,23 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
             # 1. Add Light Vectors Geometry Nodes Modifier
             if lv_group:
                 mod_name = f"Light Vectors {mesh.name}"
-                mod = next((m for m in mesh.modifiers if m.type == 'NODES' and m.node_group == lv_group), None)
+                lv_mods = [
+                    m for m in mesh.modifiers
+                    if m.type == 'NODES' and m.node_group and (
+                        m.node_group == lv_group or 'light vectors' in m.node_group.name.lower()
+                    )
+                ]
+                mod = lv_mods[0] if lv_mods else None
+                for dup in lv_mods[1:]:
+                    mesh.modifiers.remove(dup)
                 if not mod:
                     mod = mesh.modifiers.new(name=mod_name, type='NODES')
                     mod.node_group = lv_group
+                active_lv_group = mod.node_group or lv_group
 
                 # Assign object inputs using Blender 5.2 sock.value and dictionary fallbacks
-                if hasattr(lv_group, "interface") and hasattr(lv_group.interface, "items_tree"):
-                    for item in lv_group.interface.items_tree:
+                if hasattr(active_lv_group, "interface") and hasattr(active_lv_group.interface, "items_tree"):
+                    for item in active_lv_group.interface.items_tree:
                         if getattr(item, 'item_type', '') == 'SOCKET' and getattr(item, 'in_out', '') == 'INPUT':
                             ident = getattr(item, 'identifier', '')
                             name = item.name
@@ -2460,10 +2469,19 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
             # 2. Add WW - Outlines Geometry Nodes Modifier
             if outlines_group:
                 mod_name = f"WW - Outlines {mesh.name}"
-                mod = next((m for m in mesh.modifiers if m.type == 'NODES' and m.node_group == outlines_group), None)
+                ol_mods = [
+                    m for m in mesh.modifiers
+                    if m.type == 'NODES' and m.node_group and (
+                        m.node_group == outlines_group or 'outline' in m.node_group.name.lower()
+                    )
+                ]
+                mod = ol_mods[0] if ol_mods else None
+                for dup in ol_mods[1:]:
+                    mesh.modifiers.remove(dup)
                 if not mod:
                     mod = mesh.modifiers.new(name=mod_name, type='NODES')
                     mod.node_group = outlines_group
+                active_ol_group = mod.node_group or outlines_group
 
                 # Assign camera and outline materials
                 outline_mat = bpy.data.materials.get("WW - Outlines")
@@ -2477,8 +2495,8 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
                             char_materials.append(slot.material)
 
                 def _set_outline_input(socket_name, val):
-                    if hasattr(outlines_group, "interface") and hasattr(outlines_group.interface, "items_tree"):
-                        for item in outlines_group.interface.items_tree:
+                    if hasattr(active_ol_group, "interface") and hasattr(active_ol_group.interface, "items_tree"):
+                        for item in active_ol_group.interface.items_tree:
                             if getattr(item, 'item_type', '') == 'SOCKET' and getattr(item, 'in_out', '') == 'INPUT':
                                 if item.name.strip() == socket_name.strip():
                                     ident = item.identifier
