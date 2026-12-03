@@ -962,9 +962,10 @@ class GenshinImpactDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                     if material_name.startswith('Beyd_Avatar_'):
                         is_numbered_pupil = False
                     else:
-                        from setup_wizard.utils.aether_gun_pupil import is_aether_gun, TAG as AETHER_GUN_PUPIL
-                        if is_aether_gun(mesh, material_name):
-                            mesh[AETHER_GUN_PUPIL] = True
+                        from setup_wizard.utils.aether_gun_pupil import get_single_pupil_character, TAG as AETHER_GUN_PUPIL
+                        single_pupil_char = get_single_pupil_character(mesh, material_name)
+                        if single_pupil_char:
+                            mesh[AETHER_GUN_PUPIL] = single_pupil_char
                             is_numbered_pupil = True
                     if is_numbered_pupil:
                         mesh_body_part_name = 'New Pupil'

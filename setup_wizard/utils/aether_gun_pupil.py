@@ -1,14 +1,35 @@
-"""Single-material pupil exception for Avatar_Boy_Gun_AetherShadow only."""
+"""Single-material pupil exceptions (Avatar_Boy_Gun_AetherShadow, PlayerBoyCostumeCWXR)."""
 
 TAG = 'setup_wizard_aether_gun_pupil'
 
+SINGLE_PUPIL_CHARACTERS = {
+    'Avatar_Boy_Gun_AetherShadow': (
+        'HoYoverse - Genshin New Pupil [AetherShadow Gun]',
+        'Avatar_Boy_Gun_AetherShadow_Mat_Pupil',
+    ),
+    'Avatar_Boy_Sword_PlayerBoyCostumeCWXR': (
+        'HoYoverse - Genshin New Pupil [Aether CWXR]',
+        'Avatar_Boy_Sword_PlayerBoyCostumeCWXR_Mat_Pupil',
+    ),
+}
+
+
+def get_single_pupil_character(mesh=None, material_name=''):
+    if mesh is not None:
+        tag_val = mesh.get(TAG)
+        if isinstance(tag_val, str) and tag_val in SINGLE_PUPIL_CHARACTERS:
+            return tag_val
+    from setup_wizard.replace_default_materials_setup.game_default_material_replacers import is_specific_character
+    for char_key in SINGLE_PUPIL_CHARACTERS:
+        if is_specific_character(char_key, mesh=mesh, material=material_name, allow_context=False):
+            return char_key
+    if mesh is not None and mesh.get(TAG):
+        return 'Avatar_Boy_Gun_AetherShadow'
+    return None
+
 
 def is_aether_gun(mesh=None, material_name=''):
-    if mesh is not None and mesh.get(TAG):
-        return True
-    from setup_wizard.replace_default_materials_setup.game_default_material_replacers import is_specific_character
-    return is_specific_character('Avatar_Boy_Gun_AetherShadow', mesh=mesh,
-                                 material=material_name, allow_context=False)
+    return get_single_pupil_character(mesh=mesh, material_name=material_name) is not None
 
 
 def disable_lightmap(material):
@@ -34,13 +55,15 @@ def disable_lightmap(material):
 
 
 def setup_single_pupil(mesh, template):
-    mesh[TAG] = True
+    char_key = get_single_pupil_character(mesh) or 'Avatar_Boy_Gun_AetherShadow'
+    mat_label, orig_mat_name = SINGLE_PUPIL_CHARACTERS[char_key]
+    mesh[TAG] = char_key
     material = next((m for m in mesh.data.materials if m and m.get(TAG)), None)
     if material is None:
         material = template.copy()
-        material.name = 'HoYoverse - Genshin New Pupil [AetherShadow Gun]'
-        material[TAG] = True
-        material['_original_material_name'] = 'Avatar_Boy_Gun_AetherShadow_Mat_Pupil'
+        material.name = mat_label
+        material[TAG] = char_key
+        material['_original_material_name'] = orig_mat_name
         # Keep the pupil images isolated from other characters' materials.
         for node in material.node_tree.nodes:
             if node.type == 'GROUP' and node.node_tree and 'pupilatodo' in node.node_tree.name.lower():
