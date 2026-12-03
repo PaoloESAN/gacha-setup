@@ -197,6 +197,10 @@ def make_panel_handle_widget(kind, wgt_coll):
         N = 16
         pts = [(r * math.cos(2 * math.pi * i / N), r * math.sin(2 * math.pi * i / N)) for i in range(N)]
         wb.add_polyline(pts, closed=True)
+    elif kind == 'knob_diamond':
+        # Crisp diamond joystick handle for 2D Eyebrows / Eyes expression grids
+        wb.add_polyline([(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)], closed=True)
+        wb.add_polyline([(0.0, 0.42), (0.42, 0.0), (0.0, -0.42), (-0.42, 0.0)], closed=True)
     elif kind == 'knob_v':
         # Vertical slider knob (compact horizontal capsule with center bar)
         wb.add_rect(-0.85, -0.55, 0.85, 0.55)
@@ -411,12 +415,13 @@ def build_shape_keys_panel(
     controls = []
 
     # Pre-create handle widgets
-    wgt_knob_box   = make_panel_handle_widget('knob_box', wgt_coll)
-    wgt_knob_pad   = make_panel_handle_widget('knob_pad', wgt_coll)
-    wgt_knob_v     = make_panel_handle_widget('knob_v', wgt_coll)
-    wgt_knob_slot1 = make_panel_handle_widget('knob_slot1', wgt_coll)
-    wgt_knob_slot2 = make_panel_handle_widget('knob_slot2', wgt_coll)
-    wgt_root_tab   = make_panel_handle_widget('root_tab', wgt_coll)
+    wgt_knob_box     = make_panel_handle_widget('knob_box', wgt_coll)
+    wgt_knob_pad     = make_panel_handle_widget('knob_pad', wgt_coll)
+    wgt_knob_diamond = make_panel_handle_widget('knob_diamond', wgt_coll)
+    wgt_knob_v       = make_panel_handle_widget('knob_v', wgt_coll)
+    wgt_knob_slot1   = make_panel_handle_widget('knob_slot1', wgt_coll)
+    wgt_knob_slot2   = make_panel_handle_widget('knob_slot2', wgt_coll)
+    wgt_root_tab     = make_panel_handle_widget('root_tab', wgt_coll)
 
     def _to_world(lx, lz):
         return origin_world + right * lx + up * lz
@@ -427,7 +432,7 @@ def build_shape_keys_panel(
         z_mid = 0.5 * (z_top + z_bot)
         wb.add_rect(x0, z_bot, x0 + width, z_top)
 
-        rng = item.get('range', 'pos')  # 'pos' or 'both'
+        rng = item.get('range', 'pos')  # 'pos', 'neg', or 'both'
         lbl = item.get('label', '')
         if rng == 'both':
             lim = max(u * 0.02, (width - 2.0 * HSLIDER_PAD) * 0.5)
@@ -446,6 +451,14 @@ def build_shape_keys_panel(
             if lbl:
                 wb.add_text(lbl, knob_x, z_top + u * 0.024, HSLIDER_H * 0.44,
                             align_x='CENTER', align_y='CENTER', max_width=width)
+        elif rng == 'neg':
+            # Default-ON horizontal slider: knob rests on the right, drags left to turn off
+            if lbl:
+                text_x = x0 + HSLIDER_PAD * 0.65
+                max_tw = max(u * 0.05, width - HSLIDER_PAD * 2.65)
+                wb.add_text(lbl, text_x, z_mid, HSLIDER_H * 0.56, align_x='LEFT', align_y='CENTER', max_width=max_tw)
+            lim = max(u * 0.02, width - 2.0 * HSLIDER_PAD)
+            knob_x = x0 + width - HSLIDER_PAD
         else:
             # Label neatly inside the right portion of the track box (clear of rest knob on left)
             if lbl:
@@ -628,6 +641,97 @@ def build_shape_keys_panel(
             'free': ('X', 'Z'),
             'range': 'both',
             'shape_scale': Vector((u * 0.036, u * 0.036, u * 0.036)),
+            'drivers': drivers,
+            'panel_space': True,
+            'parent_bone': root_name,
+        })
+
+    def _draw_grid_pad(x0, z_top, width, height, item):
+        """Draw a square or rectangular 2D expression grid pad (Eyebrows / Eyes style)."""
+        x1 = x0 + width
+        z_bot = z_top - height
+        cx = 0.5 * (x0 + x1)
+        cz = 0.5 * (z_top + z_bot)
+
+        cols = max(2, int(item.get('grid_cols', 2)))
+        rows = max(2, int(item.get('grid_rows', 2)))
+        half_c = cols * 0.5
+        half_r = rows * 0.5
+
+        # Outer frame + crisp internal grid lines
+        wb.add_rect(x0, z_bot, x1, z_top)
+        for ci in range(1, cols):
+            gx_line = x0 + (width * ci / cols)
+            wb.add_line(gx_line, z_bot, gx_line, z_top)
+        for ri in range(1, rows):
+            gz_line = z_bot + (height * ri / rows)
+            wb.add_line(x0, gz_line, x1, gz_line)
+
+        # Optional title above top edge
+        title = item.get('title', '')
+        if title:
+            wb.add_text(title, x0, z_top + u * 0.068, HSLIDER_H * 0.72,
+                        align_x='LEFT', align_y='CENTER', max_width=width)
+
+        lim_x = width * 0.5
+        lim_z = height * 0.5
+
+        targets = item.get('targets', [])
+        drivers = list(item.get('drivers', []))
+        eh = HSLIDER_H * 0.34
+        cell_w = width / cols
+        for t in targets:
+            gx = float(t['gx'])
+            gz = float(t['gz'])
+            px = cx + (gx / half_c) * lim_x
+            pz = cz + (gz / half_r) * lim_z
+            tlbl = t.get('label', '')
+            if tlbl:
+                # Place labels cleanly around perimeter so they never collide with grid lines
+                if gz > 0.01:
+                    lx = px
+                    lz = z_top + u * 0.022
+                    ax = 'CENTER'
+                elif gz < -0.01:
+                    lx = px
+                    lz = z_bot - u * 0.024
+                    ax = 'CENTER'
+                elif gx < 0.0:
+                    lx = x0 - u * 0.016
+                    lz = pz
+                    ax = 'RIGHT'
+                else:
+                    lx = x1 + u * 0.016
+                    lz = pz
+                    ax = 'LEFT'
+                wb.add_text(tlbl, lx, lz, eh, align_x=ax, align_y='CENTER', max_width=cell_w * 0.92)
+            if t.get('key'):
+                drivers.append({
+                    'key': t['key'],
+                    'type': 'grid2d',
+                    'gx': gx,
+                    'gz': gz,
+                    'half_c': half_c,
+                    'half_r': half_r,
+                    'lim_x': lim_x,
+                    'lim_z': lim_z,
+                    'style_variants': t.get('style_variants'),
+                    'style_bone': item.get('style_bone'),
+                })
+
+        controls.append({
+            'name': item['name'],
+            'collection': item.get('collection', collection_name),
+            'color': item.get('color', COL_EYE),
+            'group': item.get('group', 'Face Panel'),
+            'head': _to_world(cx, cz),
+            'widget_obj': wgt_knob_diamond,
+            'lim': max(lim_x, lim_z),
+            'lim_x': lim_x,
+            'lim_z': lim_z,
+            'free': ('X', 'Z'),
+            'range': 'both',
+            'shape_scale': Vector((u * 0.044, u * 0.044, u * 0.044)),
             'drivers': drivers,
             'panel_space': True,
             'parent_bone': root_name,
@@ -827,6 +931,12 @@ def build_shape_keys_panel(
                     pad_sz = row.get('pad_size', row.get('v_height', VSLIDER_H))
                     pw = (pad_sz + COL_GAP * 1.4) if row.get('pad') else 0.0
                     max_w = max(max_w, pw + vw)
+                elif rtype == 'eyelids_genshin':
+                    h_w = row.get('h_width', HSLIDER_W)
+                    rhs = row.get('right_hsliders', [])
+                    r_w = (COL_GAP * 1.2 + row.get('right_h_width', HSLIDER_W * 1.15)) if rhs else 0.0
+                    w = 2.0 * VSLIDER_W + COL_GAP * 0.65 + COL_GAP * 1.4 + h_w + r_w
+                    max_w = max(max_w, w)
                 elif rtype == 'pads_row':
                     npads = len(row.get('pads', []))
                     psize = row.get('pad_size', u * 0.28)
@@ -837,6 +947,13 @@ def build_shape_keys_panel(
                     psize = row.get('pad_size', u * 0.44)
                     w = npads * psize + max(0, npads - 1) * COL_GAP * 1.2
                     max_w = max(max_w, w)
+                elif rtype == 'grid_pads_row':
+                    pads = row.get('pads', [])
+                    if pads:
+                        side_pad = u * 0.14
+                        gap = u * 0.18
+                        w = sum(p.get('width', u * 0.42) for p in pads) + max(0, len(pads) - 1) * gap + side_pad * 2.0
+                        max_w = max(max_w, w)
                 elif rtype == 'phoneme_mixer':
                     strips = [s for s in row.get('strips', []) if s.get('items')]
                     max_cells = max((len(s['items']) + 1 for s in strips), default=12)
@@ -878,6 +995,11 @@ def build_shape_keys_panel(
                     v_h = row.get('v_height', VSLIDER_H)
                     pad_sz = row.get('pad_size', v_h)
                     h += max(pad_sz if pad else 0.0, v_h) + u * 0.060
+                elif rtype == 'eyelids_genshin':
+                    hs = row.get('hsliders', [])
+                    hs_h = len(hs) * HSLIDER_H + max(0, len(hs) - 1) * ROW_GAP if hs else 0.0
+                    v_h = max(row.get('v_height', u * 0.28), hs_h)
+                    h += v_h + u * 0.060
                 elif rtype == 'pads_row':
                     pads = row.get('pads', [])
                     if not pads:
@@ -892,6 +1014,13 @@ def build_shape_keys_panel(
                     psize = row.get('pad_size', u * 0.44)
                     has_lbl = any(p.get('label') for p in pads)
                     h += psize + (u * 0.055 if has_lbl else 0.0)
+                elif rtype == 'grid_pads_row':
+                    pads = row.get('pads', [])
+                    if not pads:
+                        continue
+                    max_ph = max(p.get('height', u * 0.42) for p in pads)
+                    has_title = any(p.get('title') for p in pads)
+                    h += max_ph + (u * 0.100 if has_title else u * 0.045) + u * 0.050
                 elif rtype == 'phoneme_mixer':
                     h += _measure_phoneme_mixer_height(row)
         return h + PAD_OUTER
@@ -1030,6 +1159,44 @@ def build_shape_keys_panel(
                     lbl_extra = u * 0.060
                     z -= max(pad_sz if pad else 0.0, v_h) + lbl_extra
 
+                elif rtype == 'eyelids_genshin':
+                    left_v = row.get('left_vslider')
+                    right_v = row.get('right_vslider')
+                    hs = row.get('hsliders', [])
+                    rhs = row.get('right_hsliders', [])
+                    hs_h = len(hs) * HSLIDER_H + max(0, len(hs) - 1) * ROW_GAP if hs else 0.0
+                    rhs_h = len(rhs) * HSLIDER_H + max(0, len(rhs) - 1) * ROW_GAP if rhs else 0.0
+                    v_h = max(row.get('v_height', u * 0.28), hs_h, rhs_h)
+                    h_w = row.get('h_width', HSLIDER_W)
+                    rh_w = row.get('right_h_width', HSLIDER_W * 1.15)
+                    total_w = 0.0
+                    if left_v:
+                        total_w += VSLIDER_W + (COL_GAP * 0.65 if right_v else COL_GAP * 1.4)
+                    if right_v:
+                        total_w += VSLIDER_W + COL_GAP * 1.4
+                    total_w += h_w
+                    if rhs:
+                        total_w += COL_GAP * 1.2 + rh_w
+
+                    vx = content_x0 + max(0.0, (inner_w - total_w) * 0.5)
+                    if left_v:
+                        _draw_vslider(vx, z, v_h, left_v)
+                        vx += VSLIDER_W + COL_GAP * 0.65
+                    if right_v:
+                        _draw_vslider(vx, z, v_h, right_v)
+                        vx += VSLIDER_W + COL_GAP * 1.4
+
+                    hz_start = z - max(0.0, (v_h - hs_h) * 0.5)
+                    for hi, h_item in enumerate(hs):
+                        _draw_hslider(vx, hz_start - hi * (HSLIDER_H + ROW_GAP), h_w, h_item)
+
+                    if rhs:
+                        rx = vx + h_w + COL_GAP * 1.2
+                        rz_start = z - max(0.0, (v_h - rhs_h) * 0.5)
+                        for ri, r_item in enumerate(rhs):
+                            _draw_hslider(rx, rz_start - ri * (HSLIDER_H + ROW_GAP), rh_w, r_item)
+                    z -= v_h + u * 0.060
+
                 elif rtype == 'pads_row':
                     pads = row.get('pads', [])
                     if not pads:
@@ -1058,6 +1225,23 @@ def build_shape_keys_panel(
                             _draw_radial_pad(px, z, psize, p_item)
                         px += psize + gap
                     z -= psize + (u * 0.055 if has_lbl else 0.0)
+
+                elif rtype == 'grid_pads_row':
+                    pads = row.get('pads', [])
+                    if not pads:
+                        continue
+                    gap = u * 0.18
+                    total_row_w = sum(p.get('width', u * 0.42) for p in pads) + max(0, len(pads) - 1) * gap
+                    px = content_x0 + max(u * 0.10, (inner_w - total_row_w) * 0.5)
+                    has_title = any(p.get('title') for p in pads)
+                    top_pad = u * 0.100 if has_title else u * 0.045
+                    max_ph = max(p.get('height', u * 0.42) for p in pads)
+                    for p_item in pads:
+                        pw = p_item.get('width', u * 0.42)
+                        ph = p_item.get('height', u * 0.42)
+                        _draw_grid_pad(px, z - top_pad, pw, ph, p_item)
+                        px += pw + gap
+                    z -= top_pad + max_ph + u * 0.050
 
                 elif rtype == 'phoneme_mixer':
                     z -= _draw_phoneme_mixer(content_x0, z, inner_w, row)
