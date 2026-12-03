@@ -495,6 +495,11 @@ class GenshinImpactMaterialDataImporter(GameMaterialDataImporter):
                         lm_node.image = None
 
         self._apply_outline_diffuse_fallback_if_unmodified()
+        try:
+            from setup_wizard.texture_import_setup.texture_importer_types import _disable_missing_eye_lightmap_ao
+            _disable_missing_eye_lightmap_ao()
+        except Exception:
+            pass
 
         return {'FINISHED'}
 

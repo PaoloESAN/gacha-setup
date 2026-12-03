@@ -2292,6 +2292,37 @@ class GenshinTextureImporter:
         self.set_new_pupil_material_textures(material, pupil_images_dict, ramp_img, highlight_img)
 
 
+def _disable_missing_eye_lightmap_ao():
+    """Disable Lightmap AO toggles on eye/pupil materials that have no Lightmap image bound."""
+    for mat in bpy.data.materials:
+        if not mat or not mat.use_nodes or not mat.node_tree:
+            continue
+        m_low = mat.name.lower()
+        if not any(k in m_low for k in ('pupil', 'pupila', 'eye')):
+            continue
+        if any(ex in m_low for ex in ('outline', 'outlines', 'face', 'eyeshadow', 'eyestar', 'brow', 'highlight', 'veilshadow')):
+            continue
+        lm_nodes = [
+            n for n in mat.node_tree.nodes
+            if n.type == 'TEX_IMAGE' and 'lightmap' in (f"{n.name} {n.label or ''}").lower()
+        ]
+        if not lm_nodes or any(getattr(n, 'image', None) for n in lm_nodes):
+            continue
+        for n in mat.node_tree.nodes:
+            if n.type != 'GROUP':
+                continue
+            for sock_name in ('Toggle Lightmap AO', 'Use Lightmap AO', 'Use Lightmap'):
+                inp = n.inputs.get(sock_name)
+                if inp is not None:
+                    try:
+                        if isinstance(inp.default_value, bool) or type(inp) is bpy.types.NodeSocketBool:
+                            inp.default_value = False
+                        else:
+                            inp.default_value = 0.0
+                    except Exception:
+                        pass
+
+
 class GenshinAvatarTextureImporter(GenshinTextureImporter):
     def __init__(self, material_names: ShaderMaterialNames):
         super().__init__(GameType.GENSHIN_IMPACT, TextureImporterType.AVATAR)
@@ -2312,6 +2343,7 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
             for mat in bpy.data.materials:
                 if mat.use_nodes and not any(k in mat.name.lower() for k in ['outlines', 'outline', 'face', 'pupil', 'brow', 'eye']):
                     sync_material_category_textures(mat)
+            _disable_missing_eye_lightmap_ao()
             return
 
         for name, folder, files in os.walk(directory):
@@ -2773,6 +2805,7 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
         for mat in bpy.data.materials:
             if mat.use_nodes and not any(k in mat.name.lower() for k in ['outlines', 'outline', 'face', 'pupil', 'brow', 'eye']):
                 sync_material_category_textures(mat)
+        _disable_missing_eye_lightmap_ao()
 
         if is_equip:
             white_ramp = get_or_create_white_texture("White_Shadow_Ramp")
@@ -3129,6 +3162,7 @@ class GenshinNPCTextureImporter(GenshinTextureImporter):
                 for n in mat.node_tree.nodes:
                     if n.type == 'GROUP' and 'Toggle Lightmap AO' in n.inputs:
                         n.inputs['Toggle Lightmap AO'].default_value = False
+        _disable_missing_eye_lightmap_ao()
 
 
 class GenshinMonsterTextureImporter(GenshinTextureImporter):
