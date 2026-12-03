@@ -1265,67 +1265,214 @@ def setup_ake_shapekey_panel(armature, context=None):
     third_sections = []
 
     # -------------------------------------------------------------------------
-    # 1. BROWS SECTION (2D Brow R & Brow L offset pads + brow_* R/L expressions)
+    # 1 + 2. BROWS & EYES SECTION (2D Expression Grid Pads + Genshin Eyelids + Offset/Iris Pads)
     # -------------------------------------------------------------------------
-    brow_rows = []
-    brow_pads = []
-    bp_r = _make_2d_offset_pad("CTRL-AKE_BrowOffset_R", "Brow R", "brow_offset", "_R", COL_BROW, "Face Eyebrow")
-    bp_l = _make_2d_offset_pad("CTRL-AKE_BrowOffset_L", "Brow L", "brow_offset", "_L", COL_BROW, "Face Eyebrow")
-    if bp_r:
-        brow_pads.append(bp_r)
-    if bp_l:
-        brow_pads.append(bp_l)
-    if brow_pads:
-        brow_rows.append({'type': 'pads_row', 'pads': brow_pads, 'pad_size': face_size * 0.30})
+    be_rows = []
 
-    brow_exprs = [k for k in valid_keys if k.lower().startswith("brow_") and k not in handled]
-    if brow_exprs:
-        b_items = []
-        for k in _ake_pair_lr_keys(brow_exprs):
-            handled.add(k)
-            b_items.append({
-                'name': f"CTRL-AKE_{k}",
-                'label': _ake_clean_label(k, "brow_"),
+    def _ake_find_family_levels(prefix, family, side_mode='both'):
+        """Find (s, m, l) or (_a) keys for an AKE emotion family across L/R (or single)."""
+        # Order: small -> medium -> large (or _a -> _b)
+        level_suffixes = ("_s", "_m", "_l", "_a", "_b", "_a_M")
+        levels = []
+        for lsuf in level_suffixes:
+            if side_mode == 'both':
+                kl = f"{prefix}_{family}{lsuf}_L"
+                kr = f"{prefix}_{family}{lsuf}_R"
+                pair = [k for k in (kl, kr) if k in key_set and k not in handled]
+                if pair:
+                    levels.append(pair)
+            else:
+                k1 = f"{prefix}_{family}{lsuf}"
+                if k1 in key_set and k1 not in handled:
+                    levels.append([k1])
+        return levels
+
+    ake_core_families = [
+        ("Afr",  "afraid",    -1, +1),
+        ("Hap",  "happy",      0, +1),
+        ("Surp", "surprised", +1, +1),
+        ("Angr", "angry",     -1,  0),
+        ("Ser",  "serious",   +1,  0),
+        ("Sad",  "sad",       -1, -1),
+        ("Wry",  "worried",    0, -1),
+        ("Shy",  "shy",       +1, -1),
+    ]
+
+    grid_pads_be = []
+    style_sliders_be = []
+
+    # 1.A Eyebrows 2x2 Grid Pad (8 core families x S/M/L levels, synced L+R)
+    brow_targets = []
+    brow_max_lvls = 1
+    for short_lbl, fam, gx, gz in ake_core_families:
+        lvls = _ake_find_family_levels("brow", fam, side_mode='both')
+        if lvls:
+            for pair in lvls:
+                for k in pair:
+                    handled.add(k)
+            brow_max_lvls = max(brow_max_lvls, len(lvls))
+            brow_targets.append({
+                'label': short_lbl,
+                'key': lvls[0][0],
+                'gx': gx,
+                'gz': gz,
+                'style_variants': lvls,  # list of lists (each level drives L & R together)
+            })
+    if len(brow_targets) >= 3:
+        b_lvl_bone = 'CTRL-AKE_Brow_Level' if brow_max_lvls > 1 else None
+        grid_pads_be.append({
+            'name': 'CTRL-AKE_Brow_Pad',
+            'title': 'Eyebrows',
+            'grid_cols': 2,
+            'grid_rows': 2,
+            'width': face_size * 0.44,
+            'height': face_size * 0.44,
+            'color': COL_BROW,
+            'group': 'Face Eyebrow',
+            'style_bone': b_lvl_bone,
+            'targets': brow_targets,
+        })
+        if b_lvl_bone:
+            style_sliders_be.append({
+                'name': b_lvl_bone,
+                'label': 'Brow Level (S/M/L)',
                 'color': COL_BROW,
                 'group': 'Face Eyebrow',
-                'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
+                'drivers': [],
             })
-        brow_rows.append({'type': 'grid', 'cols': 2, 'items': b_items})
 
-    if brow_rows:
-        main_sections.append({'title': 'Brows', 'rows': brow_rows})
+    # 2.A Eyes 2x2 Grid Pad (8 core families x S/M/L levels, synced L+R)
+    eye_targets = []
+    eye_max_lvls = 1
+    for short_lbl, fam, gx, gz in ake_core_families:
+        lvls = _ake_find_family_levels("eye", fam, side_mode='both')
+        if lvls:
+            for pair in lvls:
+                for k in pair:
+                    handled.add(k)
+            eye_max_lvls = max(eye_max_lvls, len(lvls))
+            eye_targets.append({
+                'label': short_lbl,
+                'key': lvls[0][0],
+                'gx': gx,
+                'gz': gz,
+                'style_variants': lvls,
+            })
+    if len(eye_targets) >= 3:
+        e_lvl_bone = 'CTRL-AKE_Eye_Level' if eye_max_lvls > 1 else None
+        grid_pads_be.append({
+            'name': 'CTRL-AKE_Eye_Pad',
+            'title': 'Eyes',
+            'grid_cols': 2,
+            'grid_rows': 2,
+            'width': face_size * 0.44,
+            'height': face_size * 0.44,
+            'color': COL_EYE,
+            'group': 'Face Eye Expressions',
+            'style_bone': e_lvl_bone,
+            'targets': eye_targets,
+        })
+        if e_lvl_bone:
+            style_sliders_be.append({
+                'name': e_lvl_bone,
+                'label': 'Eye Level (S/M/L)',
+                'color': COL_EYE,
+                'group': 'Face Eye Expressions',
+                'drivers': [],
+            })
 
-    # -------------------------------------------------------------------------
-    # 2. EYES SECTION (Blink R/L/Both + Scale V-Sliders + Iris/HL 2D Pads + eye_* R/L)
-    # -------------------------------------------------------------------------
-    eye_rows = []
-    eye_vsliders = []
-    for bk, blbl in (("Blink_R", "Blink R"), ("Blink_L", "Blink L"), ("Blink", "Blink")):
-        if bk in key_set and bk not in handled:
-            handled.add(bk)
-            eye_vsliders.append({
-                'name': f"CTRL-AKE_{bk}",
-                'label': blbl,
+    if grid_pads_be:
+        be_rows.append({'type': 'grid_pads_row', 'pads': grid_pads_be})
+
+    # 2.B Genshin-style Eyelids ([Eye R] [Eye L] on left + stacked Close styles + Brow/Eye Level on right)
+    ake_close_styles = []
+    if "Blink_R" in key_set or "Blink_L" in key_set or "Blink" in key_set:
+        for bk in ("Blink_R", "Blink_L", "Blink"):
+            if bk in key_set:
+                handled.add(bk)
+        ake_close_styles.append(("Blink", "Blink_R" if "Blink_R" in key_set else "Blink", "Blink_L" if "Blink_L" in key_set else "Blink"))
+    for c_lbl, c_base in (("Happy Close", "eye_happysquint_a"), ("Think Close", "eye_thinkcloseeyes_a")):
+        kr, kl = f"{c_base}_R", f"{c_base}_L"
+        if kr in key_set or kl in key_set:
+            if kr in key_set: handled.add(kr)
+            if kl in key_set: handled.add(kl)
+            ake_close_styles.append((c_lbl, kr if kr in key_set else kl, kl if kl in key_set else kr))
+
+    placed_be_styles = False
+    if len(ake_close_styles) >= 2:
+        eye_r_name = 'CTRL-AKE_Eye_Close_R'
+        eye_l_name = 'CTRL-AKE_Eye_Close_L'
+        left_v = {'name': eye_r_name, 'label': 'Eye R', 'color': COL_EYELID, 'group': 'Face Eyelid', 'range': 'neg', 'drivers': []}
+        right_v = {'name': eye_l_name, 'label': 'Eye L', 'color': COL_EYELID, 'group': 'Face Eyelid', 'range': 'neg', 'drivers': []}
+        center_hs = []
+        for idx_c, (clbl, kr, kl) in enumerate(ake_close_styles):
+            is_def = (idx_c == 0)
+            drvs_c = [{'key': kr, 'type': 'eyelid_mul', 'eye_bone': eye_r_name, 'default_on': is_def}]
+            if kl and kl != kr:
+                drvs_c.append({'key': kl, 'type': 'eyelid_mul', 'eye_bone': eye_l_name, 'default_on': is_def})
+            center_hs.append({
+                'name': f"CTRL-AKE_CloseStyle_{idx_c + 1}",
+                'label': clbl,
                 'color': COL_EYELID,
                 'group': 'Face Eyelid',
-                'range': 'neg',
-                'drivers': [{'key': bk, 'axis': 'Z', 'dir': -1}],
+                'range': 'neg' if is_def else 'pos',
+                'drivers': drvs_c,
             })
+        be_rows.append({
+            'type': 'eyelids_genshin',
+            'left_vslider': left_v,
+            'right_vslider': right_v,
+            'hsliders': center_hs,
+            'right_hsliders': style_sliders_be,
+            'v_height': face_size * 0.28,
+        })
+        placed_be_styles = True
+    else:
+        if style_sliders_be:
+            be_rows.append({'type': 'grid', 'cols': len(style_sliders_be), 'items': style_sliders_be})
+            placed_be_styles = True
+        eye_vsliders = []
+        for bk, blbl in (("Blink_R", "Blink R"), ("Blink_L", "Blink L"), ("Blink", "Blink")):
+            if bk in key_set:
+                eye_vsliders.append({
+                    'name': f"CTRL-AKE_{bk}",
+                    'label': blbl,
+                    'color': COL_EYELID,
+                    'group': 'Face Eyelid',
+                    'range': 'neg',
+                    'drivers': [{'key': bk, 'axis': 'Z', 'dir': -1}],
+                })
+        if eye_vsliders:
+            be_rows.append({'type': 'vsliders_and_pad', 'pad': None, 'vsliders': eye_vsliders, 'v_height': face_size * 0.26})
 
-    # Iris & Highlight scale vertical sliders (Fluorite / Zhuang Fangyi)
+    if style_sliders_be and not placed_be_styles:
+        be_rows.append({'type': 'grid', 'cols': len(style_sliders_be), 'items': style_sliders_be})
+
+    # 2.C Brow Offset + Iris Aim + Highlight Offset 2D Pads + Scale V-Sliders
+    offset_pads = []
+    for pname, plbl, ppre, psuf, pcol, pgrp in (
+        ("CTRL-AKE_BrowOffset_R", "Brow R", "brow_offset", "_R", COL_BROW, "Face Eyebrow"),
+        ("CTRL-AKE_BrowOffset_L", "Brow L", "brow_offset", "_L", COL_BROW, "Face Eyebrow"),
+        ("CTRL-AKE_EyeOffset_R",  "Iris R", "eye_offset",  "_R", COL_EYE,  "Face Eye Aim"),
+        ("CTRL-AKE_EyeOffset_L",  "Iris L", "eye_offset",  "_L", COL_EYE,  "Face Eye Aim"),
+    ):
+        p = _make_2d_offset_pad(pname, plbl, ppre, psuf, pcol, pgrp)
+        if p:
+            offset_pads.append(p)
+    if offset_pads:
+        be_rows.append({'type': 'pads_row', 'pads': offset_pads, 'pad_size': face_size * 0.24})
+
+    scale_vsliders = []
     for sc_prefix, sc_lbl in (("eye_scale", "Sc"), ("eye_highlighscale", "HLSc"), ("eye_highlighscale_b", "HL2")):
         for side in ("R", "L"):
-            u_k = f"{sc_prefix}_u_{side}"
-            d_k = f"{sc_prefix}_d_{side}"
+            u_k, d_k = f"{sc_prefix}_u_{side}", f"{sc_prefix}_d_{side}"
             drvs = []
             if u_k in key_set and u_k not in handled:
-                drvs.append({'key': u_k, 'axis': 'Z', 'dir': +1})
-                handled.add(u_k)
+                drvs.append({'key': u_k, 'axis': 'Z', 'dir': +1}); handled.add(u_k)
             if d_k in key_set and d_k not in handled:
-                drvs.append({'key': d_k, 'axis': 'Z', 'dir': -1})
-                handled.add(d_k)
+                drvs.append({'key': d_k, 'axis': 'Z', 'dir': -1}); handled.add(d_k)
             if drvs:
-                eye_vsliders.append({
+                scale_vsliders.append({
                     'name': f"CTRL-AKE_{sc_prefix}_{side}",
                     'label': f"{sc_lbl} {side}",
                     'color': COL_EYE,
@@ -1333,81 +1480,197 @@ def setup_ake_shapekey_panel(armature, context=None):
                     'range': 'both' if len(drvs) > 1 else ('pos' if drvs[0]['dir'] > 0 else 'neg'),
                     'drivers': drvs,
                 })
-
-    if eye_vsliders:
-        eye_rows.append({'type': 'vsliders_and_pad', 'pad': None, 'vsliders': eye_vsliders, 'v_height': face_size * 0.28})
-
-    iris_pads = []
-    ip_r = _make_2d_offset_pad("CTRL-AKE_EyeOffset_R", "Iris R", "eye_offset", "_R", COL_EYE, "Face Eye Aim")
-    ip_l = _make_2d_offset_pad("CTRL-AKE_EyeOffset_L", "Iris L", "eye_offset", "_L", COL_EYE, "Face Eye Aim")
-    if ip_r:
-        iris_pads.append(ip_r)
-    if ip_l:
-        iris_pads.append(ip_l)
-    if iris_pads:
-        eye_rows.append({'type': 'pads_row', 'pads': iris_pads, 'pad_size': face_size * 0.30})
-
     hl_pads = []
-    hl_r = _make_2d_offset_pad("CTRL-AKE_HLOffset_R", "HL R", "eye_highlightoffset", "_R", COL_EYE, "Face Eye Highlight")
-    hl_l = _make_2d_offset_pad("CTRL-AKE_HLOffset_L", "HL L", "eye_highlightoffset", "_L", COL_EYE, "Face Eye Highlight")
-    if hl_r:
-        hl_pads.append(hl_r)
-    if hl_l:
-        hl_pads.append(hl_l)
+    for pname, plbl, psuf in (("CTRL-AKE_HLOffset_R", "HL R", "_R"), ("CTRL-AKE_HLOffset_L", "HL L", "_L")):
+        p = _make_2d_offset_pad(pname, plbl, "eye_highlightoffset", psuf, COL_EYE, "Face Eye Highlight")
+        if p:
+            hl_pads.append(p)
     if hl_pads:
-        eye_rows.append({'type': 'pads_row', 'pads': hl_pads, 'pad_size': face_size * 0.26})
+        be_rows.append({'type': 'pads_row', 'pads': hl_pads, 'pad_size': face_size * 0.24})
+    if scale_vsliders:
+        be_rows.append({'type': 'vsliders_and_pad', 'pad': None, 'vsliders': scale_vsliders, 'v_height': face_size * 0.22})
 
-    eye_exprs = [k for k in valid_keys if k.lower().startswith("eye_") and k not in handled]
-    if eye_exprs:
-        e_items = []
-        for k in _ake_pair_lr_keys(eye_exprs):
-            handled.add(k)
-            e_items.append({
-                'name': f"CTRL-AKE_{k}",
-                'label': _ake_clean_label(k, "eye_"),
-                'color': COL_EYE,
-                'group': 'Face Eye Expressions',
-                'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
-            })
-        # If very large set (Fluorite / Zhuang Fangyi), place eye expressions in side column so main panel stays compact
-        if len(e_items) > 24:
-            side_sections.append({'title': 'Eye Expr', 'rows': [{'type': 'grid', 'cols': 2, 'items': e_items}]})
+    # Remaining acting brow/eye expressions (packed into compact 4x2 pads if >= 6, else grid)
+    rem_brow = sorted(k for k in valid_keys if k.lower().startswith("brow_") and k not in handled)
+    rem_eye = sorted(k for k in valid_keys if k.lower().startswith("eye_") and k not in handled)
+
+    def _pack_ake_acting_pad(keys_list, prefix, pad_name, title, color, group):
+        # Group L/R pairs by base name
+        by_base = {}
+        for k in keys_list:
+            base = k[:-2] if k.endswith(("_L", "_R")) else k
+            by_base.setdefault(base, []).append(k)
+        bases = sorted(by_base.keys())
+        if len(bases) < 3:
+            return None, keys_list
+        use_bases = bases[:10]
+        leftover_bases = bases[10:]
+        if len(use_bases) <= 8:
+            cols, rows, pw = 2, 2, face_size * 0.44
+            coords = [(-1, +1), (0, +1), (+1, +1), (-1, 0), (+1, 0), (-1, -1), (0, -1), (+1, -1)]
         else:
-            eye_rows.append({'type': 'grid', 'cols': 2, 'items': e_items})
+            cols, rows, pw = 4, 2, face_size * 0.68
+            coords = [(-2, +1), (-1, +1), (0, +1), (+1, +1), (+2, +1), (-2, -1), (-1, -1), (0, -1), (+1, -1), (+2, -1)]
+        targets = []
+        for b, (gx, gz) in zip(use_bases, coords):
+            ks = by_base[b]
+            for k in ks:
+                handled.add(k)
+            lbl = _ake_clean_label(b, prefix).replace(" A", "").replace(" a", "").strip()
+            short = lbl[:5] if len(lbl) > 6 else lbl
+            targets.append({'label': short, 'key': ks[0], 'gx': gx, 'gz': gz, 'style_variants': [ks]})
+        pad_dict = {
+            'name': pad_name,
+            'title': title,
+            'grid_cols': cols,
+            'grid_rows': rows,
+            'width': pw,
+            'height': face_size * 0.40,
+            'color': color,
+            'group': group,
+            'targets': targets,
+        }
+        leftovers = [k for b in leftover_bases for k in by_base[b]]
+        return pad_dict, leftovers
 
-    if eye_rows:
-        main_sections.append({'title': 'Eyes', 'rows': eye_rows})
+    act_be_pads = []
+    b_idx = 1
+    while len(rem_brow) >= 3:
+        title_b = "Brow Act" if b_idx == 1 else f"Brow Act {b_idx}"
+        pad_b, rem_brow = _pack_ake_acting_pad(rem_brow, "brow_", f"CTRL-AKE_BrowAct{b_idx}_Pad", title_b, COL_BROW, "Face Eyebrow")
+        if not pad_b:
+            break
+        act_be_pads.append(pad_b)
+        b_idx += 1
+    e_idx = 1
+    while len(rem_eye) >= 3:
+        title_e = "Eye Act" if e_idx == 1 else f"Eye Act {e_idx}"
+        pad_e, rem_eye = _pack_ake_acting_pad(rem_eye, "eye_", f"CTRL-AKE_EyeAct{e_idx}_Pad", title_e, COL_EYE, "Face Eye Expressions")
+        if not pad_e:
+            break
+        act_be_pads.append(pad_e)
+        e_idx += 1
+    for i in range(0, len(act_be_pads), 2):
+        be_rows.append({'type': 'grid_pads_row', 'pads': act_be_pads[i:i + 2]})
+
+    if be_rows:
+        main_sections.append({'title': 'Brows & Eyes', 'rows': be_rows})
 
     # -------------------------------------------------------------------------
-    # 3. MOUTH SECTION (2D Mouth Offset Pad + A/I/U/E/O Visemes + mouth_* expressions)
+    # 3. MOUTH SECTION (Osipa Pad + Viseme Console + Mouth Expr 2D Grid + Act Pad)
     # -------------------------------------------------------------------------
     mouth_rows = []
     mpad = _make_2d_offset_pad("CTRL-AKE_MouthOffset", "Shape", "mouth_offset", "", COL_MOUTH, "Face Mouth")
+    if mpad is None:
+        # Build Osipa 2D Main Mouth Pad from A / U / I / Close if no mouth_offset exists
+        osipa_drvs = []
+        for mk, ax, dr in (("I", 'X', +1), ("U", 'X', -1), ("mouth_thinkclosemouths_a", 'Z', +1), ("A", 'Z', -1)):
+            if mk in key_set and mk not in handled:
+                osipa_drvs.append({'key': mk, 'axis': ax, 'dir': dr})
+        if osipa_drvs:
+            mpad = {
+                'name': 'CTRL-AKE_Mouth_Main',
+                'label': 'Mouth',
+                'edge_labels': ('Wide', 'O/U', 'Close', 'Open'),
+                'color': COL_MOUTH,
+                'group': 'Face Mouth',
+                'drivers': osipa_drvs,
+            }
 
-    viseme_sliders = []
-    for letter in ("A", "I", "U", "E", "O"):
-        if letter in key_set and letter not in handled:
+    viseme_vsliders = []
+    for letter in ("A", "E", "I", "O", "U"):
+        v_drvs = []
+        norm_k = f"mouth_{letter.lower()}_normal"
+        if letter in key_set:
             handled.add(letter)
-            viseme_sliders.append({
+            v_drvs.append({'key': letter, 'axis': 'Z', 'dir': +1})
+        elif norm_k in key_set:
+            handled.add(norm_k)
+            v_drvs.append({'key': norm_k, 'axis': 'Z', 'dir': +1})
+        if norm_k in key_set:
+            handled.add(norm_k)
+        if v_drvs:
+            viseme_vsliders.append({
                 'name': f"CTRL-AKE_Viseme_{letter}",
                 'label': letter,
                 'color': COL_VISEME,
                 'group': 'Face Visemes',
-                'drivers': [{'key': letter, 'axis': 'X', 'dir': +1}],
+                'range': 'pos',
+                'drivers': v_drvs,
             })
 
-    if mpad or viseme_sliders:
+    if mpad or viseme_vsliders:
         mouth_rows.append({
-            'type': 'pad_and_sliders',
+            'type': 'vsliders_and_pad',
             'pad': mpad,
-            'sliders': viseme_sliders,
-            'slider_cols': 1,
+            'pad_size': face_size * 0.42,
+            'vsliders': viseme_vsliders,
+            'v_height': face_size * 0.42,
         })
 
-    mouth_exprs = [k for k in valid_keys if k.lower().startswith("mouth_") and k not in handled]
-    if mouth_exprs:
+    # Mouth Core Expressions 2x2 Grid Pad (8 families x S/M/L levels)
+    m_targets = []
+    m_max_lvls = 1
+    for short_lbl, fam, gx, gz in ake_core_families:
+        lvls = _ake_find_family_levels("mouth", fam, side_mode='single')
+        if not lvls and fam == "surprised":
+            lvls = [[k] for k in ("mouth_surprised_s_a", "mouth_surprised_l_a") if k in key_set and k not in handled]
+        if lvls:
+            for pair in lvls:
+                for k in pair:
+                    handled.add(k)
+            m_max_lvls = max(m_max_lvls, len(lvls))
+            m_targets.append({
+                'label': short_lbl,
+                'key': lvls[0][0],
+                'gx': gx,
+                'gz': gz,
+                'style_variants': lvls,
+            })
+
+    m_grid_pads = []
+    m_lvl_slider = None
+    if len(m_targets) >= 3:
+        m_lvl_bone = 'CTRL-AKE_Mouth_Level' if m_max_lvls > 1 else None
+        m_grid_pads.append({
+            'name': 'CTRL-AKE_Mouth_Expr_Pad',
+            'title': 'Mouth Expr',
+            'grid_cols': 2,
+            'grid_rows': 2,
+            'width': face_size * 0.44,
+            'height': face_size * 0.44,
+            'color': COL_EXPRESSION,
+            'group': 'Face Mouth Expressions',
+            'style_bone': m_lvl_bone,
+            'targets': m_targets,
+        })
+        if m_lvl_bone:
+            m_lvl_slider = {
+                'name': m_lvl_bone,
+                'label': 'Mouth Level (S/M/L)',
+                'color': COL_EXPRESSION,
+                'group': 'Face Mouth Expressions',
+                'drivers': [],
+            }
+
+    rem_mouth = sorted(k for k in valid_keys if k.lower().startswith("mouth_") and k not in handled)
+    m_act_idx = 1
+    while len(rem_mouth) >= 3:
+        title_m = "Mouth Act" if m_act_idx == 1 else f"Mouth Act {m_act_idx}"
+        pad_m, rem_mouth = _pack_ake_acting_pad(rem_mouth, "mouth_", f"CTRL-AKE_MouthAct{m_act_idx}_Pad", title_m, COL_EXPRESSION, "Face Mouth Expressions")
+        if not pad_m:
+            break
+        m_grid_pads.append(pad_m)
+        m_act_idx += 1
+
+    for i in range(0, len(m_grid_pads), 2):
+        mouth_rows.append({'type': 'grid_pads_row', 'pads': m_grid_pads[i:i + 2]})
+    if m_lvl_slider:
+        mouth_rows.append({'type': 'grid', 'cols': 1, 'items': [m_lvl_slider]})
+
+    if rem_mouth:
         m_items = []
-        for k in sorted(mouth_exprs):
+        for k in rem_mouth:
             handled.add(k)
             m_items.append({
                 'name': f"CTRL-AKE_{k}",
@@ -1416,23 +1679,12 @@ def setup_ake_shapekey_panel(armature, context=None):
                 'group': 'Face Mouth Expressions',
                 'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
             })
-        if len(m_items) > 28:
-            target_col = third_sections if side_sections else side_sections
-            target_col.append({'title': 'Mouth Expr', 'rows': [{'type': 'grid', 'cols': 2, 'items': m_items}]})
-        else:
-            mouth_rows.append({'type': 'grid', 'cols': 2, 'items': m_items})
+        mouth_rows.append({'type': 'grid', 'cols': 2, 'items': m_items})
 
     if mouth_rows:
-        # Place Mouth in the right-hand column when no other side column is populated,
-        # keeping the panel compact and balanced side-by-side instead of overly tall.
-        if not side_sections:
-            side_sections.append({'title': 'Mouth', 'rows': mouth_rows})
-        else:
-            main_sections.append({'title': 'Mouth', 'rows': mouth_rows})
+        side_sections.append({'title': 'Mouth & Lip-Sync', 'rows': mouth_rows})
 
-    # -------------------------------------------------------------------------
-    # 4. EXTRA FALLBACK (any remaining non-corrective shapekeys)
-    # -------------------------------------------------------------------------
+    # Compact fallback for any remaining brow/eye/extra keys
     remaining = [k for k in valid_keys if k not in handled]
     if remaining:
         rem_items = []
@@ -1445,8 +1697,7 @@ def setup_ake_shapekey_panel(armature, context=None):
                 'group': 'Face Extra Keys',
                 'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
             })
-        extra_col = third_sections if third_sections else (side_sections if side_sections else main_sections)
-        extra_col.append({
+        third_sections.append({
             'title': 'Extra',
             'rows': [{'type': 'grid', 'cols': 2, 'items': rem_items}],
         })
@@ -1555,9 +1806,19 @@ def setup_ake_shapekey_panel(armature, context=None):
                 b_data.hide_select = True
         else:
             lim = c['lim']
+            lim_x = c.get('lim_x', lim)
+            lim_z = c.get('lim_z', lim)
             free = c['free']
             rng = c['range']
-            lo, hi = (-lim, lim) if rng == 'both' else ((-lim, 0.0) if rng == 'neg' else (0.0, lim))
+            if rng == 'both':
+                lo_x, hi_x = -lim_x, lim_x
+                lo_z, hi_z = -lim_z, lim_z
+            elif rng == 'neg':
+                lo_x, hi_x = -lim_x, 0.0
+                lo_z, hi_z = -lim_z, 0.0
+            else:
+                lo_x, hi_x = 0.0, lim_x
+                lo_z, hi_z = 0.0, lim_z
             pb.lock_location = ('X' not in free, True, 'Z' not in free)
             pb.lock_rotation = (True, True, True)
             pb.lock_rotation_w = True
@@ -1569,10 +1830,10 @@ def setup_ake_shapekey_panel(armature, context=None):
             con.use_min_y = con.use_max_y = True
             con.use_min_z = con.use_max_z = True
             con.min_y = con.max_y = 0.0
-            con.min_x = lo if 'X' in free else 0.0
-            con.max_x = hi if 'X' in free else 0.0
-            con.min_z = lo if 'Z' in free else 0.0
-            con.max_z = hi if 'Z' in free else 0.0
+            con.min_x = lo_x if 'X' in free else 0.0
+            con.max_x = hi_x if 'X' in free else 0.0
+            con.min_z = lo_z if 'Z' in free else 0.0
+            con.max_z = hi_z if 'Z' in free else 0.0
 
         if c.get('widget_obj') is not None:
             pb.custom_shape = c['widget_obj']
@@ -1599,15 +1860,65 @@ def setup_ake_shapekey_panel(armature, context=None):
     bpy.ops.object.mode_set(mode='OBJECT')
 
     # Attach synchronized drivers across ALL meshes sharing each shapekey name
+    ctrl_lims = {c['name']: round(float(c['lim']), 6) for c in panel_ctrls}
     agg = {}
     for c in panel_ctrls:
         for d in c.get('drivers', []):
-            agg.setdefault(d['key'], []).append({
-                'bone': c['name'],
-                'axis': d['axis'],
-                'dir': d['dir'],
-                'lim': c['lim'],
-            })
+            dtype = d.get('type', 'axis')
+            if dtype == 'grid2d':
+                svars = d.get('style_variants')
+                sbone = d.get('style_bone')
+                if svars:
+                    # Each level in svars can be either a single key string or a list of synced keys (e.g. [L, R])
+                    n_sv = len(svars)
+                    s_lim = ctrl_lims.get(sbone, 1.0) if sbone else 1.0
+                    for v_idx, v_entry in enumerate(svars):
+                        keys_in_lvl = v_entry if isinstance(v_entry, (list, tuple)) else [v_entry]
+                        for v_key in keys_in_lvl:
+                            entry_dict = {
+                                'type': 'grid2d',
+                                'bone': c['name'],
+                                'lim_x': d['lim_x'],
+                                'lim_z': d['lim_z'],
+                                'half_c': d['half_c'],
+                                'half_r': d['half_r'],
+                                'gx': d['gx'],
+                                'gz': d['gz'],
+                            }
+                            if n_sv > 1 and sbone and sbone in ctrl_lims:
+                                entry_dict['style_bone'] = sbone
+                                entry_dict['style_lim'] = s_lim
+                                entry_dict['style_idx'] = v_idx
+                                entry_dict['style_count'] = n_sv
+                            agg.setdefault(v_key, []).append(entry_dict)
+                else:
+                    agg.setdefault(d['key'], []).append({
+                        'type': 'grid2d',
+                        'bone': c['name'],
+                        'lim_x': d['lim_x'],
+                        'lim_z': d['lim_z'],
+                        'half_c': d['half_c'],
+                        'half_r': d['half_r'],
+                        'gx': d['gx'],
+                        'gz': d['gz'],
+                    })
+            elif dtype == 'eyelid_mul':
+                agg.setdefault(d['key'], []).append({
+                    'type': 'eyelid_mul',
+                    'style_bone': c['name'],
+                    'style_lim': c['lim'],
+                    'eye_bone': d['eye_bone'],
+                    'eye_lim': ctrl_lims.get(d['eye_bone'], c['lim']),
+                    'default_on': bool(d.get('default_on', False)),
+                })
+            else:
+                agg.setdefault(d['key'], []).append({
+                    'type': 'axis',
+                    'bone': c['name'],
+                    'axis': d['axis'],
+                    'dir': d['dir'],
+                    'lim': c['lim'],
+                })
 
     # Bind 3D Isaac Eye-Blink-Top.L/R controls to native Blink_L/Blink_R shape keys
     # when available, and mute the baked March-7th m7eyetop bone action on those eyes
@@ -1640,6 +1951,17 @@ def setup_ake_shapekey_panel(armature, context=None):
                 if con.type == 'ACTION' and con.subtarget == blink_ctrl_name:
                     con.mute = True
 
+    def _ake_add_loc_var(drv, name, bone_name, axis):
+        var = drv.variables.new()
+        var.name = name
+        var.type = 'TRANSFORMS'
+        tgt = var.targets[0]
+        tgt.id = armature
+        tgt.bone_target = bone_name
+        tgt.transform_type = 'LOC_' + axis
+        tgt.transform_space = 'LOCAL_SPACE'
+        return name
+
     driven_count = 0
     for key_name, entries in agg.items():
         for m_obj in sk_to_meshes.get(key_name, []):
@@ -1655,18 +1977,38 @@ def setup_ake_shapekey_panel(armature, context=None):
             drv.type = 'SCRIPTED'
             terms = []
             for i, e in enumerate(entries):
-                vn = f"v{i}"
-                var = drv.variables.new()
-                var.name = vn
-                var.type = 'TRANSFORMS'
-                tgt = var.targets[0]
-                tgt.id = armature
-                tgt.bone_target = e['bone']
-                tgt.transform_type = 'LOC_' + e['axis']
-                tgt.transform_space = 'LOCAL_SPACE'
-                sign = '' if e['dir'] > 0 else '-'
-                terms.append(f"min(1.0, max(0.0, {sign}{vn} / {e['lim']!r}))")
-            drv.expression = terms[0] if len(terms) == 1 else "max(" + ", ".join(terms) + ")"
+                etype = e.get('type', 'axis')
+                if etype == 'grid2d':
+                    vx = _ake_add_loc_var(drv, f"x{i}", e['bone'], 'X')
+                    vz = _ake_add_loc_var(drv, f"z{i}", e['bone'], 'Z')
+                    lx = round(float(e['lim_x']), 6)
+                    lz = round(float(e['lim_z']), 6)
+                    hc = round(float(e['half_c']), 4)
+                    hr = round(float(e['half_r']), 4)
+                    gx = round(float(e['gx']), 4)
+                    gz = round(float(e['gz']), 4)
+                    base_g = f"(max(0,1-abs({vx}/{lx!r}*{hc!r}-{gx!r}))*max(0,1-abs({vz}/{lz!r}*{hr!r}-{gz!r})))"
+                    if e.get('style_bone') and e.get('style_count', 1) > 1:
+                        vs = _ake_add_loc_var(drv, f"s{i}", e['style_bone'], 'X')
+                        sl = round(float(e['style_lim']), 6)
+                        sc = int(e['style_count']) - 1
+                        si = int(e['style_idx'])
+                        terms.append(f"(max(0,1-abs({vs}/{sl!r}*{sc}-{si}))*{base_g})")
+                    else:
+                        terms.append(base_g)
+                elif etype == 'eyelid_mul':
+                    ve = _ake_add_loc_var(drv, f"e{i}", e['eye_bone'], 'Z')
+                    vs = _ake_add_loc_var(drv, f"s{i}", e['style_bone'], 'X')
+                    el = round(float(e['eye_lim']), 6)
+                    sl = round(float(e['style_lim']), 6)
+                    s_term = f"max(0,1+{vs}/{sl!r})" if e.get('default_on') else f"max(0,{vs}/{sl!r})"
+                    terms.append(f"(max(0,-{ve}/{el!r})*{s_term})")
+                else:
+                    vn = _ake_add_loc_var(drv, f"v{i}", e['bone'], e['axis'])
+                    sign = '' if e['dir'] > 0 else '-'
+                    lim = round(float(e['lim']), 6)
+                    terms.append(f"min(1.0,max(0.0,{sign}{vn}/{lim!r}))")
+            drv.expression = terms[0] if len(terms) == 1 else "max(" + ",".join(terms) + ")"
             driven_count += 1
 
     try:

@@ -1147,7 +1147,11 @@ def build_shape_keys_panel(
                     v_h = row.get('v_height', VSLIDER_H)
                     pad_sz = row.get('pad_size', v_h)
 
-                    vx = content_x0
+                    nv = len(vsliders)
+                    vw = nv * VSLIDER_W + max(0, nv - 1) * (COL_GAP * 0.65)
+                    pw = (pad_sz + (COL_GAP * 1.4 if nv > 0 else 0.0)) if pad else 0.0
+                    total_w = pw + vw
+                    vx = content_x0 + max(0.0, (inner_w - total_w) * 0.5)
                     if pad:
                         _draw_pad2d(vx, z, pad_sz, pad)
                         vx += pad_sz + COL_GAP * 1.4
@@ -1202,11 +1206,13 @@ def build_shape_keys_panel(
                     if not pads:
                         continue
                     psize = row.get('pad_size', u * 0.28)
-                    px = content_x0
+                    gap = COL_GAP * 1.5
+                    total_w = len(pads) * psize + max(0, len(pads) - 1) * gap
+                    px = content_x0 + max(0.0, (inner_w - total_w) * 0.5)
                     has_lbl = any(p.get('label') for p in pads)
                     for p_item in pads:
                         _draw_pad2d(px, z, psize, p_item)
-                        px += psize + COL_GAP * 1.5
+                        px += psize + gap
                     z -= psize + (u * 0.055 if has_lbl else 0.0)
 
                 elif rtype == 'radial_pads_row':
