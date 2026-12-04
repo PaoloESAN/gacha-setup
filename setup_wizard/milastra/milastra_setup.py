@@ -46,33 +46,65 @@ def _resolve_selected_folder(filepath: str, directory: str, file_directory: str)
     return ""
 
 
+def _detect_exclusive_outfit_gender(extract_dir: str, requested_gender: str) -> str:
+    """If the archive contains an exclusive Boy or Girl Outfit FBX, use its gender."""
+    all_fbxs = [
+        os.path.basename(f).lower()
+        for f in glob.glob(os.path.join(extract_dir, "**", "*.fbx"), recursive=True)
+        if not os.path.basename(f).startswith("._")
+    ]
+    has_boy_outfit = any("boy" in name and ("outfit" in name or "basebody" in name) for name in all_fbxs)
+    has_girl_outfit = any("girl" in name and ("outfit" in name or "basebody" in name) for name in all_fbxs)
+    if has_boy_outfit and not has_girl_outfit:
+        return "BOY"
+    if has_girl_outfit and not has_boy_outfit:
+        return "GIRL"
+    return requested_gender
+
+
 def _copy_basebody_assets(extract_dir: str, gender: str):
     assets_dir = _get_milastra_assets_dir()
     prefix = "Beyd_Avatar_Boy_BaseBody_Common" if gender == "BOY" else "Beyd_Avatar_Girl_BaseBody_Common"
-    fbx_src = os.path.join(assets_dir, f"{prefix}.fbx")
+
+    existing_fbxs = [
+        f for f in sorted(glob.glob(os.path.join(extract_dir, "**", "*.fbx"), recursive=True))
+        if not os.path.basename(f).startswith("._")
+    ]
+    existing_complete_fbx = next(
+        (
+            f for f in existing_fbxs
+            if any(k in os.path.basename(f).lower() for k in ("outfit", "basebody"))
+        ),
+        None,
+    )
+
+    if existing_complete_fbx:
+        # Complete character FBX (e.g. Beyd_Avatar_Girl_Outfit.fbx / Beyd_Avatar_Boy_Outfit.fbx)
+        # already includes BaseBody + Face + Skeleton. Do NOT inject duplicate BaseBody/Face FBXs.
+        fbx_dst = existing_complete_fbx
+    else:
+        fbx_src = os.path.join(assets_dir, f"{prefix}.fbx")
+        if not os.path.isfile(fbx_src):
+            raise FileNotFoundError(f"Missing Milastra BaseBody FBX: {fbx_src}")
+        fbx_dst = os.path.join(extract_dir, f"{prefix}.fbx")
+        shutil.copy2(fbx_src, fbx_dst)
+
+        existing_face_fbx = [
+            f for f in existing_fbxs
+            if "face" in os.path.basename(f).lower()
+        ]
+        face_fbx_src = os.path.join(assets_dir, "Face_P0146.fbx")
+        if not existing_face_fbx and os.path.isfile(face_fbx_src):
+            shutil.copy2(face_fbx_src, os.path.join(extract_dir, "Face_P0146.fbx"))
+
     tex_src = os.path.join(assets_dir, f"{prefix}_01_Tex_Diffuse.png")
-
-    if not os.path.isfile(fbx_src):
-        raise FileNotFoundError(f"Missing Milastra BaseBody FBX: {fbx_src}")
-
-    fbx_dst = os.path.join(extract_dir, f"{prefix}.fbx")
-    shutil.copy2(fbx_src, fbx_dst)
-
     if os.path.isfile(tex_src):
         existing_tex = glob.glob(
-            os.path.join(extract_dir, "**", f"{prefix}_01_Tex_Diffuse.png"),
+            os.path.join(extract_dir, "**", "*BaseBody*Diffuse*.png"),
             recursive=True,
         )
         if not existing_tex:
             shutil.copy2(tex_src, os.path.join(extract_dir, f"{prefix}_01_Tex_Diffuse.png"))
-
-    existing_face_fbx = [
-        f for f in glob.glob(os.path.join(extract_dir, "**", "*.fbx"), recursive=True)
-        if "face" in os.path.basename(f).lower()
-    ]
-    face_fbx_src = os.path.join(assets_dir, "Face_P0146.fbx")
-    if not existing_face_fbx and os.path.isfile(face_fbx_src):
-        shutil.copy2(face_fbx_src, os.path.join(extract_dir, "Face_P0146.fbx"))
 
     existing_face_sdf = glob.glob(
         os.path.join(extract_dir, "**", "*Face*SDF*.png"),
@@ -111,12 +143,30 @@ def _remove_opposite_gender_files(extract_dir: str, gender: str):
                         pass
                     dirs.remove(d)
 
+    target_prefix = "Beyd_Avatar_Girl_" if gender == "GIRL" else "Beyd_Avatar_Boy_"
     opposite_prefix = "Beyd_Avatar_Boy_" if gender == "GIRL" else "Beyd_Avatar_Girl_"
+
+    # Collect part categories (e.g. "basebody", "top", "bottom", "hair", "shoe") that have
+    # same-gender files so we only delete opposite-gender files when a same-gender counterpart
+    # actually exists (preserving cross-gender/unisex parts like Pupil, Eyebrow, Backwear, etc.).
+    target_parts = {"basebody"}
+    for _, _, files in os.walk(extract_dir):
+        for fname in files:
+            if fname.startswith(target_prefix):
+                rest = fname[len(target_prefix):]
+                part = rest.split("_", 1)[0].lower()
+                if part:
+                    target_parts.add(part)
+
     for root, _, files in os.walk(extract_dir):
         for fname in files:
             if fname.startswith(opposite_prefix):
                 f_low = fname.lower()
                 if any(k in f_low for k in ("pupil", "eyebrow", "face", "eye", "eyelash")):
+                    continue
+                rest = fname[len(opposite_prefix):]
+                part = rest.split("_", 1)[0].lower()
+                if part not in target_parts:
                     continue
                 try:
                     os.remove(os.path.join(root, fname))
@@ -237,6 +287,13 @@ def _find_extract_dir_for_milastra():
         d = scene.get("setup_wizard_temp_extract_dir")
         if d and os.path.isdir(d):
             return d
+    try:
+        from setup_wizard.import_order import get_active_character_directory
+        active_dir = get_active_character_directory()
+        if active_dir and os.path.isdir(active_dir):
+            return active_dir
+    except Exception:
+        pass
     for img in bpy.data.images:
         fp = getattr(img, "filepath", "") or ""
         if fp and "milastra_" in fp.lower():
@@ -246,6 +303,52 @@ def _find_extract_dir_for_milastra():
             if p and os.path.isdir(p):
                 return p
     return ""
+
+
+def _is_milastra_scene() -> bool:
+    if getattr(bpy.context.scene, "game_type_dropdown", "") == "MILASTRA_WONDERLAND":
+        return True
+    for img in bpy.data.images:
+        if "beyd_avatar_" in img.name.lower():
+            return True
+    for obj in bpy.data.objects:
+        if "beyd_avatar_" in obj.name.lower():
+            return True
+    return False
+
+
+_PRIMOTOON_PLACEHOLDER_OUTLINE_RGBS = (
+    (1.0, 0.0, 0.0),   # Outline Color 1 default (pure red)
+    (0.8, 1.0, 0.0),   # Outline Color 2 default (neon yellow-green)
+    (0.0, 1.0, 0.4),   # Outline Color 3 default (neon green)
+    (0.0, 0.4, 1.0),   # Outline Color 4 default (neon blue)
+    (0.8, 0.0, 1.0),   # Outline Color 5 default (neon magenta)
+)
+
+
+def _is_placeholder_outline_color(val) -> bool:
+    try:
+        r, g, b = float(val[0]), float(val[1]), float(val[2])
+    except Exception:
+        return False
+    for pr, pg, pb in _PRIMOTOON_PLACEHOLDER_OUTLINE_RGBS:
+        if abs(r - pr) < 0.03 and abs(g - pg) < 0.03 and abs(b - pb) < 0.03:
+            return True
+    return False
+
+
+def _is_pure_white_face_diffuse(img) -> bool:
+    """Return True if the Face_Diffuse image is the untinted pure-white fallback asset."""
+    try:
+        w, h = img.size[0], img.size[1]
+        if w <= 0 or h <= 0 or not img.pixels:
+            return False
+        # Sample near cheek/chin area (center x, ~30% from bottom in Blender's bottom-up pixel array)
+        idx = ((int(h * 0.3) * w) + (w // 2)) * 4
+        r, g, b = img.pixels[idx], img.pixels[idx + 1], img.pixels[idx + 2]
+        return r > 0.985 and g > 0.985 and b > 0.985
+    except Exception:
+        return False
 
 
 def _fix_milastra_sub_materials(extract_dir):
@@ -289,26 +392,86 @@ def _fix_milastra_sub_materials(extract_dir):
             new_mat = mat.copy()
             new_mat.name = f"{mat.name}_{sub_tag}"
             n_diff = new_mat.node_tree.nodes.get("Main_Diffuse")
+            diff_img = bpy.data.images.load(diff_matches[0], check_existing=True)
+            try:
+                diff_img.alpha_mode = "CHANNEL_PACKED"
+            except Exception:
+                pass
             if n_diff:
-                n_diff.image = bpy.data.images.load(diff_matches[0], check_existing=True)
+                n_diff.image = diff_img
+            lm_img = None
             n_lm = new_mat.node_tree.nodes.get("Main_Lightmap")
             if n_lm and lm_matches:
-                n_lm.image = bpy.data.images.load(lm_matches[0], check_existing=True)
+                lm_img = bpy.data.images.load(lm_matches[0], check_existing=True)
+                try:
+                    lm_img.colorspace_settings.name = "Non-Color"
+                    lm_img.alpha_mode = "CHANNEL_PACKED"
+                except Exception:
+                    pass
+                n_lm.image = lm_img
             slot.material = new_mat
             mat_cache[cache_key] = new_mat
 
+            # Also clone the corresponding Outlines material and remap Outlines GN modifier sockets
+            old_outline_mat = bpy.data.materials.get(f"{mat.name} Outlines")
+            new_outline_mat = None
+            if old_outline_mat:
+                out_name = f"{new_mat.name} Outlines"
+                new_outline_mat = bpy.data.materials.get(out_name)
+                if new_outline_mat is None:
+                    new_outline_mat = old_outline_mat.copy()
+                    new_outline_mat.name = out_name
+                    if new_outline_mat.node_tree:
+                        on_diff = new_outline_mat.node_tree.nodes.get("Main_Diffuse")
+                        if on_diff:
+                            on_diff.image = diff_img
+                        on_lm = new_outline_mat.node_tree.nodes.get("Main_Lightmap")
+                        if on_lm and lm_img:
+                            on_lm.image = lm_img
+
+            try:
+                from setup_wizard.utils.modifier_utils import get_modifier_property, set_modifier_property
+                for mod in obj.modifiers:
+                    if mod.type != "NODES" or not mod.node_group:
+                        continue
+                    for item in mod.node_group.interface.items_tree:
+                        if item.item_type != "SOCKET" or item.in_out != "INPUT":
+                            continue
+                        if getattr(item, "socket_type", "") != "NodeSocketMaterial":
+                            continue
+                        cur_val = get_modifier_property(mod, item.identifier)
+                        if cur_val == mat:
+                            set_modifier_property(mod, item.identifier, new_mat)
+                        elif old_outline_mat and new_outline_mat and cur_val == old_outline_mat:
+                            set_modifier_property(mod, item.identifier, new_outline_mat)
+            except Exception as ex_mod:
+                print(f"[MILASTRA] Notice remapping SubXX outline sockets on {obj.name}: {ex_mod}")
+
 
 def _fix_milastra_missing_mat_json_defaults():
-    """Fix orange BaseBody and neon-green Outlines when a Milastra set has no Materials/*.json."""
+    """Fix placeholder rainbow Outlines (including Face Outlines), Eyebrow outlines, and orange BaseBody."""
     extract_dir = _find_extract_dir_for_milastra()
     has_mat_json = bool(
         extract_dir and glob.glob(os.path.join(extract_dir, "**", "*_Mat.json"), recursive=True)
     )
-    if has_mat_json:
-        return
 
     skin_rgba = (1.0, 0.76, 0.62, 1.0)
+    # Linear equivalent of Genshin/Milastra Face _OutlineColor sRGB (0.625, 0.329, 0.303)
+    face_outline_rgba = (0.34, 0.088, 0.074, 1.0)
     dark_outline = (0.12, 0.07, 0.07, 1.0)
+
+    # 0. Remove Outlines modifiers from Eyebrow / Eyelash / Pupil meshes
+    for obj in bpy.data.objects:
+        if obj.type != "MESH":
+            continue
+        o_low = obj.name.lower()
+        if any(k in o_low for k in ("eyebrow", "eyelash", "pupil")):
+            for mod in list(obj.modifiers):
+                if mod.type == "NODES" and "outline" in mod.name.lower():
+                    try:
+                        obj.modifiers.remove(mod)
+                    except Exception:
+                        pass
 
     for mat in bpy.data.materials:
         if not getattr(mat, "use_nodes", False) or not mat.node_tree:
@@ -317,9 +480,10 @@ def _fix_milastra_missing_mat_json_defaults():
         m_low = mat.name.lower()
         pt = nt.nodes.get("PrimoToon")
 
-        # 1. Replace neon-green/placeholder default outlines with Main_Diffuse Color output
-        if "outlines" in m_low and "face" not in m_low and pt:
+        # 1. Replace placeholder rainbow Outline Color defaults on ANY outline material (including Face Outlines)
+        if "outlines" in m_low and pt:
             diff_node = nt.nodes.get("Main_Diffuse")
+            is_face_outline = "face" in m_low
             is_basebody_mask = (
                 "basebody body" in m_low
                 and diff_node
@@ -328,9 +492,13 @@ def _fix_milastra_missing_mat_json_defaults():
             )
             for inp in pt.inputs:
                 if inp.name.startswith("Outline Color") and not inp.links and hasattr(inp, "default_value"):
+                    if has_mat_json and not _is_placeholder_outline_color(inp.default_value):
+                        continue
                     try:
-                        if is_basebody_mask:
-                            inp.default_value = skin_rgba
+                        if is_face_outline:
+                            inp.default_value = face_outline_rgba
+                        elif is_basebody_mask:
+                            inp.default_value = face_outline_rgba
                         elif diff_node and getattr(diff_node, "image", None) and "Color" in diff_node.outputs:
                             nt.links.new(diff_node.outputs["Color"], inp)
                         else:
@@ -339,7 +507,7 @@ def _fix_milastra_missing_mat_json_defaults():
                         pass
 
         # 2. Fix BaseBody orange mask texture when no Mat.json was imported
-        if "basebody body" in m_low and "outlines" not in m_low and pt:
+        if not has_mat_json and "basebody body" in m_low and "outlines" not in m_low and pt:
             diff_node = nt.nodes.get("Main_Diffuse")
             if diff_node and getattr(diff_node, "image", None) and "basebody_common" in diff_node.image.name.lower():
                 diff_in = pt.inputs.get("Diffuse Color")
@@ -393,7 +561,7 @@ def _restore_milastra_face_shadow():
 
 def apply_milastra_face_skin_tint():
     """Apply Milastra post-setup material fixes (SubXX split, BaseBody skin, Face tint, Outlines)."""
-    if getattr(bpy.context.scene, "game_type_dropdown", "") != "MILASTRA_WONDERLAND":
+    if not _is_milastra_scene():
         return
     extract_dir = _find_extract_dir_for_milastra()
     _fix_milastra_sub_materials(extract_dir)
@@ -416,6 +584,8 @@ def apply_milastra_face_skin_tint():
         if not face_diff or not primotoon or not getattr(face_diff, "image", None):
             continue
         if "face_p0144" not in face_diff.image.name.lower():
+            continue
+        if not _is_pure_white_face_diffuse(face_diff.image):
             continue
         if nt.nodes.get("Milastra_Face_Skin_Tint"):
             continue
@@ -528,7 +698,7 @@ class MILASTRA_OT_SetupWizardUI(Operator, ImportHelper, CustomOperatorProperties
                     extra_job_data={
                         "milastra_gender": self.gender,
                         "milastra_source": char_target,
-                        "is_archive": False,
+                        "is_archive": True,
                     },
                 )
             finally:
@@ -541,10 +711,11 @@ class MILASTRA_OT_SetupWizardUI(Operator, ImportHelper, CustomOperatorProperties
             with zipfile.ZipFile(zpath, "r") as zf:
                 zf.extractall(extract_dir)
 
-        _remove_opposite_gender_files(extract_dir, self.gender)
+        effective_gender = _detect_exclusive_outfit_gender(extract_dir, self.gender)
+        _remove_opposite_gender_files(extract_dir, effective_gender)
 
         try:
-            base_fbx = _copy_basebody_assets(extract_dir, self.gender)
+            base_fbx = _copy_basebody_assets(extract_dir, effective_gender)
         except Exception as ex:
             self.report({"ERROR"}, str(ex))
             return {"CANCELLED"}

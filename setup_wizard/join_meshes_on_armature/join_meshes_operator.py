@@ -35,6 +35,11 @@ class GI_OT_JoinMeshesOnArmature(Operator, CustomOperatorProperties):
                 configure_genshin_engine_nodes()
                 from setup_wizard.utils.genshin_face_expressions import setup_scene_face_expressions
                 setup_scene_face_expressions(context.scene)
+                try:
+                    from setup_wizard.milastra.milastra_setup import apply_milastra_face_skin_tint
+                    apply_milastra_face_skin_tint()
+                except Exception as ex_mil:
+                    print(f"Notice: apply_milastra_face_skin_tint: {ex_mil}")
             finally:
                 # Join operators leave Face or Pupil active. Restore before
                 # invoking subsequent setup steps, including Pose Mode on a rig.
