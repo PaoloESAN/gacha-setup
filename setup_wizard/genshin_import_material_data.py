@@ -56,10 +56,16 @@ class GI_OT_GenshinImportMaterialData(Operator, ImportHelper, CustomOperatorProp
         try:
             outline_material_group: OutlineMaterialGroup = OutlineMaterialGroup(selected_material, outlines_material)
 
-            game_material_data_importer: GameMaterialDataImporter = GameMaterialDataImporterFactory.create(self.game_type, self, context, outline_material_group)
-            status = game_material_data_importer.import_material_data()
+            status = {'FINISHED'}
+            try:
+                game_material_data_importer: GameMaterialDataImporter = GameMaterialDataImporterFactory.create(self.game_type, self, context, outline_material_group)
+                status = game_material_data_importer.import_material_data()
+                self.report({'INFO'}, 'Imported material data')
+            except Exception as ex:
+                print(f'[SETUP WIZARD] Material data JSON import warning ({self.game_type}): {ex}')
+                self.report({'WARNING'}, f'Material data JSON skipped due to error: {ex}')
+                status = {'FINISHED'}
 
-            self.report({'INFO'}, 'Imported material data')
             if status == {'FINISHED'}:
                 if self.game_type == 'GENSHIN_IMPACT':
                     from setup_wizard.utils.neuvillette_wings import configure_neuvillette_wings

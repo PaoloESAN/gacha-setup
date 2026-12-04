@@ -3687,13 +3687,17 @@ class HonkaiStarRailAvatarTextureImporter(HonkaiStarRailTextureImporter):
                 j_clean = clean_key(j_key)
                 if target_part in j_clean:
                     return tex_dict
+            # Never cross-match a known body part (e.g. Weapon) to an unrelated part's JSON
+            # (e.g. Face) via generic tokens like '00'; let Priority 2/3 resolve its textures.
+            return None
 
-        # 3. Token similarity
-        m_tokens = set(re.split(r'[^a-zA-Z0-9]+', m_clean + " " + orig_clean)) - {'', 'mat', 'mihoyo', 'hoyoverse', 'star', 'rail'}
+        # 3. Token similarity (exclude pure numeric tokens like '00'/'01' to avoid false matches)
+        _stop = {'', 'mat', 'mihoyo', 'hoyoverse', 'star', 'rail'}
+        m_tokens = {t for t in re.split(r'[^a-zA-Z0-9]+', m_clean + " " + orig_clean) if t not in _stop and not t.isdigit()}
         best_match = None
         best_score = 0
         for j_key, tex_dict in json_map.items():
-            j_tokens = set(re.split(r'[^a-zA-Z0-9]+', clean_key(j_key))) - {'', 'mat', 'mihoyo', 'hoyoverse', 'star', 'rail'}
+            j_tokens = {t for t in re.split(r'[^a-zA-Z0-9]+', clean_key(j_key)) if t not in _stop and not t.isdigit()}
             score = len(m_tokens.intersection(j_tokens))
             if score > best_score:
                 best_score = score

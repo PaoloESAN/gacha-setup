@@ -1116,21 +1116,31 @@ class GI_OT_FixTransformations(Operator, CustomOperatorProperties):
         return None
 
     def _armature_upright_axes(self, armature, world_space=False):
-        """Return (dz, dy) between head and pelvis (or Z/Y spans) in local or world space."""
+        """Return (dz, dy) in local or world space using full skeleton span (plus head-above-pelvis sign)."""
         if not armature or armature.type != 'ARMATURE' or not armature.data or not armature.data.bones:
             return 0.0, 0.0
         bones = armature.data.bones
         mat = armature.matrix_world if world_space else None
+        pts = [(mat @ b.head_local) if mat else b.head_local for b in bones]
+        z_span = max(p.z for p in pts) - min(p.z for p in pts)
+        y_span = max(p.y for p in pts) - min(p.y for p in pts)
+
         head = next((bones.get(n) for n in ('Bip001 Head', 'Bone_Head01_M', 'Head_M', 'Head', 'head') if bones.get(n)), None)
         pelvis = next((bones.get(n) for n in ('Bip001 Pelvis', 'Bone_Pelvis01_M', 'Root_M', 'Pelvis', 'Bip001') if bones.get(n)), None)
         if head and pelvis:
             p_head = (mat @ head.head_local) if mat else head.head_local
             p_pelvis = (mat @ pelvis.head_local) if mat else pelvis.head_local
-            return p_head.z - p_pelvis.z, abs(p_head.y - p_pelvis.y)
+            hp_dz = p_head.z - p_pelvis.z
+            hp_dy = abs(p_head.y - p_pelvis.y)
+            # If the full skeleton is clearly taller in Z than Y and the head is above the pelvis,
+            # use the full skeleton span so hunched/leaning characters (e.g. HSR Mecha monsters)
+            # are not misclassified as lying flat.
+            if z_span > y_span and hp_dz > 0.0:
+                return z_span, y_span
+            if y_span > z_span and hp_dz <= hp_dy:
+                return hp_dz, max(hp_dy, y_span)
+            return hp_dz, hp_dy
 
-        pts = [(mat @ b.head_local) if mat else b.head_local for b in bones]
-        z_span = max(p.z for p in pts) - min(p.z for p in pts)
-        y_span = max(p.y for p in pts) - min(p.y for p in pts)
         return z_span, y_span
 
     def _is_armature_already_upright(self, armature):
