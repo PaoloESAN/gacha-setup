@@ -275,8 +275,10 @@ def _cleanup_duplicate_bones(base_arm):
 def _rename_mesh_color_attributes(target_name: str):
     for obj in bpy.data.objects:
         if obj.type == "MESH" and obj.data.color_attributes:
+            if target_name in obj.data.color_attributes:
+                continue
             for attr in obj.data.color_attributes:
-                if attr.name in ("Attribute", "Col", "Color"):
+                if attr.name.lower() in ("attribute", "col", "color", "col0", "color0", "vertexcolor"):
                     attr.name = target_name
                     break
 
@@ -480,31 +482,79 @@ def _fix_milastra_missing_mat_json_defaults():
         m_low = mat.name.lower()
         pt = nt.nodes.get("PrimoToon")
 
-        # 1. Replace placeholder rainbow Outline Color defaults on ANY outline material (including Face Outlines)
+        # 1. Replace placeholder rainbow Outline Color defaults on ANY outline material (including Face Outlines),
+        #    and darken any raw Main_Diffuse -> Outline Color links so outlines are actually visible on light parts.
         if "outlines" in m_low and pt:
             diff_node = nt.nodes.get("Main_Diffuse")
             is_face_outline = "face" in m_low
+            is_basebody_outline = "basebody body" in m_low
             is_basebody_mask = (
-                "basebody body" in m_low
+                is_basebody_outline
                 and diff_node
                 and getattr(diff_node, "image", None)
                 and "basebody_common" in diff_node.image.name.lower()
             )
+
+            # Helper to get or create a darkened Hue/Sat/Val node from Main_Diffuse.Color
+            def _get_darkened_diffuse_out():
+                if not diff_node or not getattr(diff_node, "image", None) or "Color" not in diff_node.outputs:
+                    return None
+                hsv = nt.nodes.get("Milastra_Outline_Darken")
+                if hsv is None:
+                    hsv = nt.nodes.new("ShaderNodeHueSaturation")
+                    hsv.name = "Milastra_Outline_Darken"
+                    hsv.label = "Milastra Outline Darken"
+                    hsv.location = (diff_node.location.x + 220, diff_node.location.y - 120)
+                    hsv.inputs["Hue"].default_value = 0.5
+                    hsv.inputs["Saturation"].default_value = 1.25
+                    hsv.inputs["Value"].default_value = 0.14
+                    nt.links.new(diff_node.outputs["Color"], hsv.inputs["Color"])
+                return hsv.outputs["Color"]
+
             for inp in pt.inputs:
-                if inp.name.startswith("Outline Color") and not inp.links and hasattr(inp, "default_value"):
-                    if has_mat_json and not _is_placeholder_outline_color(inp.default_value):
-                        continue
+                if not inp.name.startswith("Outline Color"):
+                    continue
+                # Case A: Already linked directly to Main_Diffuse.Color (bright/invisible!) -> route through darken node
+                if inp.links:
+                    src_node = inp.links[0].from_node
+                    if src_node == diff_node:
+                        dark_out = _get_darkened_diffuse_out()
+                        if dark_out is not None:
+                            try:
+                                for l in list(inp.links):
+                                    nt.links.remove(l)
+                                nt.links.new(dark_out, inp)
+                            except Exception:
+                                pass
+                    continue
+
+                if not hasattr(inp, "default_value"):
+                    continue
+
+                # Case B: Unlinked Face/Body outline with raw sRGB (0.625, 0.329, 0.303) -> linearize to crisp warm brown
+                if (is_face_outline or is_basebody_outline):
                     try:
-                        if is_face_outline:
+                        r, g, b = float(inp.default_value[0]), float(inp.default_value[1]), float(inp.default_value[2])
+                        if abs(r - 0.625) < 0.03 and abs(g - 0.329) < 0.03 and abs(b - 0.303) < 0.03:
                             inp.default_value = face_outline_rgba
-                        elif is_basebody_mask:
-                            inp.default_value = face_outline_rgba
-                        elif diff_node and getattr(diff_node, "image", None) and "Color" in diff_node.outputs:
-                            nt.links.new(diff_node.outputs["Color"], inp)
-                        else:
-                            inp.default_value = dark_outline
+                            continue
                     except Exception:
                         pass
+
+                # Case C: Unlinked placeholder rainbow sentinel colors
+                if has_mat_json and not _is_placeholder_outline_color(inp.default_value):
+                    continue
+                try:
+                    if is_face_outline or is_basebody_mask:
+                        inp.default_value = face_outline_rgba
+                    else:
+                        dark_out = _get_darkened_diffuse_out()
+                        if dark_out is not None:
+                            nt.links.new(dark_out, inp)
+                        else:
+                            inp.default_value = dark_outline
+                except Exception:
+                    pass
 
         # 2. Fix BaseBody orange mask texture when no Mat.json was imported
         if not has_mat_json and "basebody body" in m_low and "outlines" not in m_low and pt:
@@ -559,13 +609,120 @@ def _restore_milastra_face_shadow():
         fs_node.image = fs_img
 
 
+def _is_orange_mask_image(img) -> bool:
+    """Return True if an image is the (255, 128, 0) BaseBody orange mask texture."""
+    try:
+        w, h = img.size[0], img.size[1]
+        if w <= 0 or h <= 0 or not img.pixels:
+            return False
+        idx = ((h // 2) * w + (w // 2)) * 4
+        r, g, b = img.pixels[idx], img.pixels[idx + 1], img.pixels[idx + 2]
+        return r > 0.90 and 0.15 < g < 0.65 and b < 0.10
+    except Exception:
+        return False
+
+
+def _sample_image_center_linear(img):
+    """Return (r, g, b) linear RGB sampled from center of an sRGB image, or None."""
+    try:
+        w, h = img.size[0], img.size[1]
+        if w <= 0 or h <= 0 or not img.pixels:
+            return None
+        idx = ((h // 2) * w + (w // 2)) * 4
+        sr, sg, sb = img.pixels[idx], img.pixels[idx + 1], img.pixels[idx + 2]
+        def _s2l(c):
+            return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+        return (_s2l(sr), _s2l(sg), _s2l(sb))
+    except Exception:
+        return None
+
+
+def _fix_milastra_basebody_real_skin_diffuse(extract_dir):
+    """Use the real baked BaseBody_*_Tex_Diffuse.png (e.g. dark skin) instead of hardcoded peach Milastra_Skin_RGB."""
+    if not extract_dir or not os.path.isdir(extract_dir):
+        return
+    candidates = [
+        f for f in sorted(glob.glob(os.path.join(extract_dir, "**", "*BaseBody*Diffuse*.png"), recursive=True))
+        if "_diffuse_base" not in os.path.basename(f).lower()
+        and not os.path.basename(f).startswith("._")
+    ]
+    real_skin_img = None
+    for fpath in candidates:
+        img = bpy.data.images.load(fpath, check_existing=True)
+        if not _is_orange_mask_image(img):
+            real_skin_img = img
+            break
+    if real_skin_img is None:
+        return
+    try:
+        real_skin_img.colorspace_settings.name = "sRGB"
+        real_skin_img.alpha_mode = "CHANNEL_PACKED"
+    except Exception:
+        pass
+
+    skin_lin = _sample_image_center_linear(real_skin_img)
+    is_dark_skin = bool(skin_lin and max(skin_lin) < 0.25)
+    dark_outline_rgba = (
+        (skin_lin[0] * 0.45, skin_lin[1] * 0.40, skin_lin[2] * 0.40, 1.0)
+        if skin_lin else None
+    )
+
+    for mat in bpy.data.materials:
+        if not getattr(mat, "use_nodes", False) or not mat.node_tree:
+            continue
+        nt = mat.node_tree
+        m_low = mat.name.lower()
+        pt = nt.nodes.get("PrimoToon")
+        if not pt:
+            continue
+
+        if "basebody body" in m_low and "outlines" not in m_low:
+            n_diff = nt.nodes.get("Main_Diffuse")
+            if n_diff:
+                n_diff.image = real_skin_img
+                diff_in = pt.inputs.get("Diffuse Color")
+                if diff_in:
+                    for l in list(diff_in.links):
+                        nt.links.remove(l)
+                    nt.links.new(n_diff.outputs["Color"], diff_in)
+        elif "basebody body" in m_low and "outlines" in m_low:
+            n_diff = nt.nodes.get("Main_Diffuse")
+            if n_diff:
+                n_diff.image = real_skin_img
+            if is_dark_skin and dark_outline_rgba:
+                for inp in pt.inputs:
+                    if inp.name.startswith("Outline Color") and not inp.links and hasattr(inp, "default_value"):
+                        try:
+                            inp.default_value = dark_outline_rgba
+                        except Exception:
+                            pass
+        elif "face" in m_low and "outlines" not in m_low:
+            # Remove Milastra_Face_Skin_Mult peach tint when real baked BaseBody+Face skin diffuse is used
+            mult = nt.nodes.get("Milastra_Face_Skin_Mult")
+            face_diff = nt.nodes.get("Face_Diffuse")
+            diff_in = pt.inputs.get("Diffuse Color")
+            if mult and face_diff and diff_in and not _is_pure_white_face_diffuse(face_diff.image):
+                for l in list(diff_in.links):
+                    nt.links.remove(l)
+                nt.links.new(face_diff.outputs["Color"], diff_in)
+        elif "face" in m_low and "outlines" in m_low and is_dark_skin and dark_outline_rgba:
+            for inp in pt.inputs:
+                if inp.name.startswith("Outline Color") and not inp.links and hasattr(inp, "default_value"):
+                    try:
+                        inp.default_value = dark_outline_rgba
+                    except Exception:
+                        pass
+
+
 def apply_milastra_face_skin_tint():
     """Apply Milastra post-setup material fixes (SubXX split, BaseBody skin, Face tint, Outlines)."""
     if not _is_milastra_scene():
         return
+    _rename_mesh_color_attributes(SHADER_COLOR_ATTRIBUTE_NAME)
     extract_dir = _find_extract_dir_for_milastra()
     _fix_milastra_sub_materials(extract_dir)
     _fix_milastra_missing_mat_json_defaults()
+    _fix_milastra_basebody_real_skin_diffuse(extract_dir)
     _restore_milastra_face_shadow()
     try:
         from setup_wizard.ui.character_settings_tabs import hide_registered_rig_layers
