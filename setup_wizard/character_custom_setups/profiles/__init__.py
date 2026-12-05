@@ -11,5 +11,6 @@ from setup_wizard.character_custom_setups.profiles import (  # noqa: F401
     genshin_durin,
     genshin_linnea,
     genshin_nicole,
+    hsr_sparkle,
     wuwa_denia,
 )

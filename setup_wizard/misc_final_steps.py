@@ -499,6 +499,16 @@ class HSR_OT_FinishSetup(Operator, BasicSetupUIOperator, CustomOperatorPropertie
                     stamp_rig_game(obj, GameType.HONKAI_STAR_RAIL.name)
         except Exception:
             pass
+        try:
+            from setup_wizard.character_custom_setups import run_character_setup_stage
+            run_character_setup_stage(
+                "finish_setup",
+                context=context,
+                game_type=GameType.HONKAI_STAR_RAIL.name,
+                armature=self._find_target_armature(context),
+            )
+        except Exception as exc_cs:
+            print(f"[HSR FINISH] Notice in character custom setup (finish_setup): {exc_cs}")
         return result
 
     def _rename_hsr_character_collection_and_rig(self, context):

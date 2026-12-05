@@ -295,6 +295,17 @@ class HonkaiStarRailTextureImporterFacade(GameTextureImporter):
         texture_importer: GenshinTextureImporter = TextureImporterFactory.create(texture_importer_type, GameType.HONKAI_STAR_RAIL)
         texture_importer.import_textures(directory)
 
+        try:
+            from setup_wizard.character_custom_setups import run_character_setup_stage
+            run_character_setup_stage(
+                "after_materials",
+                context=self.context,
+                game_type=GameType.HONKAI_STAR_RAIL.name,
+                char_dir=directory,
+            )
+        except Exception as exc_cs:
+            print(f"[HSR TEXTURES] Notice in character custom setup (after_materials): {exc_cs}")
+
         self.blender_operator.report({'INFO'}, 'Imported textures')
         if cache_enabled and directory:
             cache_using_cache_key(get_cache(cache_enabled), CHARACTER_MODEL_FOLDER_FILE_PATH, directory)
