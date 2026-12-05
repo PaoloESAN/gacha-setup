@@ -262,9 +262,29 @@ def save_and_quit():
         if missing:
             print(f"[GACHA SETUP WORKER] Unresolved texture files: {', '.join(missing)}", flush=True)
 
-        # Only pack textures if the character model was imported from an archive (.zip/.7z)
-        # Normal folders must keep their external file paths without packing.
-        if JOB.get("is_archive", False):
+        # Pack textures if imported from an archive (.zip/.7z) OR if any image lives
+        # inside a temporary extraction folder (GachaSetup_*, gacha_extract_*, milastra_*).
+        # Normal user folders keep their external file paths without packing.
+        job_dir_norm = os.path.normcase(os.path.abspath(os.path.dirname(str(RESULT_PATH))))
+        temp_markers = ("gachasetup_", "gacha_extract_", "milastra_")
+
+        def _is_temp_image(img_obj):
+            fp = bpy.path.abspath(getattr(img_obj, "filepath", "") or "")
+            if not fp:
+                return False
+            norm_fp = os.path.normcase(os.path.abspath(fp))
+            if norm_fp.startswith(job_dir_norm + os.sep):
+                return True
+            return any(m in norm_fp for m in temp_markers)
+
+        should_pack_all = bool(JOB.get("is_archive", False))
+        temp_images = [
+            img for img in bpy.data.images
+            if img.source in ('FILE', 'SEQUENCE')
+            and not getattr(img, 'packed_file', None)
+            and (should_pack_all or _is_temp_image(img))
+        ]
+        if should_pack_all or temp_images:
             write_status(
                 "SAVING",
                 "Packing textures into .blend...",
@@ -272,13 +292,17 @@ def save_and_quit():
                 loose_objects=loose_objects,
             )
             try:
-                for img in bpy.data.images:
-                    if img.source in ('FILE', 'SEQUENCE') and not getattr(img, 'packed_file', None):
-                        try:
-                            img.pack()
-                        except Exception as e_p:
-                            print(f"[GACHA SETUP WORKER] Notice packing {img.name}: {e_p}")
-                if hasattr(bpy.ops.file, "pack_all"):
+                for img in temp_images:
+                    try:
+                        fp = bpy.path.abspath(getattr(img, "filepath", "") or "")
+                        if fp and os.path.isfile(fp):
+                            img.filepath = os.path.abspath(fp)
+                            if not img.has_data:
+                                img.reload()
+                        img.pack()
+                    except Exception as e_p:
+                        print(f"[GACHA SETUP WORKER] Notice packing {img.name}: {e_p}")
+                if should_pack_all and hasattr(bpy.ops.file, "pack_all"):
                     try:
                         bpy.ops.file.pack_all()
                     except Exception:
@@ -348,6 +372,7 @@ def run_setup():
             char_dir, m_file = extract_character_archive(archive_to_extract, extracted_folder)
             character_dir = os.path.abspath(char_dir)
             selected_file = os.path.abspath(m_file) if m_file else ""
+            JOB["is_archive"] = True
 
         if not os.path.isdir(character_dir):
             raise RuntimeError(f"Character directory does not exist: {character_dir}")

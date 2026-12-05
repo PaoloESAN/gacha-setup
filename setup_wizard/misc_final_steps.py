@@ -29,6 +29,32 @@ def cleanup_temp_extracted_archive(context=None):
         return
     temp_dir = scene.get("setup_wizard_temp_extract_dir")
     if temp_dir and os.path.isdir(temp_dir):
+        norm_temp = os.path.normcase(os.path.abspath(temp_dir))
+        still_unpacked = []
+        for img in bpy.data.images:
+            if img.source not in ("FILE", "SEQUENCE") or getattr(img, "packed_file", None):
+                continue
+            fp = bpy.path.abspath(getattr(img, "filepath", "") or "")
+            if not fp:
+                continue
+            norm_fp = os.path.normcase(os.path.abspath(fp))
+            if norm_fp.startswith(norm_temp + os.sep) or norm_fp == norm_temp:
+                try:
+                    if not img.has_data and os.path.isfile(fp):
+                        img.reload()
+                    img.pack()
+                except Exception as e_pack:
+                    print(f"[GACHA SETUP] Notice packing temp image '{img.name}' before cleanup: {e_pack}")
+                if not getattr(img, "packed_file", None):
+                    still_unpacked.append(img.name)
+
+        if still_unpacked:
+            print(
+                f"[GACHA SETUP] Skipping temp archive cleanup ({temp_dir}) because "
+                f"{len(still_unpacked)} image(s) could not be packed: {', '.join(still_unpacked[:5])}"
+            )
+            return
+
         try:
             import shutil
             shutil.rmtree(temp_dir, ignore_errors=True)
