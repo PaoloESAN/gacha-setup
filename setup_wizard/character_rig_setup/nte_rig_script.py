@@ -83,7 +83,7 @@ def _align_limb_axes_and_bends(edit_bones):
             forearm.use_connect = True
 
             backward = mathutils.Vector((0.0, 1.0, 0.0))
-            for b in (upper_arm, forearm):
+            for b in (upper_arm, forearm, hand):
                 target = backward - b.y_axis * backward.dot(b.y_axis)
                 if target.length > 1e-6:
                     b.align_roll(target.normalized())
@@ -1353,7 +1353,7 @@ def rig_character(
                 try:
                     _hc_pb.custom_shape = _star
                     _hc_pb.use_custom_shape_bone_size = False
-                    _hc_pb.custom_shape_scale_xyz = (0.035, 0.035, 0.035)
+                    _hc_pb.custom_shape_scale_xyz = (0.016, 0.016, 0.016)
                 except Exception:
                     pass
             _switch_items = [("P0", "None", ""), ("P1", "root", ""), ("P2", "root.001", ""),
