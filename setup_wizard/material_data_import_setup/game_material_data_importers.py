@@ -59,35 +59,38 @@ class GameMaterialDataImporter(ABC):
                 material_data_applier.set_up_outline_colors()
                 print(f'INFO: Successfully applied material data on {material_data_applier.__class__}')
                 break  # Important! If a MaterialDataApplier runs successfully, we don't need to try the next version
-            except AttributeError as err:
+            except Exception as err:
                 print(f'WARNING: {err} on {material_data_applier.__class__}')
                 print('WARNING: Falling back and trying next version')
-                continue # fallback and try next version
-            except KeyError as err:
-                print(f'WARNING: {err} on {material_data_applier.__class__}')
-                print('WARNING: Falling back and trying next version')
-                continue # fallback and try next version
+                continue  # fallback and try next version
 
     # Originally a "private" method, but moved to public due to inheriting classes
     def get_material_data_json_parser(self, json_material_data):
         for index, parser_class in enumerate(self.parsers):
             try:
-                parser: MaterialDataJsonParser  = parser_class(json_material_data)
+                parser: MaterialDataJsonParser = parser_class(json_material_data)
                 parser.parse()
                 return parser
-            except AttributeError:
+            except Exception:
                 if index == len(self.parsers) - 1:
                     raise UnsupportedMaterialDataJsonFormatException(self.parsers)
 
     # TOOD: Refactor into own class?
     @staticmethod
     def open_and_load_json_data(directory_file_path, file):
-        with open(f'{directory_file_path}/{file.name}') as fp:
-            try:
+        try:
+            full_path = os.path.join(directory_file_path, file.name)
+            if not os.path.isfile(full_path):
+                for sub in ("Materials", "materials"):
+                    cand = os.path.join(directory_file_path, sub, file.name)
+                    if os.path.isfile(cand):
+                        full_path = cand
+                        break
+            with open(full_path, 'r', encoding='utf-8', errors='replace') as fp:
                 json_material_data = json.load(fp)
                 return json_material_data
-            except UnicodeDecodeError:
-                raise Exception(f'Failed to load JSON. Did you select a different type of file? \nFile Selected: "{file.name}"')
+        except Exception as err:
+            raise Exception(f'Failed to load JSON "{file.name}": {err}')
 
     @log_function()
     def find_material_and_outline_material_for_body_part(self, body_part) -> Union[Material, Material, Material]:
@@ -355,8 +358,12 @@ class GenshinImpactMaterialDataImporter(GameMaterialDataImporter):
                     body_part = stem.split('_')[-1]
                 character_type = CharacterType.UNKNOWN  # catch-all, tries default material applying behavior
 
-            json_material_data = self.open_and_load_json_data(material_data_directory.file_path, file)
-            material_data_parser = self.get_material_data_json_parser(json_material_data)
+            try:
+                json_material_data = self.open_and_load_json_data(material_data_directory.file_path, file)
+                material_data_parser = self.get_material_data_json_parser(json_material_data)
+            except Exception as json_err:
+                print(f'[MATERIAL DATA] Skipping unsupported/invalid JSON "{file.name}": {json_err}')
+                continue
 
             material, outlines_material, night_soul_outlines_material = self.find_material_and_outline_material_for_body_part(body_part)
             if material and material.get('_genshin_weapon_elements'):
@@ -400,16 +407,23 @@ class GenshinImpactMaterialDataImporter(GameMaterialDataImporter):
                         f'* Expected Material "{self.material_names.MATERIAL_PREFIX}{body_part} Outlines"')
                     continue
 
-            shadow_ramp_type_setter = ShadowRampTypeSetter(file, material_data_directory, self.shader_node_names)
-            shadow_ramp_type_setter.set_shadow_ramp_type(material)
+            try:
+                shadow_ramp_type_setter = ShadowRampTypeSetter(file, material_data_directory, self.shader_node_names)
+                shadow_ramp_type_setter.set_shadow_ramp_type(material)
+            except Exception as sr_err:
+                print(f'[MATERIAL DATA] ShadowRampTypeSetter notice for "{file.name}": {sr_err}')
 
-            material_data_appliers = MaterialDataAppliersFactory.create(
-                self.blender_operator.game_type,
-                material_data_parser,
-                outline_material_group,
-                character_type
-            )
-            self.apply_material_data(body_part, material_data_appliers, file)
+            try:
+                material_data_appliers = MaterialDataAppliersFactory.create(
+                    self.blender_operator.game_type,
+                    material_data_parser,
+                    outline_material_group,
+                    character_type
+                )
+                self.apply_material_data(body_part, material_data_appliers, file)
+            except Exception as apply_err:
+                print(f'[MATERIAL DATA] Skipping material data apply for "{file.name}": {apply_err}')
+                continue
             if file.name.startswith('Beyd_Avatar_') and material and material.node_tree:
                 skin_tint = (json_material_data.get('m_SavedProperties', {}).get('m_Colors') or {}).get('_SkinTintColor')
                 tint_rgba = None
@@ -495,6 +509,11 @@ class GenshinImpactMaterialDataImporter(GameMaterialDataImporter):
                         lm_node.image = None
 
         self._apply_outline_diffuse_fallback_if_unmodified()
+        try:
+            from setup_wizard.texture_import_setup.texture_importer_types import _disable_missing_eye_lightmap_ao
+            _disable_missing_eye_lightmap_ao()
+        except Exception:
+            pass
 
         return {'FINISHED'}
 
@@ -586,17 +605,23 @@ class ShadowRampTypeSetter:
     def __get_shadow_ramp_type_by_PackedShadowRampTex(self):
         material_data_files = [mat_file for mat_file in self.material_data_directory.files if mat_file.name.lower() != self.target_file.name.lower()]
 
-        target_file_json = GenshinImpactMaterialDataImporter.open_and_load_json_data(
-            self.material_data_directory.file_path, 
-            self.target_file
-        )
+        try:
+            target_file_json = GenshinImpactMaterialDataImporter.open_and_load_json_data(
+                self.material_data_directory.file_path,
+                self.target_file
+            )
+        except Exception:
+            return None
         target_file_shadow_ramp_pathID = self.__get_shadow_ramp_pathID(target_file_json)
 
         for material_data_file in material_data_files:
-            material_data_json = GenshinImpactMaterialDataImporter.open_and_load_json_data(
-                self.material_data_directory.file_path, 
-                material_data_file
-            )
+            try:
+                material_data_json = GenshinImpactMaterialDataImporter.open_and_load_json_data(
+                    self.material_data_directory.file_path,
+                    material_data_file
+                )
+            except Exception:
+                continue
             shadow_ramp_pathID = self.__get_shadow_ramp_pathID(material_data_json)
 
             if shadow_ramp_pathID and target_file_shadow_ramp_pathID and shadow_ramp_pathID == target_file_shadow_ramp_pathID:
@@ -605,7 +630,7 @@ class ShadowRampTypeSetter:
     def __get_shadow_ramp_pathID(self, material_data_json):
         try:
             return material_data_json.get('m_SavedProperties').get('m_TexEnvs').get('_PackedShadowRampTex').get('m_Texture').get('m_PathID')
-        except AttributeError:
+        except Exception:
             return None
 
     def __set_shadow_ramp_type_on_shader_material(self, shader_material, shadow_ramp_type):
@@ -872,15 +897,23 @@ class HonkaiStarRailMaterialDataImporter(GameMaterialDataImporter):
                         f'* Expected Materials "{self.material_names.MATERIAL_PREFIX}{body_part}" and "{self.material_names.MATERIAL_PREFIX}{body_part} Outlines"')
                 continue
 
-            json_material_data = self.open_and_load_json_data(material_data_directory.file_path, file)
-            material_data_parser = self.get_material_data_json_parser(json_material_data)
-            material_data_appliers = MaterialDataAppliersFactory.create(
-                self.blender_operator.game_type,
-                material_data_parser,
-                outline_material_group,
-                character_type
-            )
-            self.apply_material_data(body_part, material_data_appliers, file)
+            try:
+                json_material_data = self.open_and_load_json_data(material_data_directory.file_path, file)
+                material_data_parser = self.get_material_data_json_parser(json_material_data)
+            except Exception as json_err:
+                print(f'[MATERIAL DATA] Skipping unsupported/invalid JSON "{file.name}": {json_err}')
+                continue
+            try:
+                material_data_appliers = MaterialDataAppliersFactory.create(
+                    self.blender_operator.game_type,
+                    material_data_parser,
+                    outline_material_group,
+                    character_type
+                )
+                self.apply_material_data(body_part, material_data_appliers, file)
+            except Exception as apply_err:
+                print(f'[HSR MATERIAL DATA] Skipping material data apply for "{file.name}": {apply_err}')
+                continue
             if file.name.startswith('Beyd_Avatar_') and material and material.node_tree:
                 skin_tint = (json_material_data.get('m_SavedProperties', {}).get('m_Colors') or {}).get('_SkinTintColor')
                 tint_rgba = None
@@ -1818,7 +1851,10 @@ class HonkaiImpact3rdMaterialDataImporter(GameMaterialDataImporter):
             if hasattr(self.blender_operator, "filepath") and self.blender_operator.filepath
             else None
         )
-        self.apply_all_hi3_material_data(self.context, directory=directory)
+        try:
+            self.apply_all_hi3_material_data(self.context, directory=directory)
+        except Exception as hi3_err:
+            print(f'[HI3 MATERIAL DATA] Non-fatal JSON error skipped: {hi3_err}')
         return {'FINISHED'}
 
 

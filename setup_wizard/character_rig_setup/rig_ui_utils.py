@@ -1504,8 +1504,12 @@ def modify_and_run_rig_ui_script(
     complete_rig_text = rig_text
 
     disclaimer = custom_disclaimer or f"""
-# This RigUI script has been modified for use with custom rigs for {clean_char_name}.
-# Setup Wizard Version: {setup_version} | Blender Version: {bpy.app.version_string}
+# This RigUI script has been modified by Llama for use with custom character rigs across multiple games. Any issues resulting from these modifications do not reflect the original functionality of Rigify.
+# The authors of Rigify are not responsible for any issues or errors that may arise from these changes, which have been made to extend compatibility and functionality for these custom rigs.
+# While this script is designed to work broadly across all supported character rigs in this setup (Hoyoverse and non-Hoyoverse alike), using it with unconfigured or unrelated skeletons may still produce unintended results. Neither the Rigify development team nor I can take responsibility for such outcomes.
+
+# If this disclaimer appears on a properly configured character rig, run/use this script as needed (e.g., after appending to set up rig layers/collections).
+# Gacha Setup Version: {setup_version} | Blender Version: {bpy.app.version_string}
 """
 
     try:

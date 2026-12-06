@@ -29,6 +29,32 @@ def cleanup_temp_extracted_archive(context=None):
         return
     temp_dir = scene.get("setup_wizard_temp_extract_dir")
     if temp_dir and os.path.isdir(temp_dir):
+        norm_temp = os.path.normcase(os.path.abspath(temp_dir))
+        still_unpacked = []
+        for img in bpy.data.images:
+            if img.source not in ("FILE", "SEQUENCE") or getattr(img, "packed_file", None):
+                continue
+            fp = bpy.path.abspath(getattr(img, "filepath", "") or "")
+            if not fp:
+                continue
+            norm_fp = os.path.normcase(os.path.abspath(fp))
+            if norm_fp.startswith(norm_temp + os.sep) or norm_fp == norm_temp:
+                try:
+                    if not img.has_data and os.path.isfile(fp):
+                        img.reload()
+                    img.pack()
+                except Exception as e_pack:
+                    print(f"[GACHA SETUP] Notice packing temp image '{img.name}' before cleanup: {e_pack}")
+                if not getattr(img, "packed_file", None):
+                    still_unpacked.append(img.name)
+
+        if still_unpacked:
+            print(
+                f"[GACHA SETUP] Skipping temp archive cleanup ({temp_dir}) because "
+                f"{len(still_unpacked)} image(s) could not be packed: {', '.join(still_unpacked[:5])}"
+            )
+            return
+
         try:
             import shutil
             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -88,6 +114,15 @@ class GI_OT_FinishSetup(Operator, BasicSetupUIOperator, CustomOperatorProperties
         if self.game_type == GameType.GENSHIN_IMPACT.name:
             from setup_wizard.utils.genshin_face_expressions import setup_scene_face_expressions
             setup_scene_face_expressions(context.scene)
+            try:
+                from setup_wizard.character_custom_setups import run_character_setup_stage
+                run_character_setup_stage(
+                    "finish_setup",
+                    context=context,
+                    game_type=GameType.GENSHIN_IMPACT.name,
+                )
+            except Exception as exc_cs:
+                print(f"[GI FINISH] Notice in character custom setup (finish_setup): {exc_cs}")
 
         cleanup_temp_extracted_archive(context)
 
@@ -464,6 +499,16 @@ class HSR_OT_FinishSetup(Operator, BasicSetupUIOperator, CustomOperatorPropertie
                     stamp_rig_game(obj, GameType.HONKAI_STAR_RAIL.name)
         except Exception:
             pass
+        try:
+            from setup_wizard.character_custom_setups import run_character_setup_stage
+            run_character_setup_stage(
+                "finish_setup",
+                context=context,
+                game_type=GameType.HONKAI_STAR_RAIL.name,
+                armature=self._find_target_armature(context),
+            )
+        except Exception as exc_cs:
+            print(f"[HSR FINISH] Notice in character custom setup (finish_setup): {exc_cs}")
         return result
 
     def _rename_hsr_character_collection_and_rig(self, context):
@@ -1107,21 +1152,31 @@ class GI_OT_FixTransformations(Operator, CustomOperatorProperties):
         return None
 
     def _armature_upright_axes(self, armature, world_space=False):
-        """Return (dz, dy) between head and pelvis (or Z/Y spans) in local or world space."""
+        """Return (dz, dy) in local or world space using full skeleton span (plus head-above-pelvis sign)."""
         if not armature or armature.type != 'ARMATURE' or not armature.data or not armature.data.bones:
             return 0.0, 0.0
         bones = armature.data.bones
         mat = armature.matrix_world if world_space else None
+        pts = [(mat @ b.head_local) if mat else b.head_local for b in bones]
+        z_span = max(p.z for p in pts) - min(p.z for p in pts)
+        y_span = max(p.y for p in pts) - min(p.y for p in pts)
+
         head = next((bones.get(n) for n in ('Bip001 Head', 'Bone_Head01_M', 'Head_M', 'Head', 'head') if bones.get(n)), None)
         pelvis = next((bones.get(n) for n in ('Bip001 Pelvis', 'Bone_Pelvis01_M', 'Root_M', 'Pelvis', 'Bip001') if bones.get(n)), None)
         if head and pelvis:
             p_head = (mat @ head.head_local) if mat else head.head_local
             p_pelvis = (mat @ pelvis.head_local) if mat else pelvis.head_local
-            return p_head.z - p_pelvis.z, abs(p_head.y - p_pelvis.y)
+            hp_dz = p_head.z - p_pelvis.z
+            hp_dy = abs(p_head.y - p_pelvis.y)
+            # If the full skeleton is clearly taller in Z than Y and the head is above the pelvis,
+            # use the full skeleton span so hunched/leaning characters (e.g. HSR Mecha monsters)
+            # are not misclassified as lying flat.
+            if z_span > y_span and hp_dz > 0.0:
+                return z_span, y_span
+            if y_span > z_span and hp_dz <= hp_dy:
+                return hp_dz, max(hp_dy, y_span)
+            return hp_dz, hp_dy
 
-        pts = [(mat @ b.head_local) if mat else b.head_local for b in bones]
-        z_span = max(p.z for p in pts) - min(p.z for p in pts)
-        y_span = max(p.y for p in pts) - min(p.y for p in pts)
         return z_span, y_span
 
     def _is_armature_already_upright(self, armature):
@@ -1131,12 +1186,14 @@ class GI_OT_FixTransformations(Operator, CustomOperatorProperties):
         dz, dy = self._armature_upright_axes(armature, world_space=True)
         return dz > dy and dz > 0.0
 
-    def _normalize_pgr_scale(self, armature, context):
-        """Remove a redundant FBX centimeter scale from meter-sized PGR assets.
+    def _normalize_redundant_fbx_scale(self, armature, context):
+        """Remove a redundant FBX centimeter scale (0.01) from meter-sized assets.
 
         Use the bound meshes rather than character height: standalone weapons
         can have very small skeletons. This also recognizes previously applied
-        armature scale, which Blender transfers to its mesh children.
+        armature scale, which Blender transfers to its mesh children, as well as
+        Genshin Kanban/Cs_Avatar FBXs whose root Armature has scale=0.01 and
+        rotation=+90deg X directly (no parent Empty).
         """
         meshes = [obj for obj in context.scene.objects
                   if obj.type == 'MESH' and obj.find_armature() == armature]
@@ -1155,7 +1212,7 @@ class GI_OT_FixTransformations(Operator, CustomOperatorProperties):
                 and all(abs(abs(value) - 0.01) < 0.0001 for value in world_scale)):
             armature.scale *= 100.0
             context.view_layer.update()
-            self.report({'INFO'}, 'Corrected redundant PGR FBX scale (100x).')
+            self.report({'INFO'}, 'Corrected redundant FBX centimeter scale (100x).')
             return True
         return False
 
@@ -1176,9 +1233,10 @@ class GI_OT_FixTransformations(Operator, CustomOperatorProperties):
 
         armature = self._find_target_armature(context)
 
-        if armature and self.game_type == GameType.PUNISHING_GRAY_RAVEN.name:
+        scale_normalized = False
+        if armature:
             context.view_layer.update()
-            self._normalize_pgr_scale(armature, context)
+            scale_normalized = self._normalize_redundant_fbx_scale(armature, context)
 
         # Check if weapon / equipment
         fbx_path = context.scene.get("setup_wizard_imported_fbx_path", "")
@@ -1261,7 +1319,7 @@ class GI_OT_FixTransformations(Operator, CustomOperatorProperties):
         # meshes stay at full size. Evaluate all character meshes together,
         # restoring their visibility after the transform has been baked.
         hidden_children = []
-        if should_force_upright_rotation:
+        if should_force_upright_rotation or scale_normalized:
             for child in armature.children_recursive:
                 if child.type == 'MESH' and (child.hide_viewport or child.hide_get()):
                     hidden_children.append((child, child.hide_viewport, child.hide_get()))

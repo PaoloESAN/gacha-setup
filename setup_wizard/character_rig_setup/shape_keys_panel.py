@@ -71,6 +71,25 @@ class _WireBuilder:
         if closed and len(pts) > 2:
             self.edges.append((base + len(pts) - 1, base))
 
+    def add_circle(self, cx, cz, radius, segments=28):
+        pts = [
+            (cx + radius * math.cos(2.0 * math.pi * i / segments),
+             cz + radius * math.sin(2.0 * math.pi * i / segments))
+            for i in range(segments)
+        ]
+        self.add_polyline(pts, closed=True)
+
+    def add_rounded_rect(self, x0, z0, x1, z1, r):
+        r = min(r, abs(x1 - x0) * 0.45, abs(z1 - z0) * 0.45)
+        if r <= 1e-6:
+            self.add_rect(x0, z0, x1, z1)
+            return
+        pts = [
+            (x0 + r, z0), (x1 - r, z0), (x1, z0 + r), (x1, z1 - r),
+            (x1 - r, z1), (x0 + r, z1), (x0, z1 - r), (x0, z0 + r),
+        ]
+        self.add_polyline(pts, closed=True)
+
     def add_chevron(self, cx, cz, size, direction='UP'):
         s = size
         if direction == 'UP':
@@ -178,10 +197,20 @@ def make_panel_handle_widget(kind, wgt_coll):
         N = 16
         pts = [(r * math.cos(2 * math.pi * i / N), r * math.sin(2 * math.pi * i / N)) for i in range(N)]
         wb.add_polyline(pts, closed=True)
+    elif kind == 'knob_diamond':
+        # Crisp diamond joystick handle for 2D Eyebrows / Eyes expression grids
+        wb.add_polyline([(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)], closed=True)
+        wb.add_polyline([(0.0, 0.42), (0.42, 0.0), (0.0, -0.42), (-0.42, 0.0)], closed=True)
     elif kind == 'knob_v':
         # Vertical slider knob (compact horizontal capsule with center bar)
         wb.add_rect(-0.85, -0.55, 0.85, 0.55)
         wb.add_line(-0.50, 0.0, 0.50, 0.0)
+    elif kind == 'knob_slot1':
+        # Compact downward pointer marker for Slot 1 (Current) on segmented phoneme track
+        wb.add_polyline([(-0.65, 0.85), (0.65, 0.85), (0.65, -0.10), (0.0, -0.95), (-0.65, -0.10)], closed=True)
+    elif kind == 'knob_slot2':
+        # Compact upward pointer marker for Slot 2 (Next) on segmented phoneme track
+        wb.add_polyline([(-0.65, -0.85), (0.65, -0.85), (0.65, 0.10), (0.0, 0.95), (-0.65, 0.10)], closed=True)
     elif kind == 'root_tab':
         # Clean top drag-bar handle for moving/scaling the whole panel
         wb.add_rect(-1.0, -0.25, 1.0, 0.25)
@@ -386,10 +415,13 @@ def build_shape_keys_panel(
     controls = []
 
     # Pre-create handle widgets
-    wgt_knob_box = make_panel_handle_widget('knob_box', wgt_coll)
-    wgt_knob_pad = make_panel_handle_widget('knob_pad', wgt_coll)
-    wgt_knob_v   = make_panel_handle_widget('knob_v', wgt_coll)
-    wgt_root_tab = make_panel_handle_widget('root_tab', wgt_coll)
+    wgt_knob_box     = make_panel_handle_widget('knob_box', wgt_coll)
+    wgt_knob_pad     = make_panel_handle_widget('knob_pad', wgt_coll)
+    wgt_knob_diamond = make_panel_handle_widget('knob_diamond', wgt_coll)
+    wgt_knob_v       = make_panel_handle_widget('knob_v', wgt_coll)
+    wgt_knob_slot1   = make_panel_handle_widget('knob_slot1', wgt_coll)
+    wgt_knob_slot2   = make_panel_handle_widget('knob_slot2', wgt_coll)
+    wgt_root_tab     = make_panel_handle_widget('root_tab', wgt_coll)
 
     def _to_world(lx, lz):
         return origin_world + right * lx + up * lz
@@ -400,15 +432,42 @@ def build_shape_keys_panel(
         z_mid = 0.5 * (z_top + z_bot)
         wb.add_rect(x0, z_bot, x0 + width, z_top)
 
-        # Label neatly inside the right portion of the track box (clear of rest knob on left)
+        rng = item.get('range', 'pos')  # 'pos', 'neg', or 'both'
         lbl = item.get('label', '')
-        if lbl:
-            text_x = x0 + HSLIDER_PAD * 2.15
-            max_tw = max(u * 0.05, width - HSLIDER_PAD * 2.65)
-            wb.add_text(lbl, text_x, z_mid, HSLIDER_H * 0.56, align_x='LEFT', align_y='CENTER', max_width=max_tw)
+        if rng == 'both':
+            lim = max(u * 0.02, (width - 2.0 * HSLIDER_PAD) * 0.5)
+            knob_x = x0 + width * 0.5
+            # Center tick mark
+            wb.add_line(knob_x, z_bot + HSLIDER_H * 0.18, knob_x, z_top - HSLIDER_H * 0.18)
+            edge_l = item.get('left_label', '')
+            edge_r = item.get('right_label', '')
+            eh = HSLIDER_H * 0.44
+            if edge_l:
+                wb.add_text(edge_l, x0 + HSLIDER_PAD * 0.55, z_mid, eh,
+                            align_x='LEFT', align_y='CENTER', max_width=width * 0.30)
+            if edge_r:
+                wb.add_text(edge_r, x0 + width - HSLIDER_PAD * 0.55, z_mid, eh,
+                            align_x='RIGHT', align_y='CENTER', max_width=width * 0.30)
+            if lbl:
+                wb.add_text(lbl, knob_x, z_top + u * 0.024, HSLIDER_H * 0.44,
+                            align_x='CENTER', align_y='CENTER', max_width=width)
+        elif rng == 'neg':
+            # Default-ON horizontal slider: knob rests on the right, drags left to turn off
+            if lbl:
+                text_x = x0 + HSLIDER_PAD * 0.65
+                max_tw = max(u * 0.05, width - HSLIDER_PAD * 2.65)
+                wb.add_text(lbl, text_x, z_mid, HSLIDER_H * 0.56, align_x='LEFT', align_y='CENTER', max_width=max_tw)
+            lim = max(u * 0.02, width - 2.0 * HSLIDER_PAD)
+            knob_x = x0 + width - HSLIDER_PAD
+        else:
+            # Label neatly inside the right portion of the track box (clear of rest knob on left)
+            if lbl:
+                text_x = x0 + HSLIDER_PAD * 2.15
+                max_tw = max(u * 0.05, width - HSLIDER_PAD * 2.65)
+                wb.add_text(lbl, text_x, z_mid, HSLIDER_H * 0.56, align_x='LEFT', align_y='CENTER', max_width=max_tw)
+            lim = max(u * 0.02, width - 2.0 * HSLIDER_PAD)
+            knob_x = x0 + HSLIDER_PAD
 
-        lim = max(u * 0.02, width - 2.0 * HSLIDER_PAD)
-        knob_x = x0 + HSLIDER_PAD
         controls.append({
             'name': item['name'],
             'collection': item.get('collection', collection_name),
@@ -418,9 +477,11 @@ def build_shape_keys_panel(
             'widget_obj': wgt_knob_box,
             'lim': lim,
             'free': ('X',),
-            'range': 'pos',
+            'range': rng,
             'shape_scale': KNOB_H_SCALE,
             'drivers': item.get('drivers', []),
+            'bone_drivers': item.get('bone_drivers', []),
+            'alt_pair_map': item.get('alt_pair_map'),
             'panel_space': True,
             'parent_bone': root_name,
         })
@@ -465,6 +526,8 @@ def build_shape_keys_panel(
             'range': rng,
             'shape_scale': KNOB_V_SCALE,
             'drivers': item.get('drivers', []),
+            'bone_drivers': item.get('bone_drivers', []),
+            'alt_pair_map': item.get('alt_pair_map'),
             'panel_space': True,
             'parent_bone': root_name,
         })
@@ -514,9 +577,330 @@ def build_shape_keys_panel(
             'range': 'both',
             'shape_scale': KNOB_P_SCALE,
             'drivers': item.get('drivers', []),
+            'bone_drivers': item.get('bone_drivers', []),
+            'alt_pair_map': item.get('alt_pair_map'),
             'panel_space': True,
             'parent_bone': root_name,
         })
+
+    def _draw_radial_pad(x0, z_top, size, item):
+        """Draw a 360-degree multi-directional radial joystick wheel."""
+        x1 = x0 + size
+        z_bot = z_top - size
+        cx = 0.5 * (x0 + x1)
+        cz = 0.5 * (z_top + z_bot)
+        wb.add_rounded_rect(x0, z_bot, x1, z_top, size * 0.10)
+
+        lim = size * 0.30
+        wb.add_circle(cx, cz, lim, segments=28)
+
+        # Center crosshair
+        tk = size * 0.04
+        wb.add_line(cx - tk, cz, cx + tk, cz)
+        wb.add_line(cx, cz - tk, cx, cz + tk)
+
+        targets = item.get('targets', [])
+        drivers = list(item.get('drivers', []))
+        label_r = size * 0.42
+        eh = HSLIDER_H * 0.40
+        for t in targets:
+            tx = float(t['tx'])
+            tz = float(t['tz'])
+            px = cx + tx * lim
+            pz = cz + tz * lim
+            # Subtle radial spoke + target dot on the ring
+            wb.add_line(cx + tx * (lim * 0.35), cz + tz * (lim * 0.35), px, pz)
+            wb.add_circle(px, pz, size * 0.022, segments=8)
+            tlbl = t.get('label', '')
+            if tlbl:
+                lx = cx + tx * label_r
+                lz = cz + tz * label_r
+                wb.add_text(tlbl, lx, lz, eh, align_x='CENTER', align_y='CENTER', max_width=size * 0.28)
+            if t.get('key'):
+                drivers.append({
+                    'key': t['key'],
+                    'type': 'radial',
+                    'tx': tx,
+                    'tz': tz,
+                    'radius': float(t.get('radius', 0.95)),
+                })
+
+        lbl = item.get('label', '')
+        if lbl:
+            wb.add_text(lbl, cx, z_bot - u * 0.032, HSLIDER_H * 0.46,
+                        align_x='CENTER', align_y='CENTER', max_width=size)
+
+        controls.append({
+            'name': item['name'],
+            'collection': item.get('collection', collection_name),
+            'color': item.get('color', COL_VISEME),
+            'group': item.get('group', 'Face Panel'),
+            'head': _to_world(cx, cz),
+            'widget_obj': wgt_knob_pad,
+            'lim': lim,
+            'free': ('X', 'Z'),
+            'range': 'both',
+            'shape_scale': Vector((u * 0.036, u * 0.036, u * 0.036)),
+            'drivers': drivers,
+            'panel_space': True,
+            'parent_bone': root_name,
+        })
+
+    def _draw_grid_pad(x0, z_top, width, height, item):
+        """Draw a square or rectangular 2D expression grid pad (Eyebrows / Eyes style)."""
+        x1 = x0 + width
+        z_bot = z_top - height
+        cx = 0.5 * (x0 + x1)
+        cz = 0.5 * (z_top + z_bot)
+
+        cols = max(2, int(item.get('grid_cols', 2)))
+        rows = max(2, int(item.get('grid_rows', 2)))
+        half_c = cols * 0.5
+        half_r = rows * 0.5
+
+        # Outer frame + crisp internal grid lines
+        wb.add_rect(x0, z_bot, x1, z_top)
+        for ci in range(1, cols):
+            gx_line = x0 + (width * ci / cols)
+            wb.add_line(gx_line, z_bot, gx_line, z_top)
+        for ri in range(1, rows):
+            gz_line = z_bot + (height * ri / rows)
+            wb.add_line(x0, gz_line, x1, gz_line)
+
+        # Optional title above top edge
+        title = item.get('title', '')
+        if title:
+            wb.add_text(title, x0, z_top + u * 0.068, HSLIDER_H * 0.72,
+                        align_x='LEFT', align_y='CENTER', max_width=width)
+
+        lim_x = width * 0.5
+        lim_z = height * 0.5
+
+        targets = item.get('targets', [])
+        drivers = list(item.get('drivers', []))
+        eh = HSLIDER_H * 0.34
+        cell_w = width / cols
+        for t in targets:
+            gx = float(t['gx'])
+            gz = float(t['gz'])
+            px = cx + (gx / half_c) * lim_x
+            pz = cz + (gz / half_r) * lim_z
+            tlbl = t.get('label', '')
+            if tlbl:
+                # Place labels cleanly around perimeter so they never collide with grid lines
+                if gz > 0.01:
+                    lx = px
+                    lz = z_top + u * 0.022
+                    ax = 'CENTER'
+                elif gz < -0.01:
+                    lx = px
+                    lz = z_bot - u * 0.024
+                    ax = 'CENTER'
+                elif gx < 0.0:
+                    lx = x0 - u * 0.016
+                    lz = pz
+                    ax = 'RIGHT'
+                else:
+                    lx = x1 + u * 0.016
+                    lz = pz
+                    ax = 'LEFT'
+                wb.add_text(tlbl, lx, lz, eh, align_x=ax, align_y='CENTER', max_width=cell_w * 0.92)
+            if t.get('key'):
+                drivers.append({
+                    'key': t['key'],
+                    'type': 'grid2d',
+                    'gx': gx,
+                    'gz': gz,
+                    'half_c': half_c,
+                    'half_r': half_r,
+                    'lim_x': lim_x,
+                    'lim_z': lim_z,
+                    'style_variants': t.get('style_variants'),
+                    'style_bone': item.get('style_bone'),
+                })
+
+        controls.append({
+            'name': item['name'],
+            'collection': item.get('collection', collection_name),
+            'color': item.get('color', COL_EYE),
+            'group': item.get('group', 'Face Panel'),
+            'head': _to_world(cx, cz),
+            'widget_obj': wgt_knob_diamond,
+            'lim': max(lim_x, lim_z),
+            'lim_x': lim_x,
+            'lim_z': lim_z,
+            'free': ('X', 'Z'),
+            'range': 'both',
+            'shape_scale': Vector((u * 0.044, u * 0.044, u * 0.044)),
+            'drivers': drivers,
+            'panel_space': True,
+            'parent_bone': root_name,
+        })
+
+    MIXER_BLEND_H   = u * 0.068
+    MIXER_STRIP_HDR = u * 0.048
+    MIXER_CELL_LBL  = u * 0.042
+    MIXER_TRACK_H   = u * 0.056
+    MIXER_SLOT_PAD  = u * 0.042
+    MIXER_STRIP_GAP = u * 0.040
+    MIXER_PAD       = u * 0.045
+
+    def _measure_phoneme_mixer_height(row):
+        strips = [s for s in row.get('strips', []) if s.get('items')]
+        if not strips:
+            return 0.0
+        # Outer box padding + top blend bar + each segmented strip
+        h = MIXER_PAD * 2.0 + MIXER_BLEND_H + u * 0.050
+        for idx, _ in enumerate(strips):
+            if idx > 0:
+                h += MIXER_STRIP_GAP
+            h += MIXER_STRIP_HDR + MIXER_CELL_LBL + MIXER_TRACK_H + MIXER_SLOT_PAD * 2.0
+        return h
+
+    def _draw_phoneme_mixer(x0, z_top, width, row):
+        """Draw a Current/Next (1 <-> 2) segmented phoneme transition mixer."""
+        strips = [s for s in row.get('strips', []) if s.get('items')]
+        if not strips:
+            return 0.0
+
+        total_h = _measure_phoneme_mixer_height(row)
+        x1 = x0 + width
+        z_bot = z_top - total_h
+        wb.add_rounded_rect(x0, z_bot, x1, z_top, u * 0.035)
+
+        ix0 = x0 + MIXER_PAD
+        ix1 = x1 - MIXER_PAD
+        iw = ix1 - ix0
+        z = z_top - MIXER_PAD
+
+        # 1. Top Transition Slider: "1  [=======]  2"
+        blend_name = row.get('blend_name', 'CTRL-Phoneme_Blend')
+        blend_z_bot = z - MIXER_BLEND_H
+        blend_z_mid = 0.5 * (z + blend_z_bot)
+        b_pad_x = u * 0.045
+        bx0 = ix0 + b_pad_x
+        bx1 = ix1 - b_pad_x
+        wb.add_rounded_rect(bx0, blend_z_bot, bx1, z, MIXER_BLEND_H * 0.30)
+        wb.add_text("1", ix0 + b_pad_x * 0.42, blend_z_mid, MIXER_BLEND_H * 0.65, align_x='CENTER', align_y='CENTER')
+        wb.add_text("2", ix1 - b_pad_x * 0.42, blend_z_mid, MIXER_BLEND_H * 0.65, align_x='CENTER', align_y='CENTER')
+        wb.add_text("Blend 1 -> 2", 0.5 * (bx0 + bx1), blend_z_mid, MIXER_BLEND_H * 0.48,
+                    align_x='CENTER', align_y='CENTER', max_width=(bx1 - bx0) * 0.72)
+
+        blend_inset = HSLIDER_PAD * 0.75
+        blend_lim = max(u * 0.04, (bx1 - bx0) - 2.0 * blend_inset)
+        mixer_drivers = []
+
+        z = blend_z_bot - u * 0.050
+
+        # 2. Segmented Phoneme Strips (Vowels, Consonants, ...)
+        slot1_col = (0.20, 0.85, 0.98)  # Cyan = Slot 1 (Current)
+        slot2_col = (0.98, 0.38, 0.30)  # Coral = Slot 2 (Next)
+        slot_scale = Vector((u * 0.022, u * 0.022, u * 0.022))
+
+        for s_idx, strip in enumerate(strips):
+            if s_idx > 0:
+                z -= MIXER_STRIP_GAP
+            items = strip['items']
+            n_items = len(items)
+            n_cells = n_items + 1  # cell 0 = OFF ('-'), cells 1..n = phonemes
+            step = iw / n_cells
+
+            # Strip title on left + "1:Cur  2:Next" hint on right
+            s_title = strip.get('title', 'Phonemes')
+            wb.add_text(s_title, ix0, z - MIXER_STRIP_HDR * 0.5, MIXER_STRIP_HDR * 0.72,
+                        align_x='LEFT', align_y='CENTER', max_width=iw * 0.55)
+            z -= MIXER_STRIP_HDR
+
+            # Cell labels row
+            lbl_z = z - MIXER_CELL_LBL * 0.5
+            lbl_h = min(MIXER_CELL_LBL * 0.68, step * 0.75)
+            wb.add_text("-", ix0 + step * 0.5, lbl_z, lbl_h, align_x='CENTER', align_y='CENTER', max_width=step * 0.85)
+            for k, it in enumerate(items, start=1):
+                cx = ix0 + (k + 0.5) * step
+                wb.add_text(it['label'], cx, lbl_z, lbl_h, align_x='CENTER', align_y='CENTER', max_width=step * 0.90)
+            z -= MIXER_CELL_LBL
+
+            # Slot 1 space above track
+            s1_z = z - MIXER_SLOT_PAD * 0.55
+            z -= MIXER_SLOT_PAD
+
+            # Segmented track bar
+            t_top = z
+            t_bot = z - MIXER_TRACK_H
+            wb.add_rect(ix0, t_bot, ix1, t_top)
+            for c_i in range(1, n_cells):
+                tx = ix0 + c_i * step
+                wb.add_line(tx, t_bot, tx, t_top)
+            z = t_bot
+
+            # Slot 2 space below track
+            s2_z = z - MIXER_SLOT_PAD * 0.45
+            z -= MIXER_SLOT_PAD
+
+            s1_name = strip['slot1_name']
+            s2_name = strip['slot2_name']
+            track_lim = step * n_items
+            start_x = ix0 + step * 0.5
+
+            controls.append({
+                'name': s1_name,
+                'collection': strip.get('collection', collection_name),
+                'color': slot1_col,
+                'group': 'Face Phonemes',
+                'head': _to_world(start_x, s1_z),
+                'widget_obj': wgt_knob_slot1,
+                'lim': track_lim,
+                'free': ('X',),
+                'range': 'pos',
+                'shape_scale': slot_scale,
+                'drivers': [],
+                'panel_space': True,
+                'parent_bone': root_name,
+            })
+            controls.append({
+                'name': s2_name,
+                'collection': strip.get('collection', collection_name),
+                'color': slot2_col,
+                'group': 'Face Phonemes',
+                'head': _to_world(start_x, s2_z),
+                'widget_obj': wgt_knob_slot2,
+                'lim': track_lim,
+                'free': ('X',),
+                'range': 'pos',
+                'shape_scale': slot_scale,
+                'drivers': [],
+                'panel_space': True,
+                'parent_bone': root_name,
+            })
+
+            for k, it in enumerate(items, start=1):
+                mixer_drivers.append({
+                    'key': it['key'],
+                    'type': 'phoneme_mix',
+                    'slot1_bone': s1_name,
+                    'slot2_bone': s2_name,
+                    'blend_bone': blend_name,
+                    'step': step,
+                    'index': k,
+                    'blend_lim': blend_lim,
+                })
+
+        controls.append({
+            'name': blend_name,
+            'collection': row.get('collection', collection_name),
+            'color': COL_VISEME,
+            'group': 'Face Phonemes',
+            'head': _to_world(bx0 + blend_inset, blend_z_mid),
+            'widget_obj': wgt_knob_box,
+            'lim': blend_lim,
+            'free': ('X',),
+            'range': 'pos',
+            'shape_scale': Vector((MIXER_BLEND_H * 0.34, MIXER_BLEND_H * 0.34, MIXER_BLEND_H * 0.34)),
+            'drivers': mixer_drivers,
+            'panel_space': True,
+            'parent_bone': root_name,
+        })
+        return total_h
 
     # Compute each panel column's inner width and outer height first so frames
     # fit tightly and panel placement adapts to how many shapekeys the character has.
@@ -547,11 +931,34 @@ def build_shape_keys_panel(
                     pad_sz = row.get('pad_size', row.get('v_height', VSLIDER_H))
                     pw = (pad_sz + COL_GAP * 1.4) if row.get('pad') else 0.0
                     max_w = max(max_w, pw + vw)
+                elif rtype == 'eyelids_genshin':
+                    h_w = row.get('h_width', HSLIDER_W)
+                    rhs = row.get('right_hsliders', [])
+                    r_w = (COL_GAP * 1.2 + row.get('right_h_width', HSLIDER_W * 1.15)) if rhs else 0.0
+                    w = 2.0 * VSLIDER_W + COL_GAP * 0.65 + COL_GAP * 1.4 + h_w + r_w
+                    max_w = max(max_w, w)
                 elif rtype == 'pads_row':
                     npads = len(row.get('pads', []))
                     psize = row.get('pad_size', u * 0.28)
                     w = npads * psize + max(0, npads - 1) * COL_GAP * 1.5
                     max_w = max(max_w, w)
+                elif rtype == 'radial_pads_row':
+                    npads = len(row.get('pads', []))
+                    psize = row.get('pad_size', u * 0.44)
+                    w = npads * psize + max(0, npads - 1) * COL_GAP * 1.2
+                    max_w = max(max_w, w)
+                elif rtype == 'grid_pads_row':
+                    pads = row.get('pads', [])
+                    if pads:
+                        side_pad = u * 0.14
+                        gap = u * 0.18
+                        w = sum(p.get('width', u * 0.42) for p in pads) + max(0, len(pads) - 1) * gap + side_pad * 2.0
+                        max_w = max(max_w, w)
+                elif rtype == 'phoneme_mixer':
+                    strips = [s for s in row.get('strips', []) if s.get('items')]
+                    max_cells = max((len(s['items']) + 1 for s in strips), default=12)
+                    min_w = max(u * 0.96, max_cells * u * 0.068 + MIXER_PAD * 2.0)
+                    max_w = max(max_w, row.get('width', min_w))
         return max_w
 
     def _measure_col_height(col):
@@ -571,7 +978,8 @@ def build_shape_keys_panel(
                         continue
                     ncols = max(1, int(row.get('cols', 2)))
                     nrows = (len(items) + ncols - 1) // ncols
-                    h += nrows * HSLIDER_H + max(0, nrows - 1) * ROW_GAP
+                    top_lbl_extra = u * 0.042 if any(it.get('range') == 'both' and it.get('label') for it in items) else 0.0
+                    h += nrows * (HSLIDER_H + top_lbl_extra) + max(0, nrows - 1) * ROW_GAP
                 elif rtype == 'pad_and_sliders':
                     pad = row.get('pad')
                     sliders = row.get('sliders', [])
@@ -587,6 +995,11 @@ def build_shape_keys_panel(
                     v_h = row.get('v_height', VSLIDER_H)
                     pad_sz = row.get('pad_size', v_h)
                     h += max(pad_sz if pad else 0.0, v_h) + u * 0.060
+                elif rtype == 'eyelids_genshin':
+                    hs = row.get('hsliders', [])
+                    hs_h = len(hs) * HSLIDER_H + max(0, len(hs) - 1) * ROW_GAP if hs else 0.0
+                    v_h = max(row.get('v_height', u * 0.28), hs_h)
+                    h += v_h + u * 0.060
                 elif rtype == 'pads_row':
                     pads = row.get('pads', [])
                     if not pads:
@@ -594,6 +1007,22 @@ def build_shape_keys_panel(
                     psize = row.get('pad_size', u * 0.28)
                     has_lbl = any(p.get('label') for p in pads)
                     h += psize + (u * 0.055 if has_lbl else 0.0)
+                elif rtype == 'radial_pads_row':
+                    pads = row.get('pads', [])
+                    if not pads:
+                        continue
+                    psize = row.get('pad_size', u * 0.44)
+                    has_lbl = any(p.get('label') for p in pads)
+                    h += psize + (u * 0.055 if has_lbl else 0.0)
+                elif rtype == 'grid_pads_row':
+                    pads = row.get('pads', [])
+                    if not pads:
+                        continue
+                    max_ph = max(p.get('height', u * 0.42) for p in pads)
+                    has_title = any(p.get('title') for p in pads)
+                    h += max_ph + (u * 0.100 if has_title else u * 0.045) + u * 0.050
+                elif rtype == 'phoneme_mixer':
+                    h += _measure_phoneme_mixer_height(row)
         return h + PAD_OUTER
 
     col_inner_widths = [_measure_col_inner_width(col) for col in cleaned_cols]
@@ -675,14 +1104,15 @@ def build_shape_keys_panel(
                         continue
                     ncols = max(1, int(row.get('cols', 2)))
                     cell_w = (inner_w - (ncols - 1) * COL_GAP) / ncols
+                    top_lbl_extra = u * 0.042 if any(it.get('range') == 'both' and it.get('label') for it in items) else 0.0
                     for i, item in enumerate(items):
                         r_i = i // ncols
                         c_i = i % ncols
                         ix = content_x0 + c_i * (cell_w + COL_GAP)
-                        iz = z - r_i * (HSLIDER_H + ROW_GAP)
+                        iz = z - top_lbl_extra - r_i * (HSLIDER_H + top_lbl_extra + ROW_GAP)
                         _draw_hslider(ix, iz, cell_w, item)
                     nrows = (len(items) + ncols - 1) // ncols
-                    z -= nrows * HSLIDER_H + max(0, nrows - 1) * ROW_GAP
+                    z -= nrows * (HSLIDER_H + top_lbl_extra) + max(0, nrows - 1) * ROW_GAP
 
                 elif rtype == 'pad_and_sliders':
                     pad = row.get('pad')
@@ -697,16 +1127,17 @@ def build_shape_keys_panel(
                     s_x0 = content_x0 + (pad_sz + COL_GAP * 1.4 if pad else 0.0)
                     rem_w = max(HSLIDER_W, inner_w - (s_x0 - content_x0))
                     cell_w = (rem_w - (s_cols - 1) * COL_GAP) / s_cols
+                    top_lbl_extra = u * 0.042 if any(it.get('range') == 'both' and it.get('label') for it in sliders) else 0.0
 
                     for i, item in enumerate(sliders):
                         r_i = i // s_cols
                         c_i = i % s_cols
                         ix = s_x0 + c_i * (cell_w + COL_GAP)
-                        iz = z - r_i * (HSLIDER_H + ROW_GAP)
+                        iz = z - top_lbl_extra - r_i * (HSLIDER_H + top_lbl_extra + ROW_GAP)
                         _draw_hslider(ix, iz, cell_w, item)
 
                     s_rows = (len(sliders) + s_cols - 1) // s_cols if sliders else 0
-                    s_h = (s_rows * HSLIDER_H + max(0, s_rows - 1) * ROW_GAP) if s_rows else 0.0
+                    s_h = (s_rows * (HSLIDER_H + top_lbl_extra) + max(0, s_rows - 1) * ROW_GAP) if s_rows else 0.0
                     p_h = (pad_sz + pad_bottom_extra) if pad else 0.0
                     z -= max(p_h, s_h)
 
@@ -716,7 +1147,11 @@ def build_shape_keys_panel(
                     v_h = row.get('v_height', VSLIDER_H)
                     pad_sz = row.get('pad_size', v_h)
 
-                    vx = content_x0
+                    nv = len(vsliders)
+                    vw = nv * VSLIDER_W + max(0, nv - 1) * (COL_GAP * 0.65)
+                    pw = (pad_sz + (COL_GAP * 1.4 if nv > 0 else 0.0)) if pad else 0.0
+                    total_w = pw + vw
+                    vx = content_x0 + max(0.0, (inner_w - total_w) * 0.5)
                     if pad:
                         _draw_pad2d(vx, z, pad_sz, pad)
                         vx += pad_sz + COL_GAP * 1.4
@@ -728,17 +1163,94 @@ def build_shape_keys_panel(
                     lbl_extra = u * 0.060
                     z -= max(pad_sz if pad else 0.0, v_h) + lbl_extra
 
+                elif rtype == 'eyelids_genshin':
+                    left_v = row.get('left_vslider')
+                    right_v = row.get('right_vslider')
+                    hs = row.get('hsliders', [])
+                    rhs = row.get('right_hsliders', [])
+                    hs_h = len(hs) * HSLIDER_H + max(0, len(hs) - 1) * ROW_GAP if hs else 0.0
+                    rhs_h = len(rhs) * HSLIDER_H + max(0, len(rhs) - 1) * ROW_GAP if rhs else 0.0
+                    v_h = max(row.get('v_height', u * 0.28), hs_h, rhs_h)
+                    h_w = row.get('h_width', HSLIDER_W)
+                    rh_w = row.get('right_h_width', HSLIDER_W * 1.15)
+                    total_w = 0.0
+                    if left_v:
+                        total_w += VSLIDER_W + (COL_GAP * 0.65 if right_v else COL_GAP * 1.4)
+                    if right_v:
+                        total_w += VSLIDER_W + COL_GAP * 1.4
+                    total_w += h_w
+                    if rhs:
+                        total_w += COL_GAP * 1.2 + rh_w
+
+                    vx = content_x0 + max(0.0, (inner_w - total_w) * 0.5)
+                    if left_v:
+                        _draw_vslider(vx, z, v_h, left_v)
+                        vx += VSLIDER_W + COL_GAP * 0.65
+                    if right_v:
+                        _draw_vslider(vx, z, v_h, right_v)
+                        vx += VSLIDER_W + COL_GAP * 1.4
+
+                    hz_start = z - max(0.0, (v_h - hs_h) * 0.5)
+                    for hi, h_item in enumerate(hs):
+                        _draw_hslider(vx, hz_start - hi * (HSLIDER_H + ROW_GAP), h_w, h_item)
+
+                    if rhs:
+                        rx = vx + h_w + COL_GAP * 1.2
+                        rz_start = z - max(0.0, (v_h - rhs_h) * 0.5)
+                        for ri, r_item in enumerate(rhs):
+                            _draw_hslider(rx, rz_start - ri * (HSLIDER_H + ROW_GAP), rh_w, r_item)
+                    z -= v_h + u * 0.060
+
                 elif rtype == 'pads_row':
                     pads = row.get('pads', [])
                     if not pads:
                         continue
                     psize = row.get('pad_size', u * 0.28)
-                    px = content_x0
+                    gap = COL_GAP * 1.5
+                    total_w = len(pads) * psize + max(0, len(pads) - 1) * gap
+                    px = content_x0 + max(0.0, (inner_w - total_w) * 0.5)
                     has_lbl = any(p.get('label') for p in pads)
                     for p_item in pads:
                         _draw_pad2d(px, z, psize, p_item)
-                        px += psize + COL_GAP * 1.5
+                        px += psize + gap
                     z -= psize + (u * 0.055 if has_lbl else 0.0)
+
+                elif rtype == 'radial_pads_row':
+                    pads = row.get('pads', [])
+                    if not pads:
+                        continue
+                    psize = row.get('pad_size', u * 0.44)
+                    gap = COL_GAP * 1.2
+                    total_row_w = len(pads) * psize + max(0, len(pads) - 1) * gap
+                    px = content_x0 + max(0.0, (inner_w - total_row_w) * 0.5)
+                    has_lbl = any(p.get('label') for p in pads)
+                    for p_item in pads:
+                        if p_item.get('mode') == 'box':
+                            _draw_pad2d(px, z, psize, p_item)
+                        else:
+                            _draw_radial_pad(px, z, psize, p_item)
+                        px += psize + gap
+                    z -= psize + (u * 0.055 if has_lbl else 0.0)
+
+                elif rtype == 'grid_pads_row':
+                    pads = row.get('pads', [])
+                    if not pads:
+                        continue
+                    gap = u * 0.18
+                    total_row_w = sum(p.get('width', u * 0.42) for p in pads) + max(0, len(pads) - 1) * gap
+                    px = content_x0 + max(u * 0.10, (inner_w - total_row_w) * 0.5)
+                    has_title = any(p.get('title') for p in pads)
+                    top_pad = u * 0.100 if has_title else u * 0.045
+                    max_ph = max(p.get('height', u * 0.42) for p in pads)
+                    for p_item in pads:
+                        pw = p_item.get('width', u * 0.42)
+                        ph = p_item.get('height', u * 0.42)
+                        _draw_grid_pad(px, z - top_pad, pw, ph, p_item)
+                        px += pw + gap
+                    z -= top_pad + max_ph + u * 0.050
+
+                elif rtype == 'phoneme_mixer':
+                    z -= _draw_phoneme_mixer(content_x0, z, inner_w, row)
 
         frame_z_bot = z - PAD_OUTER
         # Outer Genshin-style rectangular border

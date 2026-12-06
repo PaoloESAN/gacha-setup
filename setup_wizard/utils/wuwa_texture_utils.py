@@ -438,6 +438,13 @@ def load_wuwa_json_material_parameters(folder: str) -> Dict[str, Dict[str, Any]]
                 or (scalars.get("BreatheStrength", 0) > 0)
             )
 
+            textures = data.get("Textures", {})
+            fur_tex_stem = ""
+            for tk, tv in textures.items():
+                if tk.lower() in ("fur_tex", "furtex") and tv:
+                    fur_tex_stem = str(tv).split(".")[-1].split("/")[-1]
+                    break
+
             entry = {
                 "stem": stem,
                 "base_part": base_part,
@@ -446,6 +453,8 @@ def load_wuwa_json_material_parameters(folder: str) -> Dict[str, Dict[str, Any]]
                 "use_normal": use_normal,
                 "normal_strength": normal_str,
                 "use_emission": use_emission,
+                "use_furry": bool(switches.get("UseFurry", False)),
+                "fur_tex": fur_tex_stem,
                 "switches": switches,
                 "scalars": scalars,
                 "colors": colors,

@@ -160,30 +160,7 @@ def unify_multi_branch_armature(armature_obj):
         bpy.ops.object.mode_set(mode='OBJECT')
 
     # 1. Update vertex groups on all meshes in scene
-    for obj in bpy.data.objects:
-        if obj.type == 'MESH' and obj.vertex_groups:
-            for dup_name, base_name in dup_bone_map.items():
-                vg_dup = obj.vertex_groups.get(dup_name)
-                if not vg_dup:
-                    continue
-                vg_base = obj.vertex_groups.get(base_name)
-                if vg_base:
-                    # Merge weights from vg_dup into vg_base
-                    for v in obj.data.vertices:
-                        try:
-                            w_dup = vg_dup.weight(v.index)
-                        except RuntimeError:
-                            continue
-                        try:
-                            w_base = vg_base.weight(v.index)
-                        except RuntimeError:
-                            w_base = 0.0
-                        vg_base.add([v.index], min(1.0, w_base + w_dup), 'REPLACE')
-                    obj.vertex_groups.remove(vg_dup)
-                    print(f"[ARMATURE UNIFY] Merged VG '{dup_name}' into '{base_name}' on {obj.name}")
-                else:
-                    vg_dup.name = base_name
-                    print(f"[ARMATURE UNIFY] Renamed VG '{dup_name}' -> '{base_name}' on {obj.name}")
+    _merge_or_rename_vertex_groups(dup_bone_map)
 
     # 2. In Edit mode, re-parent children of duplicate bones to canonical base bones
     bpy.context.view_layer.objects.active = armature_obj
@@ -230,4 +207,252 @@ def unify_multi_branch_armature(armature_obj):
         pass
 
     print(f"[ARMATURE UNIFY] Successfully unified multi-branch armature. Remaining bones: {len(arm.bones)}")
+    return True
+
+
+def is_sam_character(armature_obj):
+    """Return True if ``armature_obj`` resolves to HSR character Sam (including sam-robot)."""
+    if not armature_obj:
+        return False
+    try:
+        from setup_wizard.character_rig_setup.rig_ui_utils import resolve_rig_character_name
+        resolved = resolve_rig_character_name(armature_obj.name, arm_obj=armature_obj) or ""
+        return resolved.strip().lower() in {"sam", "sam-robot", "samrobot"}
+    except Exception:
+        return False
+
+
+def _merge_or_rename_vertex_groups(bone_map):
+    """Merge or rename vertex groups across all scene meshes according to ``bone_map`` (old -> canonical)."""
+    for obj in bpy.data.objects:
+        if obj.type != 'MESH' or not obj.vertex_groups:
+            continue
+        for old_name, base_name in bone_map.items():
+            vg_old = obj.vertex_groups.get(old_name)
+            if not vg_old:
+                continue
+            vg_base = obj.vertex_groups.get(base_name)
+            if vg_base:
+                for v in obj.data.vertices:
+                    try:
+                        w_old = vg_old.weight(v.index)
+                    except RuntimeError:
+                        continue
+                    try:
+                        w_base = vg_base.weight(v.index)
+                    except RuntimeError:
+                        w_base = 0.0
+                    vg_base.add([v.index], min(1.0, w_base + w_old), 'REPLACE')
+                obj.vertex_groups.remove(vg_old)
+                print(f"[ARMATURE UNIFY] Merged VG '{old_name}' into '{base_name}' on {obj.name}")
+            else:
+                vg_old.name = base_name
+                print(f"[ARMATURE UNIFY] Renamed VG '{old_name}' -> '{base_name}' on {obj.name}")
+
+
+def bake_mirror_pose_bones(armature_obj):
+    """Bake negative-scale ``*Mirror*`` pose transforms (e.g. HSR Sam's ``Root_M_Mirror``)
+    into the affected meshes (including flipping face winding) and rest-pose edit bones
+    before ``clear_armature_pose`` wipes the imported pose.
+    """
+    import bmesh
+
+    if not armature_obj or armature_obj.type != 'ARMATURE' or not armature_obj.pose:
+        return False
+    if armature_obj.name not in bpy.context.view_layer.objects:
+        return False
+    arm = armature_obj.data
+    if any(b.name.startswith(("DEF-", "MCH-", "ORG-", "WGT-")) for b in arm.bones):
+        return False
+
+    def _is_mirror_pose_bone(pb):
+        is_mirror_name = "mirror" in pb.name.lower() or (
+            pb.parent is not None and "mirror" in pb.parent.name.lower()
+        )
+        if not is_mirror_name:
+            return False
+        return pb.matrix_basis.determinant() < 0 or any(s < -1e-4 for s in pb.scale)
+
+    candidates = [pb for pb in armature_obj.pose.bones if _is_mirror_pose_bone(pb)]
+    if not candidates:
+        return False
+
+    candidate_names = {pb.name for pb in candidates}
+    mirror_roots = []
+    for pb in candidates:
+        anc = pb.parent
+        has_mirror_ancestor = False
+        while anc:
+            if anc.name in candidate_names:
+                has_mirror_ancestor = True
+                break
+            anc = anc.parent
+        if not has_mirror_ancestor:
+            mirror_roots.append(pb)
+
+    orig_mode = bpy.context.object.mode if bpy.context.object else 'OBJECT'
+    try:
+        if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
+    except Exception:
+        pass
+
+    bpy.context.view_layer.update()
+
+    bake_entries = []
+    all_mirror_bones = set()
+    for pb in mirror_roots:
+        b = arm.bones.get(pb.name)
+        if not b:
+            continue
+        subtree = set()
+        stack = [b]
+        while stack:
+            cur = stack.pop()
+            subtree.add(cur.name)
+            stack.extend(cur.children)
+        m_arm = pb.matrix @ b.matrix_local.inverted()
+        bake_entries.append((subtree, m_arm, m_arm.determinant() < 0))
+        all_mirror_bones.update(subtree)
+
+    if not bake_entries:
+        return False
+
+    needs_any_flip = any(flip for _, _, flip in bake_entries)
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+
+    for obj in bpy.data.objects:
+        if obj.type != 'MESH' or not obj.vertex_groups:
+            continue
+        is_deformed = (
+            obj.parent == armature_obj
+            or any(m.type == 'ARMATURE' and m.object == armature_obj for m in obj.modifiers)
+        )
+        if not is_deformed:
+            continue
+        if not any(vg.name in all_mirror_bones for vg in obj.vertex_groups):
+            continue
+
+        disabled_mods = []
+        for m in obj.modifiers:
+            if m.type != 'ARMATURE' and m.show_viewport:
+                m.show_viewport = False
+                disabled_mods.append(m)
+        try:
+            depsgraph.update()
+            eval_obj = obj.evaluated_get(depsgraph)
+            eval_mesh = eval_obj.to_mesh()
+            try:
+                if len(eval_mesh.vertices) == len(obj.data.vertices):
+                    coords = [0.0] * (len(eval_mesh.vertices) * 3)
+                    eval_mesh.vertices.foreach_get("co", coords)
+                    obj.data.vertices.foreach_set("co", coords)
+            finally:
+                eval_obj.to_mesh_clear()
+        finally:
+            for m in disabled_mods:
+                m.show_viewport = True
+
+        if needs_any_flip:
+            bm = bmesh.new()
+            bm.from_mesh(obj.data)
+            bmesh.ops.reverse_faces(bm, faces=bm.faces)
+            bm.to_mesh(obj.data)
+            bm.free()
+
+        obj.data.update()
+        print(f"[ARMATURE UNIFY] Baked mirror pose into mesh '{obj.name}'")
+
+    bpy.context.view_layer.objects.active = armature_obj
+    armature_obj.select_set(True)
+    bpy.ops.object.mode_set(mode='EDIT')
+    for subtree, m_arm, flip in bake_entries:
+        for bname in subtree:
+            eb = arm.edit_bones.get(bname)
+            if not eb:
+                continue
+            eb.head = m_arm @ eb.head
+            eb.tail = m_arm @ eb.tail
+            if flip:
+                eb.roll = -eb.roll
+
+    bpy.ops.object.mode_set(mode='POSE')
+    for bname in all_mirror_bones:
+        pb = armature_obj.pose.bones.get(bname)
+        if pb:
+            pb.matrix_basis.identity()
+            pb.scale = (1.0, 1.0, 1.0)
+
+    bpy.ops.object.mode_set(mode='OBJECT')
+    try:
+        bpy.ops.object.mode_set(mode=orig_mode if orig_mode in ('OBJECT', 'EDIT', 'POSE') else 'OBJECT')
+    except Exception:
+        pass
+
+    print(f"[ARMATURE UNIFY] Baked mirror pose for {len(all_mirror_bones)} bone(s)")
+    return True
+
+
+def unify_mirror_bones(armature_obj):
+    """Merge ``*_Mirror`` center-line duplicate bones (e.g. ``Root_M_Mirror`` -> ``Root_M``)
+    into their canonical non-mirrored bones so Rigify deforms both halves together.
+    """
+    if not armature_obj or armature_obj.type != 'ARMATURE':
+        return False
+    if armature_obj.name not in bpy.context.view_layer.objects:
+        return False
+    arm = armature_obj.data
+    if any(b.name.startswith(("DEF-", "MCH-", "ORG-", "WGT-")) for b in arm.bones):
+        return False
+
+    mirror_map = {}
+    for b in arm.bones:
+        if b.name.endswith("_Mirror"):
+            canonical = b.name[:-7]
+            if canonical in arm.bones:
+                mirror_map[b.name] = canonical
+
+    if not mirror_map:
+        return False
+
+    orig_mode = bpy.context.object.mode if bpy.context.object else 'OBJECT'
+    try:
+        if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
+    except Exception:
+        pass
+
+    _merge_or_rename_vertex_groups(mirror_map)
+
+    bpy.context.view_layer.objects.active = armature_obj
+    armature_obj.select_set(True)
+    bpy.ops.object.mode_set(mode='EDIT')
+    edit_bones = arm.edit_bones
+
+    for mirror_name, canonical_name in mirror_map.items():
+        m_eb = edit_bones.get(mirror_name)
+        c_eb = edit_bones.get(canonical_name)
+        if not m_eb or not c_eb:
+            continue
+        for child in list(m_eb.children):
+            if child.name not in mirror_map:
+                child.use_connect = False
+                child.parent = c_eb
+
+    for mirror_name in mirror_map:
+        m_eb = edit_bones.get(mirror_name)
+        if m_eb:
+            edit_bones.remove(m_eb)
+
+    mirror_root_eb = edit_bones.get("Mirror")
+    if mirror_root_eb and not mirror_root_eb.children:
+        edit_bones.remove(mirror_root_eb)
+
+    bpy.ops.object.mode_set(mode='OBJECT')
+    try:
+        bpy.ops.object.mode_set(mode=orig_mode if orig_mode in ('OBJECT', 'EDIT', 'POSE') else 'OBJECT')
+    except Exception:
+        pass
+
+    print(f"[ARMATURE UNIFY] Unified {len(mirror_map)} *_Mirror bone(s) into canonical bones")
     return True

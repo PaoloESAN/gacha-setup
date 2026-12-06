@@ -221,6 +221,49 @@ def _setup_character_compositor(entry):
         raise RuntimeError('Character added, but its compositor setup failed')
 
 
+def _ensure_character_npr_lights(entry, context, rig=None):
+    """Import saved NPR lights (NPR_Sun / NPR_PointLight) on Select Character if not already in scene."""
+    from setup_wizard.utilites import new_lights, npr_lights
+    if not new_lights.supported():
+        return
+    scene = context.scene
+    if scene is None:
+        return
+    has_sun = any(npr_lights.is_npr_sun(o) for o in scene.objects)
+    has_point = any(npr_lights.is_npr_point(o) for o in scene.objects)
+    if has_sun and has_point:
+        return
+
+    path = entry.get('filepath', '')
+    to_load = []
+    if path and Path(path).is_file():
+        with bpy.data.libraries.load(path, link=False) as (source, target):
+            if not has_sun:
+                sun_name = next((n for n in source.objects if n == 'NPR_Sun' or n.startswith('NPR_Sun.')), None)
+                if sun_name:
+                    to_load.append(sun_name)
+            if not has_point:
+                pt_name = next((n for n in source.objects if n == 'NPR_PointLight' or n.startswith('NPR_PointLight.')), None)
+                if pt_name:
+                    to_load.append(pt_name)
+            if to_load:
+                target.objects = list(to_load)
+        if to_load:
+            for obj in target.objects:
+                if obj is None or obj.type != 'LIGHT':
+                    continue
+                if obj.name not in scene.collection.objects:
+                    scene.collection.objects.link(obj)
+                if obj.data and obj.data.type == 'SUN':
+                    has_sun = True
+                elif obj.data and obj.data.type == 'POINT':
+                    has_point = True
+
+    is_npr = rig is not None and int(rig.get(new_lights.MODE, 0)) == new_lights.MODE_NPR
+    if is_npr and (not has_sun or not has_point):
+        npr_lights.ensure_npr_scene_lights(context, owner=rig)
+
+
 def _link_character(entry, context):
     """Instance a linked collection (preserving Library Override support) or fallback to linked objects."""
     object_names = list(entry['objects'])
@@ -273,6 +316,7 @@ def _link_character(entry, context):
     instance.select_set(True)
     context.view_layer.objects.active = instance
     _setup_character_compositor(entry)
+    _ensure_character_npr_lights(entry, context)
     return instance
 
 
@@ -333,6 +377,7 @@ def append_character(entry, context, *, link=False):
     if widget_collection:
         _exclude_widgets(context.scene, widget_collection)
     _setup_character_compositor(entry)
+    _ensure_character_npr_lights(entry, context, rig=rig)
     return rig
 
 

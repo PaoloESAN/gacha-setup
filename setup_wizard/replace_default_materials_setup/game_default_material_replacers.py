@@ -26,7 +26,7 @@ from setup_wizard.domain.shader_material_name_keywords import ShaderMaterialName
 from setup_wizard.utils.genshin_body_part_deducer import get_monster_body_part_name, \
     get_npc_mesh_body_part_name
 from setup_wizard.utils.shader_output_utils import surface_shader_output
-from setup_wizard.utils.zzz_material_json import is_untextured
+from setup_wizard.utils.zzz_material_json import is_untextured, load_zzz_material_jsons
 
 
 def _is_vodyanitsa_for_crystal(material_name=None, mesh=None):
@@ -962,9 +962,10 @@ class GenshinImpactDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                     if material_name.startswith('Beyd_Avatar_'):
                         is_numbered_pupil = False
                     else:
-                        from setup_wizard.utils.aether_gun_pupil import is_aether_gun, TAG as AETHER_GUN_PUPIL
-                        if is_aether_gun(mesh, material_name):
-                            mesh[AETHER_GUN_PUPIL] = True
+                        from setup_wizard.utils.aether_gun_pupil import get_single_pupil_character, TAG as AETHER_GUN_PUPIL
+                        single_pupil_char = get_single_pupil_character(mesh, material_name)
+                        if single_pupil_char:
+                            mesh[AETHER_GUN_PUPIL] = single_pupil_char
                             is_numbered_pupil = True
                     if is_numbered_pupil:
                         mesh_body_part_name = 'New Pupil'
@@ -2006,35 +2007,25 @@ class ZenlessZoneZeroDefaultMaterialReplacer(GameDefaultMaterialReplacer):
         if not char_folder:
             char_folder = bpy.path.abspath("//")
 
-        materials_dirs = [
-            char_folder,
-            os.path.join(char_folder, "Materials"),
-            os.path.join(os.path.dirname(char_folder), "Materials") if char_folder else ""
-        ]
-        mat_dir = None
-        for d in materials_dirs:
-            if d and os.path.isdir(d) and any(f.lower().endswith(".json") and not f.startswith("._") and not f.startswith(".") for f in os.listdir(d)):
-                mat_dir = d
-                break
+        mat_jsons = load_zzz_material_jsons(char_folder)
+        if not mat_jsons and char_folder:
+            parent_dir = os.path.dirname(char_folder)
+            if parent_dir and os.path.isdir(parent_dir):
+                mat_jsons = load_zzz_material_jsons(parent_dir)
 
         def is_untextured_material_json(name):
-            if not mat_dir or not name:
+            if not mat_jsons or not name:
                 return False
-            import re, json
+            import re
             m_raw = re.sub(r'\.\d+$', '', name.strip())
             clean_key = lambda k: re.sub(r'\.\d+$', '', k.lower().replace("mat_", "").replace("_ui", "")).strip(" _-")
             target_clean = clean_key(m_raw)
-            for jf in os.listdir(mat_dir):
-                if not jf.lower().endswith(".json") or jf.startswith("._") or jf.startswith("."):
-                    continue
-                j_stem = os.path.splitext(jf)[0]
-                if j_stem.lower() == m_raw.lower() or clean_key(j_stem) == target_clean:
-                    try:
-                        with open(os.path.join(mat_dir, jf), 'r', encoding='utf-8') as f:
-                            data = json.load(f)
-                        return is_untextured(data)
-                    except Exception:
-                        pass
+            data = mat_jsons.get(m_raw.lower())
+            if data is not None:
+                return is_untextured(data)
+            for j_key, j_data in mat_jsons.items():
+                if clean_key(j_key) == target_clean:
+                    return is_untextured(j_data)
             return False
 
         # Detect the floating upper-eye overlay by geometry and eye weights.

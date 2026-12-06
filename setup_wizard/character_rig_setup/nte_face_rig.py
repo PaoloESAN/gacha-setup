@@ -315,6 +315,30 @@ def _nte_pair_op_clo_keys(keys):
     return paired + singles
 
 
+def _nte_active_shape_keys(mesh_obj, min_delta=0.0002):
+    """Return set of shape key names that actually deform vertices (>= min_delta meters)."""
+    if not mesh_obj or not mesh_obj.data or not mesh_obj.data.shape_keys:
+        return set()
+    kb = mesh_obj.data.shape_keys.key_blocks
+    basis = kb.get("Basis")
+    if basis is None:
+        return set(kb.keys())
+    active = set()
+    b_data = basis.data
+    n = len(b_data)
+    thr_sq = min_delta * min_delta
+    for name, sk in kb.items():
+        if name == "Basis":
+            continue
+        s_data = sk.data
+        for i in range(n):
+            d = s_data[i].co - b_data[i].co
+            if d.x * d.x + d.y * d.y + d.z * d.z >= thr_sq:
+                active.add(name)
+                break
+    return active
+
+
 def plan_nte_controls(mesh_obj, armature, head_name, keyblock, wgt_coll=None, unique_tag=""):
     fwd, right, up, face_size, fcx = get_face_metrics(mesh_obj, armature, head_name)
 
@@ -326,11 +350,17 @@ def plan_nte_controls(mesh_obj, armature, head_name, keyblock, wgt_coll=None, un
 
     controls = []
     handled_keys = set()
+    active_sk = _nte_active_shape_keys(mesh_obj, min_delta=0.0002)
 
-    # 0. Ignore default/basis rest keys
+    # 0. Ignore default/basis rest keys, split NTE-Eye-* keys, eye scale keys (handled by 3D EyeTrack), and dead keys
     for k in keyblock.keys():
         kl = k.lower()
-        if kl in ["basis", "default", "rest", "00_default_brow", "00_default_eye", "00_default_mouth"]:
+        if (
+            kl in ["basis", "default", "rest", "00_default_brow", "00_default_eye", "00_default_mouth"]
+            or k.startswith("NTE-Eye-")
+            or k in ("eye_SF", "eye_Stretch")
+            or k not in active_sk
+        ):
             handled_keys.add(k)
 
     # -------------------------------------------------------------------------
@@ -434,20 +464,8 @@ def plan_nte_controls(mesh_obj, armature, head_name, keyblock, wgt_coll=None, un
         aim_drv.append({'key': look_ld, 'axis': 'Z', 'dir': -1, 'extra_axis': 'X', 'extra_dir': left_x_dir, 'is_diagonal': True})
         handled_keys.add(look_ld)
 
-    if aim_drv:
-        controls.append({
-            'name': 'CTRL-Eye-Aim',
-            'collection': FACERIG_COLLECTION,
-            'color': COL_EYEAIM,
-            'group': 'Face Eye-Aim',
-            'head': place(eyeC, v=face_size * 0.015),
-            'widget': 'ring',
-            'lim': LIM,
-            'free': ('X', 'Z'),
-            'range': 'both',
-            'shape_scale': Vector((face_size * 0.050,) * 3),
-            'drivers': aim_drv
-        })
+    # Eye gaze (look_*) and pupil scale (eye_SF/eye_Stretch) are handled by the
+    # Genshin-style 3D Eye-Track-Master + Eye.L / Eye.R controls (setup_nte_eye_tracking).
 
     # 1.B Eye Open (.L at +X / Viewer Right, .R at -X / Viewer Left)
     open_cand = pick_primary_key(keyblock, ["EL_Surprised_01_OP", "EL_Surprised_01", "EL_Up"])
@@ -698,64 +716,110 @@ def plan_nte_controls(mesh_obj, armature, head_name, keyblock, wgt_coll=None, un
                 'range': 'pos',
                 'drivers': [{'key': rot_k, 'axis': 'Z', 'dir': +1}],
             })
-    if brow_vsliders:
-        brow_rows.append({'type': 'vsliders_and_pad', 'pad': None, 'vsliders': brow_vsliders, 'v_height': face_size * 0.25})
+    # --- 2.A + 2.B BROWS & EYES SECTION (2D Expression Grid Pads + Genshin Eyelids + Aim/Lid V-Sliders) ---
+    be_rows = []
+    grid_pads_be = []
+    style_sliders_be = []
 
-    unhandled_eb = [
+    def _nte_pack_grid_pad(items_spec, pad_name, title, color, group, style_bone=None):
+        """items_spec: list of (short_lbl, keys_or_levels). Returns (pad_dict, overflow_count)."""
+        if len(items_spec) < 3:
+            return None, 0
+        use = items_spec[:10]
+        if len(use) <= 8:
+            cols, rows, pw = 2, 2, face_size * 0.44
+            coords = [(-1, +1), (0, +1), (+1, +1), (-1, 0), (+1, 0), (-1, -1), (0, -1), (+1, -1)]
+        else:
+            cols, rows, pw = 4, 2, face_size * 0.72
+            coords = [(-2, +1), (-1, +1), (0, +1), (+1, +1), (+2, +1), (-2, -1), (-1, -1), (0, -1), (+1, -1), (+2, -1)]
+        targets = []
+        for (slbl, lvls), (gx, gz) in zip(use, coords):
+            first_k = lvls[0][0] if isinstance(lvls[0], (list, tuple)) else lvls[0]
+            targets.append({
+                'label': slbl,
+                'key': first_k,
+                'gx': gx,
+                'gz': gz,
+                'style_variants': lvls if (len(lvls) > 1 or isinstance(lvls[0], (list, tuple))) else None,
+            })
+        return {
+            'name': pad_name,
+            'title': title,
+            'grid_cols': cols,
+            'grid_rows': rows,
+            'width': pw,
+            'height': face_size * 0.44,
+            'color': color,
+            'group': group,
+            'style_bone': style_bone,
+            'targets': targets,
+        }, len(use)
+
+    # 1. Eyebrows 2D Grid Pad (EB_* expressions)
+    unhandled_eb = sorted(
         k for k in all_keys
         if (k.startswith("EB_") or "eyebrow" in k.lower() or "brow" in k.lower())
         and k not in handled_keys
-    ]
-    if unhandled_eb:
-        eb_items = []
-        for k in sorted(unhandled_eb):
+    )
+    if len(unhandled_eb) >= 3:
+        eb_specs = []
+        for k in unhandled_eb[:10]:
             handled_keys.add(k)
-            lbl = _nte_clean_label(k, r'^(?:EB_|Eyebrow_|brow_)')
-            clean_k = k.replace("EB_", "").replace("Eyebrow_", "").replace("brow_", "")
-            eb_items.append({
-                'name': f"CTRL-EB_{clean_k}",
-                'label': lbl,
-                'color': PANEL_COL_BROW,
-                'group': 'Face Eyebrows',
-                'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
-            })
-        brow_rows.append({'type': 'grid', 'cols': 2, 'items': eb_items})
+            lbl = _nte_clean_label(k, r'^(?:EB_|Eyebrow_|brow_)').replace(' 01', '').strip()
+            eb_specs.append((lbl[:5] if len(lbl) > 6 else lbl, [k]))
+        b_pad, _ = _nte_pack_grid_pad(eb_specs, 'CTRL-NTE_Brow_Pad', 'Eyebrows', PANEL_COL_BROW, 'Face Eyebrow')
+        if b_pad:
+            grid_pads_be.append(b_pad)
+        unhandled_eb = unhandled_eb[10:]
 
-    if brow_rows:
-        main_sections.append({'title': 'Brows', 'rows': brow_rows})
+    # 2. Eyes 2D Grid Pad (EL_* grouped by OP / CLO pairs + Eye State slider)
+    raw_el = sorted(
+        k for k in all_keys
+        if (k.startswith("EL_") or k.startswith("El_") or "eye" in k.lower())
+        and not k.startswith(("TD_", "TDS_"))
+        and k not in handled_keys
+        and k not in ("EL_Up", "EL_Down", "EL_Light_L", "EL_Light_Up")
+    )
+    el_groups = {}
+    for k in raw_el:
+        base = re.sub(r'_(?:OP|CLO)$', '', k, flags=re.IGNORECASE)
+        slot = 'clo' if k.upper().endswith('_CLO') else 'op'
+        el_groups.setdefault(base, {})[slot] = k
+    el_bases = sorted(el_groups.keys())
+    has_el_state = any('op' in g and 'clo' in g for g in el_groups.values())
+    if len(el_bases) >= 3:
+        e_state_bone = 'CTRL-NTE_Eye_State' if has_el_state else None
+        el_specs = []
+        for b in el_bases[:10]:
+            g = el_groups[b]
+            for vk in g.values():
+                handled_keys.add(vk)
+            lbl = _nte_clean_label(b, r'^(?:EL_|El_|Eye_)').replace(' 01', '').strip()
+            short = lbl[:5] if len(lbl) > 6 else lbl
+            if 'op' in g and 'clo' in g:
+                el_specs.append((short, [g['op'], g['clo']]))
+            else:
+                only_k = next(iter(g.values()))
+                el_specs.append((short, [only_k]))
+        e_pad, _ = _nte_pack_grid_pad(el_specs, 'CTRL-NTE_Eye_Pad', 'Eyes', PANEL_COL_EYE, 'Face Eye Expressions', style_bone=e_state_bone)
+        if e_pad:
+            grid_pads_be.append(e_pad)
+            if e_state_bone:
+                style_sliders_be.append({
+                    'name': e_state_bone,
+                    'label': 'Eye State (OP -> CLO)',
+                    'color': PANEL_COL_EYE,
+                    'group': 'Face Eye Expressions',
+                    'drivers': [],
+                })
 
-    # --- 2.B EYES SECTION (8-way Aim Pad + Wink/Blink/Lid/Corner/Light V-Sliders + EL_* OP/CLO Grid) ---
-    eye_rows = []
+    if grid_pads_be:
+        be_rows.append({'type': 'grid_pads_row', 'pads': grid_pads_be})
+
+    # 3. Wink/Blink/Brow/Lid/Corner V-Sliders (Eye Aim & Scale live on 3D Eye-Track-Master + Eye.L/R)
     panel_eye_pad = None
-    if aim_drv:
-        # In panel space local +X == +right (viewer right), opposite of face-space (-X == +right)
-        panel_aim_drv = []
-        for d in aim_drv:
-            nd = dict(d)
-            if nd['axis'] == 'X':
-                nd['dir'] = -nd['dir']
-            if nd.get('extra_axis') == 'X':
-                nd['extra_dir'] = -nd['extra_dir']
-            panel_aim_drv.append(nd)
-        panel_eye_pad = {
-            'name': 'CTRL-Panel_EyeAim',
-            'label': 'Aim',
-            'edge_labels': ('R', 'L', 'U', 'D'),
-            'color': PANEL_COL_EYE,
-            'group': 'Face Eye-Aim',
-            'drivers': panel_aim_drv,
-        }
 
     eye_vsliders = []
-    if wdrv_posX:
-        eye_vsliders.append({
-            'name': 'CTRL-Panel_Wink_L',
-            'label': 'Wink L',
-            'color': PANEL_COL_EYELID,
-            'group': 'Face Eyelid',
-            'range': 'both',
-            'drivers': list(wdrv_posX),
-        })
     if wdrv_negX:
         eye_vsliders.append({
             'name': 'CTRL-Panel_Wink_R',
@@ -764,6 +828,15 @@ def plan_nte_controls(mesh_obj, armature, head_name, keyblock, wgt_coll=None, un
             'group': 'Face Eyelid',
             'range': 'both',
             'drivers': list(wdrv_negX),
+        })
+    if wdrv_posX:
+        eye_vsliders.append({
+            'name': 'CTRL-Panel_Wink_L',
+            'label': 'Wink L',
+            'color': PANEL_COL_EYELID,
+            'group': 'Face Eyelid',
+            'range': 'both',
+            'drivers': list(wdrv_posX),
         })
     if biyan_all:
         b_drv = [{'key': biyan_all, 'axis': 'Z', 'dir': -1}]
@@ -778,6 +851,7 @@ def plan_nte_controls(mesh_obj, armature, head_name, keyblock, wgt_coll=None, un
             'range': 'both' if len(b_drv) > 1 else 'neg',
             'drivers': b_drv,
         })
+    eye_vsliders.extend(brow_vsliders)
 
     el_up_k = pick_primary_key(keyblock, ["EL_Up"])
     el_dn_k = pick_primary_key(keyblock, ["EL_Down"])
@@ -815,46 +889,49 @@ def plan_nte_controls(mesh_obj, armature, head_name, keyblock, wgt_coll=None, un
             'drivers': cor_drv,
         })
 
+    if style_sliders_be:
+        be_rows.append({'type': 'grid', 'cols': len(style_sliders_be), 'items': style_sliders_be})
+
     if panel_eye_pad or eye_vsliders:
-        eye_rows.append({
+        be_rows.append({
             'type': 'vsliders_and_pad',
             'pad': panel_eye_pad,
             'vsliders': eye_vsliders,
-            'v_height': face_size * 0.30,
-            'pad_size': face_size * 0.30,
+            'v_height': face_size * 0.28,
+            'pad_size': face_size * 0.28,
         })
 
-    unhandled_el = [
+    # Leftover brow/eye keys fallback
+    leftover_be = [k for k in unhandled_eb if k not in handled_keys] + [
         k for k in all_keys
         if (k.startswith("EL_") or k.startswith("El_") or "eye" in k.lower() or "biyan" in k.lower())
         and not k.startswith(("TD_", "TDS_"))
         and k not in handled_keys
     ]
-    if unhandled_el:
+    if leftover_be:
         el_items = []
-        for k in _nte_pair_op_clo_keys(unhandled_el):
+        for k in _nte_pair_op_clo_keys(leftover_be):
             handled_keys.add(k)
-            lbl = _nte_clean_label(k, r'^(?:EL_|El_|Eye_)')
-            clean_k = k.replace("EL_", "").replace("El_", "").replace("Eye_", "")
+            lbl = _nte_clean_label(k, r'^(?:EB_|EL_|El_|Eye_)')
             el_items.append({
-                'name': f"CTRL-EL_{clean_k}",
+                'name': f"CTRL-BE_{k}",
                 'label': lbl,
                 'color': PANEL_COL_EYE,
                 'group': 'Face Eye Expressions',
                 'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
             })
-        eye_rows.append({'type': 'grid', 'cols': 2, 'items': el_items})
+        be_rows.append({'type': 'grid', 'cols': 2, 'items': el_items})
 
-    if eye_rows:
-        main_sections.append({'title': 'Eyes', 'rows': eye_rows})
+    if be_rows:
+        main_sections.append({'title': 'Brows & Eyes', 'rows': be_rows})
 
-    # --- 2.C MOUTH SECTION (2D Pad + Visemes/Rolls + jawOpen_* OP/CLO Grid) ---
+    # --- 2.C MOUTH SECTION (Osipa Pad + Viseme Console + Mouth Expr 2D Grid + OP/CLO State) ---
     mouth_rows = []
     panel_mouth_pad = None
     if mouth_drv:
         panel_mouth_pad = {
             'name': 'CTRL-Panel_MouthPad',
-            'label': 'Shape',
+            'label': 'Mouth',
             'edge_labels': ('Puck', 'Funn', 'Yi', 'Open'),
             'color': PANEL_COL_MOUTH,
             'group': 'Face Mouth',
@@ -863,52 +940,115 @@ def plan_nte_controls(mesh_obj, armature, head_name, keyblock, wgt_coll=None, un
 
     viseme_map = [
         ("A", ["jawOpen_a", "jawOpen_A"]),
-        ("I", ["jawOpen_yi", "jawOpen_i", "jawOpen_I"]),
-        ("U", ["jawOpen_wu", "jawOpen_u", "jawOpen_U"]),
         ("E", ["jawOpen_ei", "jawOpen_e", "jawOpen_E"]),
+        ("I", ["jawOpen_yi", "jawOpen_i", "jawOpen_I"]),
         ("O", ["jawOpen_o", "jawOpen_O"]),
+        ("U", ["jawOpen_wu", "jawOpen_u", "jawOpen_U"]),
     ]
-    viseme_sliders = []
+    viseme_vsliders = []
     for label, cands in viseme_map:
         pk = pick_primary_key(keyblock, cands)
         if pk and pk not in handled_keys:
             handled_keys.add(pk)
-            viseme_sliders.append({
+            viseme_vsliders.append({
                 'name': f"CTRL-Viseme_{label}",
                 'label': label,
                 'color': PANEL_COL_VISEME,
                 'group': 'Face Visemes',
-                'drivers': [{'key': pk, 'axis': 'X', 'dir': +1}],
+                'range': 'pos',
+                'drivers': [{'key': pk, 'axis': 'Z', 'dir': +1}],
             })
 
-    for roll_k, roll_lbl in (("mouthRollUpper", "Roll Up"), ("mouthRollLower", "Roll Dn")):
+    if panel_mouth_pad or viseme_vsliders:
+        mouth_rows.append({
+            'type': 'vsliders_and_pad',
+            'pad': panel_mouth_pad,
+            'pad_size': face_size * 0.42,
+            'vsliders': viseme_vsliders,
+            'v_height': face_size * 0.42,
+        })
+
+    roll_sliders = []
+    for roll_k, roll_lbl in (("mouthRollUpper", "Upper Lip Roll"), ("mouthRollLower", "Lower Lip Roll")):
         if roll_k in keyblock and roll_k not in handled_keys:
             handled_keys.add(roll_k)
-            viseme_sliders.append({
+            roll_sliders.append({
                 'name': f"CTRL-Mth_{roll_k}",
                 'label': roll_lbl,
                 'color': PANEL_COL_VISEME,
                 'group': 'Face Visemes',
                 'drivers': [{'key': roll_k, 'axis': 'X', 'dir': +1}],
             })
+    if roll_sliders:
+        mouth_rows.append({'type': 'grid', 'cols': len(roll_sliders), 'items': roll_sliders})
 
-    if panel_mouth_pad or viseme_sliders:
-        mouth_rows.append({
-            'type': 'pad_and_sliders',
-            'pad': panel_mouth_pad,
-            'sliders': viseme_sliders,
-            'slider_cols': 1,
-        })
-
-    unhandled_mouth = [
+    # Mouth Expressions 2D Grid Pad (jawOpen_* grouped by OP/CLO pairs + Mouth State slider)
+    unhandled_mouth = sorted(
         k for k in all_keys
         if (k.startswith("jawOpen_") or "mouth" in k.lower() or "jaw" in k.lower())
         and not k.startswith(("TD_", "TDS_"))
         and k not in handled_keys
-    ]
-    if unhandled_mouth:
+    )
+    m_groups = {}
+    for k in unhandled_mouth:
+        base = re.sub(r'_(?:OP|CLO)$', '', k, flags=re.IGNORECASE)
+        slot = 'clo' if k.upper().endswith('_CLO') else 'op'
+        m_groups.setdefault(base, {})[slot] = k
+    m_bases = sorted(m_groups.keys())
+    has_m_state = any('op' in g and 'clo' in g for g in m_groups.values())
+    m_grid_pads = []
+    m_state_slider = None
+    if len(m_bases) >= 3:
+        m_state_bone = 'CTRL-NTE_Mouth_State' if has_m_state else None
+        m_specs = []
+        for b in m_bases[:10]:
+            g = m_groups[b]
+            for vk in g.values():
+                handled_keys.add(vk)
+            lbl = _nte_clean_label(b, r'^(?:jawOpen_|mouth)').replace(' 01', '').strip()
+            short = lbl[:5] if len(lbl) > 6 else lbl
+            if 'op' in g and 'clo' in g:
+                m_specs.append((short, [g['op'], g['clo']]))
+            else:
+                m_specs.append((short, [next(iter(g.values()))]))
+        mp1, _ = _nte_pack_grid_pad(m_specs, 'CTRL-NTE_Mouth_Expr_Pad', 'Mouth Expr', PANEL_COL_EXPRESSION, 'Face Mouth Expressions', style_bone=m_state_bone)
+        if mp1:
+            m_grid_pads.append(mp1)
+        if m_state_bone:
+            m_state_slider = {
+                'name': m_state_bone,
+                'label': 'Mouth State (OP -> CLO)',
+                'color': PANEL_COL_EXPRESSION,
+                'group': 'Face Mouth Expressions',
+                'drivers': [],
+            }
+        # Pack overflow bases (10..18) into a second compact Mouth Act 2x2 pad
+        extra_bases = m_bases[10:]
+        if len(extra_bases) >= 3:
+            m2_specs = []
+            for b in extra_bases[:8]:
+                g = m_groups[b]
+                for vk in g.values():
+                    handled_keys.add(vk)
+                lbl = _nte_clean_label(b, r'^(?:jawOpen_|mouth)').replace(' 01', '').strip()
+                short = lbl[:5] if len(lbl) > 6 else lbl
+                if 'op' in g and 'clo' in g:
+                    m2_specs.append((short, [g['op'], g['clo']]))
+                else:
+                    m2_specs.append((short, [next(iter(g.values()))]))
+            mp2, _ = _nte_pack_grid_pad(m2_specs, 'CTRL-NTE_Mouth_Act_Pad', 'Mouth Act', PANEL_COL_EXPRESSION, 'Face Mouth Expressions', style_bone=m_state_bone)
+            if mp2:
+                m_grid_pads.append(mp2)
+
+    if m_grid_pads:
+        mouth_rows.append({'type': 'grid_pads_row', 'pads': m_grid_pads})
+    if m_state_slider:
+        mouth_rows.append({'type': 'grid', 'cols': 1, 'items': [m_state_slider]})
+
+    rem_mouth = [k for k in unhandled_mouth if k not in handled_keys]
+    if rem_mouth:
         m_items = []
-        for k in _nte_pair_op_clo_keys(unhandled_mouth):
+        for k in _nte_pair_op_clo_keys(rem_mouth):
             handled_keys.add(k)
             lbl = _nte_clean_label(k, r'^(?:jawOpen_|mouth)')
             clean_k = k.replace("jawOpen_", "").replace("mouth", "")
@@ -922,44 +1062,94 @@ def plan_nte_controls(mesh_obj, armature, head_name, keyblock, wgt_coll=None, un
         mouth_rows.append({'type': 'grid', 'cols': 2, 'items': m_items})
 
     if mouth_rows:
-        mouth_sections.append({'title': 'Mouth', 'rows': mouth_rows})
+        mouth_sections.append({'title': 'Mouth & Lip-Sync', 'rows': mouth_rows})
 
-    # --- 2.D ADJACENT PANEL: 2D VFX & MANGA SYMBOLS (TD_* and TDS_*) ---
-    td_keys = [k for k in all_keys if (k.startswith("TDS_") or k.startswith("TD_")) and k not in handled_keys]
+    # --- 2.D ADJACENT PANEL: 2D VFX & MANGA SYMBOLS (Animated Scrubbers + 2D Symbol Pads) ---
+    td_keys = sorted(k for k in all_keys if (k.startswith("TDS_") or k.startswith("TD_")) and k not in handled_keys)
     if td_keys:
-        td_items = []
-        for k in sorted(td_keys):
+        # Group numbered animation frames by base name (e.g. TDS_Angry_01..05, TDS_Scale + _02..07, TDS_liuhan + 2)
+        seq_groups = {}
+        for k in td_keys:
             handled_keys.add(k)
-            lbl = _nte_clean_label(k, r'^(?:TDS_|TD_)')
-            td_items.append({
-                'name': f"CTRL-{k}",
-                'label': lbl,
-                'color': PANEL_COL_VFX,
-                'group': 'Face 2D TDS Effects',
-                'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
-            })
-        vfx_sections.append({
-            'title': '2D VFX',
-            'rows': [{'type': 'grid', 'cols': 2, 'items': td_items}],
-        })
+            m_num = re.match(r'^(.+?)(?:_?(\d+))$', k)
+            if m_num:
+                base, num_i = m_num.group(1), int(m_num.group(2))
+            else:
+                base, num_i = k, 0
+            seq_groups.setdefault(base, []).append((num_i, k))
 
-    # --- 2.E EXTRA SHAPEKEYS FALLBACK (100% coverage for Breathe_*, character uniques, etc.) ---
-    remaining = [k for k in all_keys if k not in handled_keys]
-    if remaining:
-        rem_items = []
-        for k in sorted(remaining):
-            handled_keys.add(k)
-            rem_items.append({
-                'name': f"CTRL-{k}",
-                'label': _nte_clean_label(k),
-                'color': PANEL_COL_EXTRA,
-                'group': 'Face Extra Keys',
-                'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
-            })
-        vfx_sections.append({
-            'title': 'Extra',
-            'rows': [{'type': 'grid', 'cols': 2, 'items': rem_items}],
-        })
+        vfx_rows = []
+        standalone_vfx = []
+        anim_scrubbers = []
+        single_symbols = []
+        for base in sorted(seq_groups.keys(), key=str.casefold):
+            frames = [k for _, k in sorted(seq_groups[base])]
+            lbl = _nte_clean_label(base, r'^(?:TDS_|TD_)')
+            if len(frames) >= 2:
+                # Single animation scrubber: 0 = OFF, 0 -> 1 smoothly plays Frame 1 -> N
+                drvs = [
+                    {'key': fk, 'type': 'seq_scrub', 'index': fi, 'count': len(frames)}
+                    for fi, fk in enumerate(frames, start=1)
+                ]
+                anim_scrubbers.append({
+                    'name': f"CTRL-VFX_{base}",
+                    'label': f"{lbl} ({len(frames)}f)",
+                    'color': PANEL_COL_VFX,
+                    'group': 'Face 2D TDS Effects',
+                    'drivers': drvs,
+                })
+            else:
+                fk = frames[0]
+                if "eyesclo" in fk.lower() or "eyeclo" in fk.lower():
+                    # EyesClo hides the 3D eyes so 2D eye symbols can be layered on top — keep as its own slider
+                    standalone_vfx.append({
+                        'name': f"CTRL-{fk}",
+                        'label': lbl,
+                        'color': PANEL_COL_EYELID,
+                        'group': 'Face 2D TDS Effects',
+                        'drivers': [{'key': fk, 'axis': 'X', 'dir': +1}],
+                    })
+                else:
+                    short = lbl[:6] if len(lbl) > 7 else lbl
+                    single_symbols.append((short, [fk]))
+
+        if standalone_vfx:
+            vfx_rows.append({'type': 'grid', 'cols': len(standalone_vfx), 'items': standalone_vfx})
+        if anim_scrubbers:
+            vfx_rows.append({'type': 'grid', 'cols': 2, 'items': anim_scrubbers})
+
+        sym_pads = []
+        s_idx = 1
+        while len(single_symbols) >= 3:
+            title_s = "2D Symbols" if s_idx == 1 else f"2D Symbols {s_idx}"
+            pad_s, used_n = _nte_pack_grid_pad(
+                single_symbols, f"CTRL-NTE_VFXPad_{s_idx}", title_s,
+                PANEL_COL_VFX, 'Face 2D TDS Effects',
+            )
+            if not pad_s or used_n <= 0:
+                break
+            sym_pads.append(pad_s)
+            single_symbols = single_symbols[used_n:]
+            s_idx += 1
+
+        for i in range(0, len(sym_pads), 2):
+            vfx_rows.append({'type': 'grid_pads_row', 'pads': sym_pads[i:i + 2]})
+
+        if single_symbols:
+            rem_td = []
+            for slbl, ks in single_symbols:
+                fk = ks[0]
+                rem_td.append({
+                    'name': f"CTRL-{fk}",
+                    'label': slbl,
+                    'color': PANEL_COL_VFX,
+                    'group': 'Face 2D TDS Effects',
+                    'drivers': [{'key': fk, 'axis': 'X', 'dir': +1}],
+                })
+            vfx_rows.append({'type': 'grid', 'cols': 2, 'items': rem_td})
+
+        if vfx_rows:
+            vfx_sections.append({'title': '2D VFX', 'rows': vfx_rows})
 
     panel_columns = []
     if main_sections:
@@ -1013,7 +1203,28 @@ def make_widget(kind, coll):
     obj = bpy.data.objects.get(name)
     if obj:
         return obj
-    if kind == 'isaac_blink_top':
+    if kind == 'genshin_eye_master':
+        import os
+        source = bpy.data.objects.get('eye controller')
+        loaded = False
+        if source is None:
+            path = os.path.join(os.path.dirname(__file__), 'RootShape.blend')
+            if os.path.isfile(path):
+                with bpy.data.libraries.load(path, link=False) as (available, requested):
+                    if 'eye controller' in available.objects:
+                        requested.objects = ['eye controller']
+                if requested.objects:
+                    source = requested.objects[0]
+                    loaded = True
+        if source is not None and source.data:
+            verts = [tuple(v.co) for v in source.data.vertices]
+            edges = [tuple(e.vertices) for e in source.data.edges]
+            if loaded:
+                bpy.data.objects.remove(source, do_unlink=True)
+        else:
+            verts = [(-1.0, -0.5, 0.0), (1.0, -0.5, 0.0), (1.0, 0.5, 0.0), (-1.0, 0.5, 0.0)]
+            edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+    elif kind == 'isaac_blink_top':
         verts = ISAAC_BLINK_TOP_VERTS
         edges = ISAAC_BLINK_TOP_EDGES
     elif kind == 'isaac_blink_bot':
@@ -1193,7 +1404,7 @@ def purge_previous(armature):
     bpy.ops.object.mode_set(mode='EDIT')
     eb = armature.data.edit_bones
     for b in list(eb):
-        if b.name.startswith("CTRL-") or b.name.startswith("LABEL-") or b.name in ("Face-Root", "FacePanel-Root", "FacePanel-Board"):
+        if b.name.startswith("CTRL-") or b.name.startswith("LABEL-") or b.name in ("Face-Root", "FacePanel-Root", "FacePanel-Board", "Eye-Track-Master", "Eye.L", "Eye.R"):
             eb.remove(b)
     bpy.ops.object.mode_set(mode='OBJECT')
     for o in list(bpy.data.objects):
@@ -1324,14 +1535,19 @@ def setup_nte_face_rig(mesh_obj, controls, armature, head_name, fwd, up, face_si
                     b_data.hide_select = True
         else:
             lim = c['lim']
+            lim_x = c.get('lim_x', lim)
+            lim_z = c.get('lim_z', lim)
             free = c['free']
             rng = c['range']
             if rng == 'both':
-                lo, hi = -lim, lim
+                lo_x, hi_x = -lim_x, lim_x
+                lo_z, hi_z = -lim_z, lim_z
             elif rng == 'neg':
-                lo, hi = -lim, 0.0
+                lo_x, hi_x = -lim_x, 0.0
+                lo_z, hi_z = -lim_z, 0.0
             else:
-                lo, hi = 0.0, lim
+                lo_x, hi_x = 0.0, lim_x
+                lo_z, hi_z = 0.0, lim_z
 
             pb.lock_location[0] = 'X' not in free
             pb.lock_location[1] = True
@@ -1348,10 +1564,10 @@ def setup_nte_face_rig(mesh_obj, controls, armature, head_name, fwd, up, face_si
             con.use_min_y = con.use_max_y = True
             con.use_min_z = con.use_max_z = True
             con.min_y = con.max_y = 0.0
-            con.min_x = lo if 'X' in free else 0.0
-            con.max_x = hi if 'X' in free else 0.0
-            con.min_z = lo if 'Z' in free else 0.0
-            con.max_z = hi if 'Z' in free else 0.0
+            con.min_x = lo_x if 'X' in free else 0.0
+            con.max_x = hi_x if 'X' in free else 0.0
+            con.min_z = lo_z if 'Z' in free else 0.0
+            con.max_z = hi_z if 'Z' in free else 0.0
 
         if c.get('widget_obj') is not None:
             pb.custom_shape = c['widget_obj']
@@ -1378,26 +1594,88 @@ def setup_nte_face_rig(mesh_obj, controls, armature, head_name, fwd, up, face_si
     bpy.ops.object.mode_set(mode='OBJECT')
 
     # Build Shape Key Drivers
+    ctrl_lims = {c['name']: round(float(c['lim']), 6) for c in controls}
     agg = {}
     for c in controls:
         for d in c['drivers']:
-            agg.setdefault(d['key'], []).append({
-                'bone': c['name'],
-                'axis': d['axis'],
-                'dir': d['dir'],
-                'lim': c['lim'],
-                'bidir': d.get('bidir', False),
-                'gain': d.get('gain', 1.0),
-                'is_diagonal': d.get('is_diagonal', False),
-                'extra_axis': d.get('extra_axis'),
-                'extra_dir': d.get('extra_dir', 1)
-            })
+            dtype = d.get('type', 'axis')
+            if dtype == 'grid2d':
+                svars = d.get('style_variants')
+                sbone = d.get('style_bone')
+                if svars:
+                    n_sv = len(svars)
+                    s_lim = ctrl_lims.get(sbone, 1.0) if sbone else 1.0
+                    for v_idx, v_entry in enumerate(svars):
+                        keys_in_lvl = v_entry if isinstance(v_entry, (list, tuple)) else [v_entry]
+                        for v_key in keys_in_lvl:
+                            entry_dict = {
+                                'type': 'grid2d',
+                                'bone': c['name'],
+                                'lim_x': d['lim_x'],
+                                'lim_z': d['lim_z'],
+                                'half_c': d['half_c'],
+                                'half_r': d['half_r'],
+                                'gx': d['gx'],
+                                'gz': d['gz'],
+                                'bidir': False,
+                            }
+                            if n_sv > 1 and sbone and sbone in ctrl_lims:
+                                entry_dict['style_bone'] = sbone
+                                entry_dict['style_lim'] = s_lim
+                                entry_dict['style_idx'] = v_idx
+                                entry_dict['style_count'] = n_sv
+                            agg.setdefault(v_key, []).append(entry_dict)
+                else:
+                    agg.setdefault(d['key'], []).append({
+                        'type': 'grid2d',
+                        'bone': c['name'],
+                        'lim_x': d['lim_x'],
+                        'lim_z': d['lim_z'],
+                        'half_c': d['half_c'],
+                        'half_r': d['half_r'],
+                        'gx': d['gx'],
+                        'gz': d['gz'],
+                        'bidir': False,
+                    })
+            elif dtype == 'seq_scrub':
+                agg.setdefault(d['key'], []).append({
+                    'type': 'seq_scrub',
+                    'bone': c['name'],
+                    'lim': c['lim'],
+                    'index': int(d['index']),
+                    'count': int(d['count']),
+                    'bidir': False,
+                })
+            else:
+                agg.setdefault(d['key'], []).append({
+                    'type': 'axis',
+                    'bone': c['name'],
+                    'axis': d['axis'],
+                    'dir': d['dir'],
+                    'lim': c['lim'],
+                    'bidir': d.get('bidir', False),
+                    'gain': d.get('gain', 1.0),
+                    'is_diagonal': d.get('is_diagonal', False),
+                    'extra_axis': d.get('extra_axis'),
+                    'extra_dir': d.get('extra_dir', 1)
+                })
+
+    def _nte_add_loc_var(drv, name, bone_name, axis):
+        var = drv.variables.new()
+        var.name = name
+        var.type = 'TRANSFORMS'
+        tgt = var.targets[0]
+        tgt.id = armature
+        tgt.bone_target = bone_name
+        tgt.transform_type = 'LOC_' + axis
+        tgt.transform_space = 'LOCAL_SPACE'
+        return name
 
     for key, entries in agg.items():
         sk = keyblock.get(key)
         if sk is None:
             continue
-        sk.slider_min = -1.0 if any(e['bidir'] for e in entries) else 0.0
+        sk.slider_min = -1.0 if any(e.get('bidir') for e in entries) else 0.0
         try:
             sk.driver_remove("value")
         except Exception:
@@ -1408,15 +1686,35 @@ def setup_nte_face_rig(mesh_obj, controls, armature, head_name, fwd, up, face_si
         var_count = 0
 
         for e in entries:
-            vn1 = f"v{var_count}"
-            var1 = drv.variables.new()
-            var1.name = vn1
-            var1.type = 'TRANSFORMS'
-            tgt1 = var1.targets[0]
-            tgt1.id = armature
-            tgt1.bone_target = e['bone']
-            tgt1.transform_type = 'LOC_' + e['axis']
-            tgt1.transform_space = 'LOCAL_SPACE'
+            if e.get('type') == 'seq_scrub':
+                vx = _nte_add_loc_var(drv, f"v{var_count}", e['bone'], 'X'); var_count += 1
+                lim = round(float(e['lim']), 6)
+                cnt = int(e['count'])
+                idx = int(e['index'])
+                terms.append(f"max(0,1-abs({vx}/{lim!r}*{cnt}-{idx}))")
+                continue
+
+            if e.get('type') == 'grid2d':
+                vx = _nte_add_loc_var(drv, f"v{var_count}", e['bone'], 'X'); var_count += 1
+                vz = _nte_add_loc_var(drv, f"v{var_count}", e['bone'], 'Z'); var_count += 1
+                lx = round(float(e['lim_x']), 6)
+                lz = round(float(e['lim_z']), 6)
+                hc = round(float(e['half_c']), 4)
+                hr = round(float(e['half_r']), 4)
+                gx = round(float(e['gx']), 4)
+                gz = round(float(e['gz']), 4)
+                base_g = f"(max(0,1-abs({vx}/{lx!r}*{hc!r}-{gx!r}))*max(0,1-abs({vz}/{lz!r}*{hr!r}-{gz!r})))"
+                if e.get('style_bone') and e.get('style_count', 1) > 1:
+                    vs = _nte_add_loc_var(drv, f"v{var_count}", e['style_bone'], 'X'); var_count += 1
+                    sl = round(float(e['style_lim']), 6)
+                    sc = int(e['style_count']) - 1
+                    si = int(e['style_idx'])
+                    terms.append(f"(max(0,1-abs({vs}/{sl!r}*{sc}-{si}))*{base_g})")
+                else:
+                    terms.append(base_g)
+                continue
+
+            vn1 = _nte_add_loc_var(drv, f"v{var_count}", e['bone'], e['axis'])
             var_count += 1
 
             sign1 = '' if e['dir'] > 0 else '-'
@@ -1424,15 +1722,7 @@ def setup_nte_face_rig(mesh_obj, controls, armature, head_name, fwd, up, face_si
             gain = e.get('gain', 1.0)
 
             if e.get('is_diagonal') and e.get('extra_axis'):
-                vn2 = f"v{var_count}"
-                var2 = drv.variables.new()
-                var2.name = vn2
-                var2.type = 'TRANSFORMS'
-                tgt2 = var2.targets[0]
-                tgt2.id = armature
-                tgt2.bone_target = e['bone']
-                tgt2.transform_type = 'LOC_' + e['extra_axis']
-                tgt2.transform_space = 'LOCAL_SPACE'
+                vn2 = _nte_add_loc_var(drv, f"v{var_count}", e['bone'], e['extra_axis'])
                 var_count += 1
                 sign2 = '' if e['extra_dir'] > 0 else '-'
 
@@ -1546,6 +1836,268 @@ def cleanup_head_driver_to_wgts_if_present(armature=None, head_name=None):
         pass
 
 
+def setup_nte_eye_tracking(faceobj, armature, head_name, fwd, right, up, face_size, wgt_coll):
+    """
+    Create Genshin-style 3D EyeTrack controls (Eye-Track-Master + Eye.L / Eye.R)
+    driven by split L/R shape keys for gaze (look_*) and pupil scale (eye_SF, eye_Stretch).
+      - Move (G) Eye-Track-Master: aims both eyes.
+      - Move (G) Eye.L / Eye.R: aims each eye independently.
+      - Scale (S) Eye.L / Eye.R: scales each eye's pupil independently.
+      - Scale (S) Eye-Track-Master: scales both eyes together.
+    """
+    if not faceobj or not faceobj.data or not faceobj.data.shape_keys:
+        return False
+    sk = faceobj.data.shape_keys
+    kb = sk.key_blocks
+    target_names = [
+        "look_U", "look_D", "look_L", "look_R",
+        "look_LU", "look_RU", "look_LD", "look_RD",
+        "eye_SF", "eye_Stretch",
+    ]
+    present = [n for n in target_names if n in kb]
+    if not present:
+        return False
+
+    pos_eye_l = feature_centroid(faceobj, ["biyan_L", "biyan_l", "EL_Happy_l_CLO"], side='L')
+    pos_eye_r = feature_centroid(faceobj, ["biyan_R", "biyan_r", "EL_Happy_r_CLO"], side='R')
+    head_bone = armature.data.bones.get(head_name)
+    head_world = armature.matrix_world @ head_bone.head_local if head_bone else Vector((0.0, 0.0, 1.5))
+
+    if pos_eye_l is not None and pos_eye_r is not None:
+        eye_center = (pos_eye_l + pos_eye_r) * 0.5
+        # Keep center plane symmetric with the head
+        eye_center -= right * (eye_center - head_world).dot(right)
+        half_span = max(0.02, abs((pos_eye_l - pos_eye_r).dot(right)) * 0.5)
+        pos_l = eye_center + right * half_span
+        pos_r = eye_center - right * half_span
+    else:
+        _, _, _, _, fcx = get_face_metrics(faceobj, armature, head_name)
+        eye_center = fcx + up * (face_size * 0.06) + fwd * (face_size * 0.04)
+        half_span = face_size * 0.16
+        pos_l = eye_center + right * half_span
+        pos_r = eye_center - right * half_span
+
+    distance = face_size
+    inv = armature.matrix_world.inverted()
+
+    if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+        bpy.ops.object.mode_set(mode='OBJECT')
+    bpy.context.view_layer.objects.active = armature
+    armature.select_set(True)
+    bpy.ops.object.mode_set(mode='EDIT')
+
+    ebs = armature.data.edit_bones
+    eb_master = ebs.get("Eye-Track-Master") or ebs.new("Eye-Track-Master")
+    eb_master.head = inv @ (eye_center + fwd * distance)
+    eb_master.tail = inv @ (eye_center + fwd * distance + up * face_size * 0.15)
+    eb_master.align_roll(inv.to_3x3() @ fwd)
+    eb_master.parent = ebs.get(head_name)
+    eb_master.use_connect = False
+    eb_master.use_deform = False
+
+    for side, pos in (("L", pos_l), ("R", pos_r)):
+        eb = ebs.get(f"Eye.{side}") or ebs.new(f"Eye.{side}")
+        eb.head = inv @ (pos + fwd * distance)
+        eb.tail = inv @ (pos + fwd * distance + up * face_size * 0.10)
+        eb.align_roll(inv.to_3x3() @ fwd)
+        eb.parent = eb_master
+        eb.use_connect = False
+        eb.use_deform = False
+
+    # Position head-controller (and its MCH parent) cleanly below Eye-Track-Master, Genshin-style
+    eye_span = abs((pos_l - pos_r).dot(right))
+    half_width = max(eye_span * 0.5 + face_size * 0.12, face_size * 0.20)
+    etm_half_h = (half_width / 1.3) * 0.6415  # eye controller mesh half-height is ~0.6415
+    hc_scale = max(0.014, min(0.020, face_size * 0.072))
+    eb_hc = ebs.get("head-controller")
+    if eb_hc is not None:
+        hc_len = max(0.04, eb_hc.length)
+        hc_pos_world = eye_center + fwd * distance - up * (etm_half_h + hc_scale * 1.45 + face_size * 0.04)
+        hc_head = inv @ hc_pos_world
+        eb_hc.head = hc_head
+        eb_hc.tail = hc_head + (inv.to_3x3() @ up).normalized() * hc_len
+        eb_mch = ebs.get("MCH-head-controller-parent")
+        if eb_mch is not None:
+            mch_len = max(0.05, eb_mch.length)
+            eb_mch.head = hc_head.copy()
+            eb_mch.tail = hc_head + Vector((0.0, mch_len, 0.0))
+
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+    # Configure Pose bones & Genshin-style widgets
+    pb_master = armature.pose.bones["Eye-Track-Master"]
+    pb_master.lock_location = (False, False, False)
+    pb_master.lock_rotation = (True, True, True)
+    pb_master.lock_scale = (False, False, False)
+    pb_master.custom_shape = make_widget('genshin_eye_master', wgt_coll)
+    pb_master.use_custom_shape_bone_size = False
+    pb_master.custom_shape_scale_xyz = (half_width, half_width / 1.3, face_size * 0.10)
+    pb_master.custom_shape_rotation_euler = (0.0, 0.0, 0.0)
+
+    pb_hc = armature.pose.bones.get("head-controller")
+    if pb_hc is not None:
+        pb_hc.use_custom_shape_bone_size = False
+        pb_hc.custom_shape_scale_xyz = (hc_scale, hc_scale, hc_scale)
+
+    face_coll = None
+    if hasattr(armature.data, 'collections'):
+        face_coll = armature.data.collections.get(FACERIG_COLLECTION) or armature.data.collections.new(FACERIG_COLLECTION)
+        face_coll.assign(pb_master.bone)
+        face_coll.is_visible = True
+
+    for side in ("L", "R"):
+        pb = armature.pose.bones[f"Eye.{side}"]
+        pb.lock_location = (False, False, False)
+        pb.lock_rotation = (True, True, True)
+        pb.lock_scale = (False, False, False)
+        pb.custom_shape = make_widget('ring', wgt_coll)
+        pb.use_custom_shape_bone_size = False
+        pb.custom_shape_scale_xyz = (face_size * 0.08,) * 3
+        pb.custom_shape_rotation_euler = (math.pi * 0.5, 0.0, 0.0)
+        if face_coll is not None:
+            face_coll.assign(pb.bone)
+
+    # Split bilateral eye shape keys into independent .L and .R half-face shape keys.
+    # For eye_SF, decompose into orthogonal horizontal (ScaleX) and vertical (ScaleZ)
+    # components so scaling Eye.L/R along X, Z, or uniformly all behave independently.
+    basis = kb.get("Basis") or kb[0]
+    mw = faceobj.matrix_world
+    mw_inv_rot = mw.inverted().to_3x3()
+    n_verts = len(basis.data)
+    is_left = [((mw @ basis.data[i].co) - eye_center).dot(right) >= 0.0 for i in range(n_verts)]
+
+    split_map = {"L": {}, "R": {}}
+    for src_name in present:
+        src = kb[src_name]
+        try:
+            src.driver_remove("value")
+        except Exception:
+            pass
+        src.value = 0.0
+        if src_name == "eye_SF":
+            for side in ("L", "R"):
+                want_left = (side == "L")
+                sx_name = f"NTE-Eye-ScaleX.{side}"
+                sz_name = f"NTE-Eye-ScaleZ.{side}"
+                dst_x = kb.get(sx_name) or faceobj.shape_key_add(name=sx_name, from_mix=False)
+                dst_z = kb.get(sz_name) or faceobj.shape_key_add(name=sz_name, from_mix=False)
+                for i in range(n_verts):
+                    b_co = basis.data[i].co
+                    if is_left[i] == want_left:
+                        d_world = (mw @ src.data[i].co) - (mw @ b_co)
+                        if d_world.length_squared > 1e-12:
+                            d_fwd_half = fwd * (d_world.dot(fwd) * 0.5)
+                            dx_world = right * d_world.dot(right) + d_fwd_half
+                            dz_world = up * d_world.dot(up) + d_fwd_half
+                            dst_x.data[i].co = b_co + (mw_inv_rot @ dx_world)
+                            dst_z.data[i].co = b_co + (mw_inv_rot @ dz_world)
+                        else:
+                            dst_x.data[i].co = b_co
+                            dst_z.data[i].co = b_co
+                    else:
+                        dst_x.data[i].co = b_co
+                        dst_z.data[i].co = b_co
+                split_map[side]["ScaleX"] = sx_name
+                split_map[side]["ScaleZ"] = sz_name
+            continue
+
+        if src_name == "eye_Stretch":
+            continue
+
+        for side in ("L", "R"):
+            split_name = f"NTE-Eye-{src_name}.{side}"
+            dst = kb.get(split_name) or faceobj.shape_key_add(name=split_name, from_mix=False)
+            want_left = (side == "L")
+            for i in range(n_verts):
+                dst.data[i].co = src.data[i].co if (is_left[i] == want_left) else basis.data[i].co
+            split_map[side][src_name] = split_name
+
+    def _set_eye_driver(key_name, var_specs, expr, smin=0.0, smax=1.0):
+        k = kb.get(key_name)
+        if k is None:
+            return
+        k.slider_min = min(k.slider_min, smin)
+        k.slider_max = max(k.slider_max, smax)
+        try:
+            k.driver_remove("value")
+        except Exception:
+            pass
+        drv = k.driver_add("value").driver
+        drv.type = 'SCRIPTED'
+        for vname, bname, ttype in var_specs:
+            v = drv.variables.new()
+            v.name = vname
+            v.type = 'TRANSFORMS'
+            t = v.targets[0]
+            t.id = armature
+            t.bone_target = bname
+            t.transform_space = 'LOCAL_SPACE'
+            t.transform_type = ttype
+        drv.expression = f"max({smin!r}, min({smax!r}, {expr}))"
+
+    # Bone local axes on Eye-Track-Master & Eye.L/R:
+    #   Local +X = +right (Character Left -> look_L), Local -X = Character Right -> look_R
+    #   Local +Y = +up (Up -> look_U),                Local -Y = Down -> look_D
+    g_lim = max(0.03, face_size * 0.20)
+    k = round(1.0 / g_lim, 3)
+    for side in ("L", "R"):
+        side_bone = f"Eye.{side}"
+        skeys = split_map[side]
+
+        gaze_vars = [
+            ("mx", "Eye-Track-Master", 'LOC_X'),
+            ("my", "Eye-Track-Master", 'LOC_Y'),
+            ("sx", side_bone, 'LOC_X'),
+            ("sy", side_bone, 'LOC_Y'),
+        ]
+        gx = "(mx+sx)"
+        gy = "(my+sy)"
+
+        has_diag = all(k_name in skeys for k_name in ("look_LU", "look_RU", "look_LD", "look_RD"))
+        if has_diag:
+            gaze_exprs = {
+                "look_LU": f"min(max(0,{gx}),max(0,{gy}))*{k!r}",
+                "look_RU": f"min(max(0,-{gx}),max(0,{gy}))*{k!r}",
+                "look_LD": f"min(max(0,{gx}),max(0,-{gy}))*{k!r}",
+                "look_RD": f"min(max(0,-{gx}),max(0,-{gy}))*{k!r}",
+                "look_L":  f"max(0,{gx}-abs({gy}))*{k!r}",
+                "look_R":  f"max(0,-{gx}-abs({gy}))*{k!r}",
+                "look_U":  f"max(0,{gy}-abs({gx}))*{k!r}",
+                "look_D":  f"max(0,-{gy}-abs({gx}))*{k!r}",
+            }
+        else:
+            gaze_exprs = {
+                "look_L": f"max(0,{gx})*{k!r}",
+                "look_R": f"max(0,-{gx})*{k!r}",
+                "look_U": f"max(0,{gy})*{k!r}",
+                "look_D": f"max(0,-{gy})*{k!r}",
+            }
+
+        for base_k, expr in gaze_exprs.items():
+            if base_k in skeys:
+                _set_eye_driver(skeys[base_k], gaze_vars, expr, 0.0, 1.0)
+
+        # Pupil Scale: independent X (horizontal) and Z (vertical -> bone local Y) scaling
+        # Press S+X to scale width, S+Z to scale height, or S to scale uniformly.
+        if "ScaleX" in skeys:
+            _set_eye_driver(
+                skeys["ScaleX"],
+                [("msx", "Eye-Track-Master", 'SCALE_X'), ("ssx", side_bone, 'SCALE_X')],
+                "(1.0 - msx * ssx) * 2.0",
+                -0.5, 1.0,
+            )
+        if "ScaleZ" in skeys:
+            _set_eye_driver(
+                skeys["ScaleZ"],
+                [("msy", "Eye-Track-Master", 'SCALE_Y'), ("ssy", side_bone, 'SCALE_Y')],
+                "(1.0 - msy * ssy) * 2.0",
+                -0.5, 1.0,
+            )
+
+    print(f"[NTE EyeTrack] Built Eye-Track-Master + Eye.L/R ({len(present) * 2} split shape keys) on '{armature.name}'.")
+    return True
+
+
 def nte_face_rig_main(armature=None, faceobj=None):
     if faceobj is None:
         faceobj = find_face_mesh(armature=armature)
@@ -1573,6 +2125,7 @@ def nte_face_rig_main(armature=None, faceobj=None):
         return 0
 
     setup_nte_face_rig(faceobj, controls, armature, head_name, fwd, up, face_size, keyblock)
+    setup_nte_eye_tracking(faceobj, armature, head_name, fwd, right, up, face_size, wgt_coll)
 
     finalize_widget_collection(wgt_coll)
 

@@ -1,6 +1,6 @@
 """Genshin-style automatic shoulder tracking for humanoid Rigify rigs."""
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 AUTO_SHOULDER_BONES = (
     'shoulder_driver.L', 'shoulder_driver.R',
@@ -153,7 +153,17 @@ def setup_auto_shoulders(rig):
         # parent is not selected. Reading the evaluated hand with a constraint
         # would therefore create a cycle. Read only its authored translation
         # channels, rotating them into the independent mechanism's rest axes.
-        axes = motion.bone.matrix_local.to_3x3().inverted() @ rig.data.bones[hands[side]].matrix_local.to_3x3()
+        # When use_local_location is False (Rigify hand_ik default), Blender
+        # interprets pose_bone.location in the parent bone's rest axes (or
+        # armature space if unparented), not the hand bone's own matrix_local.
+        hand_bone = rig.data.bones[hands[side]]
+        if hand_bone.use_local_location:
+            hand_axes = hand_bone.matrix_local.to_3x3()
+        elif hand_bone.parent is not None:
+            hand_axes = hand_bone.parent.matrix_local.to_3x3()
+        else:
+            hand_axes = Matrix.Identity(3)
+        axes = motion.bone.matrix_local.to_3x3().inverted() @ hand_axes
         for axis in range(3):
             translation = motion.driver_add('location', axis).driver
             translation.type = 'SCRIPTED'

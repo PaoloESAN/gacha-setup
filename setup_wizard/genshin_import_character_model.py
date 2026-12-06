@@ -1815,8 +1815,21 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
                 armatures = [arm for arm in armatures if not is_mmd_armature(arm)]
                 for arm in armatures:
                     try:
-                        from setup_wizard.character_rig_setup.armature_unification import unify_multi_branch_armature
+                        from setup_wizard.character_rig_setup.armature_unification import (
+                            bake_mirror_pose_bones,
+                            is_sam_character,
+                            unify_mirror_bones,
+                            unify_multi_branch_armature,
+                        )
+                        is_hsr_sam = (
+                            self.game_type == GameType.HONKAI_STAR_RAIL.name
+                            and is_sam_character(arm)
+                        )
+                        if is_hsr_sam:
+                            bake_mirror_pose_bones(arm)
                         unify_multi_branch_armature(arm)
+                        if is_hsr_sam:
+                            unify_mirror_bones(arm)
                     except Exception as e:
                         print(f"[ARMATURE UNIFY] Notice: {e}")
                     clear_armature_pose(arm)

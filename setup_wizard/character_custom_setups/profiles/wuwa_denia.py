@@ -187,17 +187,17 @@ def _apply_fur_tweaks(mat, char_dir: str) -> None:
         except Exception:
             pass
 
-    uv_node = nt.nodes.get("Denia Fur UV2")
+    uv_node = nt.nodes.get("WuWa Fur UV2") or nt.nodes.get("Denia Fur UV2")
     if uv_node is None:
         uv_node = nt.nodes.new("ShaderNodeUVMap")
-        uv_node.name = "Denia Fur UV2"
+        uv_node.name = "WuWa Fur UV2"
         uv_node.location = (1213.0, 330.0)
     uv_node.uv_map = "UV2"
 
-    tex_node = nt.nodes.get("Denia Fur Mask")
+    tex_node = nt.nodes.get("WuWa Fur Mask") or nt.nodes.get("Denia Fur Mask")
     if tex_node is None:
         tex_node = nt.nodes.new("ShaderNodeTexImage")
-        tex_node.name = "Denia Fur Mask"
+        tex_node.name = "WuWa Fur Mask"
         tex_node.location = (1468.0, 440.0)
     if fur_img:
         tex_node.image = fur_img

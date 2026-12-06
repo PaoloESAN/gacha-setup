@@ -262,6 +262,45 @@ def split_bilateral_shapekey_lr(mesh_obj, key_name, fcx, right, feather=0.002):
     return name_L, name_R
 
 
+def _active_shape_keys(mesh_obj, min_delta=0.0002):
+    """Return set of shape key names that actually deform vertices (>= min_delta meters)."""
+    if not mesh_obj or not mesh_obj.data or not mesh_obj.data.shape_keys:
+        return set()
+    kb = mesh_obj.data.shape_keys.key_blocks
+    basis = kb.get("Basis")
+    if basis is None:
+        return set(kb.keys())
+    active = set()
+    b_data = basis.data
+    n = len(b_data)
+    thr_sq = min_delta * min_delta
+    for name, sk in kb.items():
+        if name == "Basis":
+            continue
+        s_data = sk.data
+        for i in range(n):
+            d = s_data[i].co - b_data[i].co
+            if d.x * d.x + d.y * d.y + d.z * d.z >= thr_sq:
+                active.add(name)
+                break
+    return active
+
+
+def _mesh_weighted_bones(mesh_obj, min_weight=0.01):
+    """Return set of vertex group (bone) names that actually deform mesh_obj."""
+    if not mesh_obj or not mesh_obj.data or not mesh_obj.vertex_groups:
+        return set()
+    idx_to_name = {vg.index: vg.name for vg in mesh_obj.vertex_groups}
+    weighted = set()
+    for v in mesh_obj.data.vertices:
+        for g in v.groups:
+            if g.weight >= min_weight:
+                name = idx_to_name.get(g.group)
+                if name:
+                    weighted.add(name)
+    return weighted
+
+
 def plan_hsr_controls(mesh_obj, fwd, right, up, face_size, keyblock, wgt_coll=None, unique_tag="", armature=None):
     OFFSET = face_size * OFFSET_F
     LIM = face_size * TRAVEL_F
@@ -273,8 +312,10 @@ def plan_hsr_controls(mesh_obj, fwd, right, up, face_size, keyblock, wgt_coll=No
     handled_keys = set()
 
     all_keys = list(keyblock.keys())
+    active_sk = _active_shape_keys(mesh_obj, min_delta=0.0002)
+    weighted_bones = _mesh_weighted_bones(mesh_obj, min_weight=0.01)
 
-    # 0. Ignore default / rest utility keys
+    # 0. Ignore default / rest utility keys and dead (zero-delta) shape keys
     for k in all_keys:
         kl = k.lower()
         stripped = _strip_hsr_char_prefix(k).lower()
@@ -282,6 +323,7 @@ def plan_hsr_controls(mesh_obj, fwd, right, up, face_size, keyblock, wgt_coll=No
             kl == "basis"
             or kl == "default"
             or "default" in kl
+            or k not in active_sk
             or stripped.endswith(("_n", "_max", "_minimum"))
             or stripped in ("mouth_00_n", "mouth_01_n", "mouth_n")
         ):
@@ -301,52 +343,262 @@ def plan_hsr_controls(mesh_obj, fwd, right, up, face_size, keyblock, wgt_coll=No
     mouth_sections = []  # Column 2: Mouth + Emotions
     side_sections = []   # Column 3: Phonemes + Mouth Alt + Extra
 
-    # --- 2.A BROWS SECTION ---
+    # --- 2.A + 2.B BROWS & EYES SECTION (2D Expression Grid Pads + Eyelids) ---
     brow_list = [k for k in brow_keys if k not in handled_keys]
+    eye_list = [k for k in eye_keys if k not in handled_keys]
+
+    # Split Eye keys into eyelid Close keys vs expression keys
+    base_close_keys = [
+        k for k in eye_list
+        if "close" in k.lower()
+        and "ani_" not in k.lower()
+        and not (k.endswith(("_L", "_R")) and k[:-2] in keyblock)
+    ]
+    split_close_children = {
+        k for k in eye_list
+        if k.endswith(("_L", "_R")) and k[:-2] in base_close_keys
+    }
+    expr_eye_keys = [
+        k for k in eye_list
+        if k not in base_close_keys
+        and k not in split_close_children
+        and "ani_" not in k.lower()
+    ]
+
+    def _collect_variant_keys(pool, prefix_re, suffix_name, variants):
+        """Return ordered list of active keys for `suffix_name` across sorted `variants`."""
+        found = []
+        suf_low = suffix_name.lower()
+        if variants:
+            for v in variants:
+                pat = re.compile(rf'{prefix_re}_{v}_{re.escape(suffix_name)}$', re.IGNORECASE)
+                match = next((k for k in pool if pat.search(k)), None)
+                if match:
+                    found.append((v, match))
+        else:
+            pat = re.compile(rf'{prefix_re}_(?:0\d_)?{re.escape(suffix_name)}$', re.IGNORECASE)
+            match = next((k for k in pool if pat.search(k)), None)
+            if match:
+                found.append(('00', match))
+        return found
+
+    grid_pads = []
+    style_sliders = []
+    extra_brow_eye_items = []
+
+    # 1. Eyebrows 2x2 Grid Pad (all 8 HSR brow expressions around center rest)
     if brow_list:
-        brow_variants = {m.group(1) for k in brow_list for m in [re.search(r'Brow_(0\d)_', k)] if m}
-        keep_brow_var = len(brow_variants) > 1
-        brow_items = []
-        for k in sorted(brow_list):
+        brow_variants = sorted({m.group(1) for k in brow_list for m in [re.search(r'Brow_(0\d)_', k, re.IGNORECASE)] if m})
+        brow_grid_spec = [
+            ("Trbl", "Trouble",  -1, +1),
+            ("Up",   "Up",        0, +1),
+            ("Surp", "Surprise", +1, +1),
+            ("Angr", "Angry",    -1,  0),
+            ("Gntl", "Gentle",   +1,  0),
+            ("Dbt",  "Doubt",    -1, -1),
+            ("Dn",   "Down",      0, -1),
+            ("Shy",  "Shy",      +1, -1),
+        ]
+        brow_targets = []
+        brow_used_variants = set()
+        for short_lbl, suf, gx, gz in brow_grid_spec:
+            vkeys = _collect_variant_keys(brow_list, r'(?:Brow|Ebr)', suf, brow_variants)
+            if vkeys:
+                for vtag, vk in vkeys:
+                    handled_keys.add(vk)
+                    brow_used_variants.add(vtag)
+                brow_targets.append({
+                    'label': short_lbl,
+                    'key': vkeys[0][1],
+                    'gx': gx,
+                    'gz': gz,
+                    'style_variants': [vk for _, vk in vkeys] if len(vkeys) > 1 else None,
+                })
+        if len(brow_targets) >= 3:
+            b_style_bone = 'CTRL-Brow_Style' if len(brow_used_variants) > 1 else None
+            grid_pads.append({
+                'name': 'CTRL-Brow_Pad',
+                'title': 'Eyebrows',
+                'grid_cols': 2,
+                'grid_rows': 2,
+                'width': face_size * 0.44,
+                'height': face_size * 0.44,
+                'color': COL_BROW,
+                'group': 'Face Eyebrow',
+                'style_bone': b_style_bone,
+                'targets': brow_targets,
+            })
+            if b_style_bone:
+                v_str = "/".join(sorted(brow_used_variants))
+                style_sliders.append({
+                    'name': b_style_bone,
+                    'label': f'Brow Style ({v_str})',
+                    'color': COL_BROW,
+                    'group': 'Face Eyebrow',
+                    'drivers': [],
+                })
+        # Any non-standard brow keys remain accessible in fallback grid
+        for k in sorted(k for k in brow_list if k not in handled_keys):
             handled_keys.add(k)
-            lbl = _hsr_clean_label(k, r'^(?:Brow_|Ebr_)', keep_variant=keep_brow_var)
-            brow_items.append({
+            extra_brow_eye_items.append({
                 'name': f"CTRL-{k}",
-                'label': lbl,
+                'label': _hsr_clean_label(k, r'^(?:Brow_|Ebr_)', keep_variant=len(brow_variants) > 1),
                 'color': COL_BROW,
                 'group': 'Face Eyebrow',
                 'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
             })
-        main_sections.append({
-            'title': 'Brows',
-            'rows': [{'type': 'grid', 'cols': 2, 'items': brow_items}],
-        })
 
-    # --- 2.B EYES SECTION ---
-    eye_list = [k for k in eye_keys if k not in handled_keys]
-    if eye_list:
-        # Exclude previously generated _L/_R split keys from base list so rebuilds are idempotent
-        base_close_keys = [
-            k for k in eye_list
-            if "close" in k.lower()
-            and "ani_" not in k.lower()
-            and not (k.endswith(("_L", "_R")) and k[:-2] in keyblock)
+    # 2. Eyes 4x2 Rectangular Grid Pad (all 10 HSR eye expressions: 01 top row, 02 bottom row, neutral center)
+    if expr_eye_keys:
+        eye_variants = sorted({m.group(1) for k in expr_eye_keys for m in [re.search(r'Eye_(0\d)_', k, re.IGNORECASE)] if m})
+        eye_grid_spec = [
+            ("Ang1", "Angry01",    -2, +1),
+            ("Dbt1", "Doubt01",    -1, +1),
+            ("Sur1", "Surprise01",  0, +1),
+            ("Gnt1", "Gentle01",   +1, +1),
+            ("Swt1", "Sweat01",    +2, +1),
+            ("Ang2", "Angry02",    -2, -1),
+            ("Dbt2", "Doubt02",    -1, -1),
+            ("Sur2", "Surprise02",  0, -1),
+            ("Gnt2", "Gentle02",   +1, -1),
+            ("Swt2", "Sweat02",    +2, -1),
         ]
-        split_close_children = {
-            k for k in eye_list
-            if k.endswith(("_L", "_R")) and k[:-2] in base_close_keys
-        }
-        expr_eye_keys = [
-            k for k in eye_list
-            if k not in base_close_keys
-            and k not in split_close_children
-            and "ani_" not in k.lower()
-        ]
+        eye_targets = []
+        eye_used_variants = set()
+        for short_lbl, suf, gx, gz in eye_grid_spec:
+            vkeys = _collect_variant_keys(expr_eye_keys, r'Eye', suf, eye_variants)
+            if vkeys:
+                for vtag, vk in vkeys:
+                    handled_keys.add(vk)
+                    eye_used_variants.add(vtag)
+                eye_targets.append({
+                    'label': short_lbl,
+                    'key': vkeys[0][1],
+                    'gx': gx,
+                    'gz': gz,
+                    'style_variants': [vk for _, vk in vkeys] if len(vkeys) > 1 else None,
+                })
+        if len(eye_targets) >= 3:
+            e_style_bone = 'CTRL-Eye_Style' if len(eye_used_variants) > 1 else None
+            grid_pads.append({
+                'name': 'CTRL-Eye_Pad',
+                'title': 'Eyes',
+                'grid_cols': 4,
+                'grid_rows': 2,
+                'width': face_size * 0.72,
+                'height': face_size * 0.44,
+                'color': COL_EYE,
+                'group': 'Face Eye Expressions',
+                'style_bone': e_style_bone,
+                'targets': eye_targets,
+            })
+            if e_style_bone:
+                v_str = "/".join(sorted(eye_used_variants))
+                style_sliders.append({
+                    'name': e_style_bone,
+                    'label': f'Eye Style ({v_str})',
+                    'color': COL_EYE,
+                    'group': 'Face Eye Expressions',
+                    'drivers': [],
+                })
+        # Any non-standard eye keys remain accessible in fallback grid
+        for k in sorted(k for k in expr_eye_keys if k not in handled_keys):
+            handled_keys.add(k)
+            extra_brow_eye_items.append({
+                'name': f"CTRL-{k}",
+                'label': _hsr_clean_label(k, r'^Eye_', keep_variant=len(eye_variants) > 1),
+                'color': COL_EYE,
+                'group': 'Face Eye Expressions',
+                'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
+            })
 
-        eye_rows = []
-        if base_close_keys:
+    be_rows = []
+    if grid_pads:
+        be_rows.append({'type': 'grid_pads_row', 'pads': grid_pads})
+
+    # 3. Eyelids Controls
+    #    - When multiple close styles exist (e.g. Close01/02/03 on Robin/Firefly):
+    #      classic Genshin layout -> [Eye R] [Eye L] on left, stacked [Close01/02/03] in middle
+    #      (with Close01 ON by default at rest), and [Brow Style / Eye Style] on the right.
+    #    - When only 1 close key exists (e.g. Evernight): clean L/R vertical sliders.
+    placed_style_sliders = False
+    if base_close_keys:
+        sorted_close = sorted(base_close_keys)
+        if len(sorted_close) >= 2:
+            eye_r_name = 'CTRL-Panel_Eye_Close_R'
+            eye_l_name = 'CTRL-Panel_Eye_Close_L'
+
+            left_v = {
+                'name': eye_r_name,
+                'label': 'Eye R',
+                'color': PANEL_COL_EYELID,
+                'group': 'Face Eyelid',
+                'range': 'neg',
+                'drivers': [],
+            }
+            right_v = {
+                'name': eye_l_name,
+                'label': 'Eye L',
+                'color': PANEL_COL_EYELID,
+                'group': 'Face Eyelid',
+                'range': 'neg',
+                'drivers': [],
+            }
+
+            center_hsliders = []
+            for idx_c, k in enumerate(sorted_close):
+                handled_keys.add(k)
+                lbl = _hsr_clean_label(k, r'^(?:Eye_|0\d_)', keep_variant=False)
+                lbl = lbl.replace(' Eye', '').strip() or f'Close {idx_c + 1}'
+                is_default_on = (idx_c == 0)
+                sk_L, sk_R = split_bilateral_shapekey_lr(mesh_obj, k, fcx, right)
+                drv_list = []
+                if sk_L and sk_R:
+                    handled_keys.add(sk_L)
+                    handled_keys.add(sk_R)
+                    drv_list.append({
+                        'key': sk_R,
+                        'type': 'eyelid_mul',
+                        'eye_bone': eye_r_name,
+                        'default_on': is_default_on,
+                    })
+                    drv_list.append({
+                        'key': sk_L,
+                        'type': 'eyelid_mul',
+                        'eye_bone': eye_l_name,
+                        'default_on': is_default_on,
+                    })
+                else:
+                    drv_list.append({
+                        'key': k,
+                        'type': 'eyelid_mul',
+                        'eye_bone': eye_r_name,
+                        'default_on': is_default_on,
+                    })
+                center_hsliders.append({
+                    'name': f"CTRL-Panel_{k}",
+                    'label': lbl,
+                    'color': PANEL_COL_EYELID,
+                    'group': 'Face Eyelid',
+                    'range': 'neg' if is_default_on else 'pos',
+                    'drivers': drv_list,
+                })
+
+            be_rows.append({
+                'type': 'eyelids_genshin',
+                'left_vslider': left_v,
+                'right_vslider': right_v,
+                'hsliders': center_hsliders,
+                'right_hsliders': style_sliders,
+                'v_height': face_size * 0.28,
+            })
+            placed_style_sliders = True
+        else:
+            if style_sliders:
+                be_rows.append({'type': 'grid', 'cols': len(style_sliders), 'items': style_sliders})
+                placed_style_sliders = True
             vsliders = []
-            for k in sorted(base_close_keys):
+            for k in sorted_close:
                 handled_keys.add(k)
                 lbl = _hsr_clean_label(k, r'^(?:Eye_|0\d_)', keep_variant=False)
                 lbl = lbl.replace(' Eye', '').strip() or 'Close'
@@ -380,85 +632,208 @@ def plan_hsr_controls(mesh_obj, fwd, right, up, face_size, keyblock, wgt_coll=No
                         'range': 'neg',
                         'drivers': [{'key': k, 'axis': 'Z', 'dir': -1}],
                     })
-            eye_rows.append({'type': 'vsliders_and_pad', 'pad': None, 'vsliders': vsliders, 'v_height': face_size * 0.28})
+            be_rows.append({'type': 'vsliders_and_pad', 'pad': None, 'vsliders': vsliders, 'v_height': face_size * 0.28})
 
-        if expr_eye_keys:
-            eye_variants = {m.group(1) for k in expr_eye_keys for m in [re.search(r'Eye_(0\d)_', k)] if m}
-            keep_eye_var = len(eye_variants) > 1
-            e_items = []
-            for k in sorted(expr_eye_keys):
-                handled_keys.add(k)
-                lbl = _hsr_clean_label(k, r'^Eye_', keep_variant=keep_eye_var)
-                e_items.append({
-                    'name': f"CTRL-{k}",
-                    'label': lbl,
-                    'color': COL_EYE,
-                    'group': 'Face Eye Expressions',
-                    'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
-                })
-            eye_rows.append({'type': 'grid', 'cols': 2, 'items': e_items})
+    if style_sliders and not placed_style_sliders:
+        be_rows.append({'type': 'grid', 'cols': len(style_sliders), 'items': style_sliders})
 
-        if eye_rows:
-            main_sections.append({'title': 'Eyes', 'rows': eye_rows})
+    if extra_brow_eye_items:
+        be_rows.append({'type': 'grid', 'cols': 2, 'items': extra_brow_eye_items})
 
-    # --- 2.C MOUTH SECTION (2D Pad + Visemes + Expressions) ---
+    if be_rows:
+        sec_title = 'Brows & Eyes' if (brow_list and (expr_eye_keys or base_close_keys)) else ('Brows' if brow_list else 'Eyes')
+        main_sections.append({'title': sec_title, 'rows': be_rows})
+
+    # --- 2.C MOUTH SECTION (Jason Osipa / Stop Staring Anatomical Panel) ---
     has_m00 = any("Mouth_00_" in k for k in mouth_keys)
     has_m01 = any("Mouth_01_" in k for k in mouth_keys)
     primary_m_tag = "Mouth_00_" if has_m00 else ("Mouth_01_" if has_m01 else None)
     secondary_m_tag = "Mouth_01_" if (has_m00 and has_m01) else None
+    arm_bones = armature.data.bones if armature else {}
 
-    p_wide   = _hsr_find_key(keyblock, ["Mouth_00_Wide", "Mouth_01_Wide", "Mouth_Wide"], prefer_tag=primary_m_tag)
-    p_narrow = _hsr_find_key(keyblock, ["Mouth_00_Narrow", "Mouth_01_Narrow", "Mouth_Narrow"], prefer_tag=primary_m_tag)
-    p_up     = _hsr_find_key(keyblock, ["Mouth_00_Up", "Mouth_01_Up", "Mouth_Up"], prefer_tag=primary_m_tag)
-    p_down   = _hsr_find_key(keyblock, ["Mouth_00_Down", "Mouth_01_Down", "Mouth_Down"], prefer_tag=primary_m_tag)
+    def _find_m(names):
+        k = _hsr_find_key(keyblock, names, prefer_tag=primary_m_tag)
+        return k if (k and k in active_sk) else None
 
-    mouth_pad_drv = []
-    if p_wide and p_wide not in handled_keys:
-        mouth_pad_drv.append({'key': p_wide, 'axis': 'X', 'dir': +1})
-        handled_keys.add(p_wide)
-    if p_narrow and p_narrow not in handled_keys:
-        mouth_pad_drv.append({'key': p_narrow, 'axis': 'X', 'dir': -1})
-        handled_keys.add(p_narrow)
-    if p_up and p_up not in handled_keys:
-        mouth_pad_drv.append({'key': p_up, 'axis': 'Z', 'dir': +1})
-        handled_keys.add(p_up)
-    if p_down and p_down not in handled_keys:
-        mouth_pad_drv.append({'key': p_down, 'axis': 'Z', 'dir': -1})
-        handled_keys.add(p_down)
+    # 1. Main 2D Mouth Joystick (Up/Down = Close/Open, Right/Left = Wide/O-U)
+    k_open   = _find_m(["Mouth_00_A", "Mouth_01_A", "Mouth_A"])
+    k_close  = _find_m(["Mouth_00_Phoneme_cn_b", "Mouth_01_Phoneme_cn_b", "Mouth_00_Up", "Mouth_01_Up", "Mouth_Up"])
+    k_wide   = _find_m(["Mouth_00_Wide", "Mouth_01_Wide", "Mouth_Wide", "Mouth_00_I", "Mouth_01_I", "Mouth_I"])
+    k_pucker = _find_m(["Mouth_00_U", "Mouth_01_U", "Mouth_U", "Mouth_00_O", "Mouth_01_O", "Mouth_O", "Mouth_00_Narrow", "Mouth_01_Narrow"])
 
-    viseme_sliders = []
-    for letter in ("A", "E", "I", "O", "U"):
-        pk = _hsr_find_key(
-            keyblock,
-            [f"Mouth_00_{letter}", f"Mouth_01_{letter}", f"Mouth_{letter}"],
-            prefer_tag=primary_m_tag,
-        )
-        if pk and pk not in handled_keys:
-            handled_keys.add(pk)
-            viseme_sliders.append({
-                'name': f"CTRL-Viseme_{letter}",
-                'label': letter,
-                'color': PANEL_COL_VISEME,
-                'group': 'Face Visemes',
-                'drivers': [{'key': pk, 'axis': 'X', 'dir': +1}],
-            })
+    main_mouth_drv = []
+    for key_m, ax, dr in ((k_wide, 'X', +1), (k_pucker, 'X', -1), (k_close, 'Z', +1), (k_open, 'Z', -1)):
+        if key_m and key_m not in handled_keys:
+            main_mouth_drv.append({'key': key_m, 'axis': ax, 'dir': dr})
+            if "phoneme" not in key_m.lower():
+                handled_keys.add(key_m)
 
-    p_pout = _hsr_find_key(keyblock, ["Mouth_00_Pout", "Mouth_01_Pout", "Mouth_Pout"], prefer_tag=primary_m_tag)
-    if p_pout and p_pout not in handled_keys:
-        handled_keys.add(p_pout)
-        viseme_sliders.append({
-            'name': "CTRL-Expr_Pout",
-            'label': "Pout",
-            'color': PANEL_COL_VISEME,
-            'group': 'Face Visemes',
-            'drivers': [{'key': p_pout, 'axis': 'X', 'dir': +1}],
+    # 2. Independent Jaw Vertical Slider (pure shape-key driven: opens mouth cleanly)
+    jaw_sk_drv = []
+    k_jaw_open = _find_m(["Mouth_00_Down", "Mouth_01_Down", "Mouth_Down"])
+    if k_open:
+        jaw_sk_drv.append({'key': k_open, 'axis': 'Z', 'dir': -1})
+    if k_jaw_open and k_jaw_open != k_open:
+        jaw_sk_drv.append({'key': k_jaw_open, 'axis': 'Z', 'dir': -1})
+        handled_keys.add(k_jaw_open)
+
+    # 3. Independent Left / Right Mouth Corners (split bilateral Smile & Frown into L/R for asymmetry)
+    k_smile_base = _find_m(["Mouth_00_Smile02", "Mouth_01_Smile02", "Mouth_00_Smile01", "Mouth_01_Smile01", "Mouth_Smile01"])
+    k_frown_base = _find_m(["Mouth_00_Angry02", "Mouth_01_Angry02", "Mouth_00_Worry02", "Mouth_01_Worry02", "Mouth_00_Pain02", "Mouth_01_Pain02", "Mouth_00_Angry01", "Mouth_01_Angry01"])
+
+    smile_L, smile_R = (split_bilateral_shapekey_lr(mesh_obj, k_smile_base, fcx, right, feather=0.004)
+                        if k_smile_base else (None, None))
+    frown_L, frown_R = (split_bilateral_shapekey_lr(mesh_obj, k_frown_base, fcx, right, feather=0.004)
+                        if k_frown_base else (None, None))
+    for sk_c in (smile_L, smile_R, frown_L, frown_R):
+        if sk_c:
+            handled_keys.add(sk_c)
+
+    # Also split paired Mouth_01_ corner keys if present so Alt Mouth works on L/R corners too
+    corner_alt_pairs = {}
+    if primary_m_tag and secondary_m_tag:
+        for base_k, sL, sR in ((k_smile_base, smile_L, smile_R), (k_frown_base, frown_L, frown_R)):
+            if base_k and primary_m_tag in base_k and sL and sR:
+                alt_base = base_k.replace(primary_m_tag, secondary_m_tag, 1)
+                if alt_base in keyblock:
+                    aL, aR = split_bilateral_shapekey_lr(mesh_obj, alt_base, fcx, right, feather=0.004)
+                    if aL and aR:
+                        handled_keys.add(aL)
+                        handled_keys.add(aR)
+                        corner_alt_pairs[sL] = aL
+                        corner_alt_pairs[sR] = aR
+
+    vsliders_mouth = []
+    if jaw_sk_drv:
+        vsliders_mouth.append({
+            'name': 'CTRL-Mouth_Jaw',
+            'label': 'Jaw',
+            'color': COL_EMOTION,
+            'group': 'Face Mouth',
+            'range': 'neg',
+            'drivers': jaw_sk_drv,
+        })
+    if smile_R or frown_R:
+        cr_drv = []
+        if smile_R:
+            cr_drv.append({'key': smile_R, 'axis': 'Z', 'dir': +1})
+        if frown_R:
+            cr_drv.append({'key': frown_R, 'axis': 'Z', 'dir': -1})
+        vsliders_mouth.append({
+            'name': 'CTRL-Mouth_Corner_R',
+            'label': 'Crnr R',
+            'color': COL_CORNER,
+            'group': 'Face Mouth',
+            'range': 'both',
+            'drivers': cr_drv,
+        })
+    if smile_L or frown_L:
+        cl_drv = []
+        if smile_L:
+            cl_drv.append({'key': smile_L, 'axis': 'Z', 'dir': +1})
+        if frown_L:
+            cl_drv.append({'key': frown_L, 'axis': 'Z', 'dir': -1})
+        vsliders_mouth.append({
+            'name': 'CTRL-Mouth_Corner_L',
+            'label': 'Crnr L',
+            'color': COL_CORNER,
+            'group': 'Face Mouth',
+            'range': 'both',
+            'drivers': cl_drv,
         })
 
-    # Remaining primary mouth expressions (non-phoneme)
+    # 4. Upper & Lower Lip Roll / Funnel Horizontal Sliders (In/F-V <-> Out/Pout)
+    k_up_in  = _find_m(["Mouth_00_Narrow", "Mouth_01_Narrow", "Mouth_Narrow"])
+    k_up_out = _find_m(["Mouth_00_Pout", "Mouth_01_Pout", "Mouth_Pout", "Mouth_00_Up", "Mouth_01_Up"])
+    k_lo_in  = _find_m(["Mouth_00_Phoneme_cn_f", "Mouth_01_Phoneme_cn_f", "Mouth_00_Down", "Mouth_01_Down"])
+    k_lo_out = _find_m(["Mouth_00_O", "Mouth_01_O", "Mouth_O", "Mouth_00_Down", "Mouth_01_Down"])
+
+    lip_sliders = []
+    up_lip_drv = []
+    if k_up_in and k_up_in not in handled_keys:
+        up_lip_drv.append({'key': k_up_in, 'axis': 'X', 'dir': -1})
+        handled_keys.add(k_up_in)
+    if k_up_out and k_up_out not in handled_keys:
+        up_lip_drv.append({'key': k_up_out, 'axis': 'X', 'dir': +1})
+        handled_keys.add(k_up_out)
+    if up_lip_drv:
+        lip_sliders.append({
+            'name': 'CTRL-Mouth_UpperLip',
+            'label': 'Upper Lip',
+            'left_label': 'In',
+            'right_label': 'Out',
+            'range': 'both',
+            'color': PANEL_COL_VISEME,
+            'group': 'Face Mouth',
+            'drivers': up_lip_drv,
+        })
+
+    lo_lip_drv = []
+    if k_lo_in and k_lo_in not in handled_keys:
+        lo_lip_drv.append({'key': k_lo_in, 'axis': 'X', 'dir': -1})
+        if "phoneme" not in k_lo_in.lower():
+            handled_keys.add(k_lo_in)
+    if k_lo_out and k_lo_out not in handled_keys:
+        lo_lip_drv.append({'key': k_lo_out, 'axis': 'X', 'dir': +1})
+        handled_keys.add(k_lo_out)
+    if lo_lip_drv:
+        lip_sliders.append({
+            'name': 'CTRL-Mouth_LowerLip',
+            'label': 'Lower Lip',
+            'left_label': 'F/V',
+            'right_label': 'Out',
+            'range': 'both',
+            'color': PANEL_COL_VISEME,
+            'group': 'Face Mouth',
+            'drivers': lo_lip_drv,
+        })
+
+    # 5. Classic Preston Blair / AdvancedSkeleton Viseme Console (up to 10 vertical faders)
+    viseme_specs = [
+        ("A",   ["Mouth_00_A", "Mouth_01_A", "Mouth_A", "Mouth_00_Phoneme_cn_a", "Mouth_01_Phoneme_cn_a"], PANEL_COL_VISEME),
+        ("E",   ["Mouth_00_E", "Mouth_01_E", "Mouth_E", "Mouth_00_Phoneme_cn_e", "Mouth_01_Phoneme_cn_e"], PANEL_COL_VISEME),
+        ("I",   ["Mouth_00_I", "Mouth_01_I", "Mouth_I", "Mouth_00_Phoneme_cn_i", "Mouth_01_Phoneme_cn_i"], PANEL_COL_VISEME),
+        ("O",   ["Mouth_00_O", "Mouth_01_O", "Mouth_O", "Mouth_00_Phoneme_cn_o", "Mouth_01_Phoneme_cn_o"], PANEL_COL_VISEME),
+        ("U",   ["Mouth_00_U", "Mouth_01_U", "Mouth_U", "Mouth_00_Phoneme_cn_u", "Mouth_01_Phoneme_cn_u"], PANEL_COL_VISEME),
+        ("MBP", ["Mouth_00_Phoneme_cn_b", "Mouth_01_Phoneme_cn_b", "Mouth_00_Phoneme_cn_stop", "Mouth_01_Phoneme_cn_stop"], COL_PHONEME),
+        ("FV",  ["Mouth_00_Phoneme_cn_f", "Mouth_01_Phoneme_cn_f"], COL_PHONEME),
+        ("SZ",  ["Mouth_00_Phoneme_cn_z", "Mouth_01_Phoneme_cn_z", "Mouth_00_Phoneme_cn_j", "Mouth_01_Phoneme_cn_j"], COL_PHONEME),
+        ("LN",  ["Mouth_00_Phoneme_cn_l", "Mouth_01_Phoneme_cn_l", "Mouth_00_Phoneme_cn_n", "Mouth_01_Phoneme_cn_n", "Mouth_00_Phoneme_cn_d", "Mouth_01_Phoneme_cn_d"], COL_PHONEME),
+        ("SHW", ["Mouth_00_Phoneme_cn_zh", "Mouth_01_Phoneme_cn_zh", "Mouth_00_Phoneme_cn_w", "Mouth_01_Phoneme_cn_w", "Mouth_00_Phoneme_cn_r", "Mouth_01_Phoneme_cn_r"], COL_PHONEME),
+    ]
+    viseme_console = []
+    for v_lbl, v_cands, v_col in viseme_specs:
+        vk = _find_m(v_cands)
+        if vk:
+            handled_keys.add(vk)
+            viseme_console.append({
+                'name': f"CTRL-Viseme_{v_lbl}",
+                'label': v_lbl,
+                'color': v_col,
+                'group': 'Face Visemes',
+                'range': 'pos',
+                'drivers': [{'key': vk, 'axis': 'Z', 'dir': +1}],
+            })
+
+    # Mark remaining raw phoneme / utility mouth keys as handled so they don't spill into Extra
+    secondary_ph = []
+    for k in mouth_keys:
+        kl = k.lower()
+        stripped = _strip_hsr_char_prefix(k).lower()
+        if "phoneme" in kl or stripped in (
+            "mouth_00_e", "mouth_01_e", "mouth_e",
+            "mouth_00_i", "mouth_01_i", "mouth_i",
+            "mouth_00_o", "mouth_01_o", "mouth_o",
+            "mouth_00_up", "mouth_01_up", "mouth_up",
+            "mouth_00_down", "mouth_01_down", "mouth_down",
+        ):
+            handled_keys.add(k)
+
+    # Remaining primary mouth stylized expressions (Smile01..04, Angry01..04, Worry, Pain, Delta, Proud, Twisted)
     primary_mouth_exprs = []
     secondary_mouth_exprs = []
     for k in mouth_keys:
-        if k in handled_keys or "phoneme" in k.lower():
+        if k in handled_keys:
             continue
         if secondary_m_tag and secondary_m_tag in k:
             secondary_mouth_exprs.append(k)
@@ -466,27 +841,144 @@ def plan_hsr_controls(mesh_obj, fwd, right, up, face_size, keyblock, wgt_coll=No
             primary_mouth_exprs.append(k)
 
     mouth_rows = []
-    if mouth_pad_drv or viseme_sliders:
-        pad_spec = None
-        if mouth_pad_drv:
-            pad_spec = {
-                'name': 'CTRL-Mouth_Pad',
-                'label': 'Shape',
-                'edge_labels': ('W', 'N', 'U', 'D'),
-                'color': PANEL_COL_MOUTH,
-                'group': 'Face Mouth',
-                'drivers': mouth_pad_drv,
-            }
+    if main_mouth_drv or vsliders_mouth:
+        main_pad_spec = {
+            'name': 'CTRL-Mouth_Main',
+            'label': 'Mouth',
+            'edge_labels': ('Wide', 'O/U', 'Close', 'Open'),
+            'color': PANEL_COL_MOUTH,
+            'group': 'Face Mouth',
+            'drivers': main_mouth_drv,
+        } if main_mouth_drv else None
         mouth_rows.append({
-            'type': 'pad_and_sliders',
-            'pad': pad_spec,
-            'sliders': viseme_sliders,
-            'slider_cols': 1,
+            'type': 'vsliders_and_pad',
+            'pad': main_pad_spec,
+            'pad_size': face_size * 0.44,
+            'vsliders': vsliders_mouth,
+            'v_height': face_size * 0.44,
         })
 
+    if lip_sliders:
+        mouth_rows.append({'type': 'grid', 'cols': 2, 'items': lip_sliders})
+
+    if viseme_console:
+        mouth_rows.append({
+            'type': 'vsliders_and_pad',
+            'pad': None,
+            'vsliders': viseme_console,
+            'v_height': face_size * 0.24,
+        })
+
+    # 7. Mouth Expressions 2x2 Grid Pad (8 families x up to 4 intensity levels via CTRL-Mouth_Expr_Level)
+    mouth_expr_pad = None
+    mouth_expr_level_slider = None
+    leftover_mouth_exprs = []
     if primary_mouth_exprs:
+        m_family_spec = [
+            ("Prd",  "Proud",   -1, +1),
+            ("Sml",  "Smile",    0, +1),
+            ("Tng",  "Tongue",  +1, +1),
+            ("Ang",  "Angry",   -1,  0),
+            ("Dlt",  "Delta",   +1,  0),
+            ("Pain", "Pain",    -1, -1),
+            ("Wry",  "Worry",    0, -1),
+            ("Twst", "Twisted", +1, -1),
+        ]
+        m_expr_targets = []
+        max_levels = 1
+        for short_lbl, fam_name, gx, gz in m_family_spec:
+            pat = re.compile(rf'(?:Mouth_(?:0\d_)?){re.escape(fam_name)}(\d*)$', re.IGNORECASE)
+            matches = sorted(
+                (k for k in primary_mouth_exprs if k not in handled_keys and pat.search(k)),
+                key=lambda s: s.lower(),
+            )
+            if matches:
+                for mk in matches:
+                    handled_keys.add(mk)
+                max_levels = max(max_levels, len(matches))
+                m_expr_targets.append({
+                    'label': short_lbl,
+                    'key': matches[0],
+                    'gx': gx,
+                    'gz': gz,
+                    'style_variants': matches if len(matches) > 1 else None,
+                })
+        if len(m_expr_targets) >= 3:
+            lvl_bone = 'CTRL-Mouth_Expr_Level' if max_levels > 1 else None
+            mouth_expr_pad = {
+                'name': 'CTRL-Mouth_Expr_Pad',
+                'title': 'Mouth Expr',
+                'grid_cols': 2,
+                'grid_rows': 2,
+                'width': face_size * 0.44,
+                'height': face_size * 0.44,
+                'color': PANEL_COL_EXPRESSION,
+                'group': 'Face Expressions',
+                'style_bone': lvl_bone,
+                'targets': m_expr_targets,
+            }
+            if lvl_bone:
+                lvl_str = "/".join(f"{i:02d}" for i in range(1, max_levels + 1))
+                mouth_expr_level_slider = {
+                    'name': lvl_bone,
+                    'label': f'Expr Level ({lvl_str})',
+                    'color': PANEL_COL_EXPRESSION,
+                    'group': 'Face Expressions',
+                    'drivers': [],
+                }
+        leftover_mouth_exprs = [k for k in primary_mouth_exprs if k not in handled_keys]
+
+    # 8. Emotions / Ani Presets 2D Grid Pad (up to 10 presets on 2x2 or 4x2 grid)
+    emotion_keys = sorted(
+        k for k in all_keys
+        if k not in handled_keys
+        and ("emotion_" in k.lower() or "_ani_" in k.lower())
+    )
+    emotions_pad = None
+    leftover_emotions = []
+    if len(emotion_keys) >= 3:
+        pad_emo_keys = emotion_keys[:10]
+        leftover_emotions = emotion_keys[10:]
+        if len(pad_emo_keys) <= 8:
+            e_cols, e_rows = 2, 2
+            e_w = face_size * 0.44
+            e_coords = [(-1, +1), (0, +1), (+1, +1), (-1, 0), (+1, 0), (-1, -1), (0, -1), (+1, -1)]
+        else:
+            e_cols, e_rows = 4, 2
+            e_w = face_size * 0.72
+            e_coords = [
+                (-2, +1), (-1, +1), (0, +1), (+1, +1), (+2, +1),
+                (-2, -1), (-1, -1), (0, -1), (+1, -1), (+2, -1),
+            ]
+        emo_targets = []
+        for ek, (gx, gz) in zip(pad_emo_keys, e_coords):
+            handled_keys.add(ek)
+            lbl = _hsr_clean_label(ek, r'^(?:Emotion_|Ani_PhotoGraph_|Ani_Battle_|Ani_)', keep_variant=False)
+            short = lbl[:5] if len(lbl) > 6 else lbl
+            emo_targets.append({'label': short, 'key': ek, 'gx': gx, 'gz': gz})
+        emotions_pad = {
+            'name': 'CTRL-Emotions_Pad',
+            'title': 'Emotions',
+            'grid_cols': e_cols,
+            'grid_rows': e_rows,
+            'width': e_w,
+            'height': face_size * 0.44,
+            'color': COL_EMOTION,
+            'group': 'Face Emotions',
+            'targets': emo_targets,
+        }
+    else:
+        leftover_emotions = emotion_keys
+
+    bottom_grid_pads = [p for p in (mouth_expr_pad, emotions_pad) if p is not None]
+    if bottom_grid_pads:
+        mouth_rows.append({'type': 'grid_pads_row', 'pads': bottom_grid_pads})
+    if mouth_expr_level_slider:
+        mouth_rows.append({'type': 'grid', 'cols': 1, 'items': [mouth_expr_level_slider]})
+
+    if leftover_mouth_exprs:
         m_items = []
-        for k in sorted(primary_mouth_exprs):
+        for k in sorted(leftover_mouth_exprs):
             handled_keys.add(k)
             lbl = _hsr_clean_label(k, r'^Mouth_(?:0\d_)?', keep_variant=False)
             clean_c = _strip_hsr_char_prefix(k).replace("Mouth_00_", "").replace("Mouth_01_", "").replace("Mouth_", "")
@@ -497,20 +989,43 @@ def plan_hsr_controls(mesh_obj, fwd, right, up, face_size, keyblock, wgt_coll=No
                 'group': 'Face Expressions',
                 'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
             })
-        mouth_rows.append({'type': 'grid', 'cols': 2, 'items': m_items})
+        mouth_rows.append({'type': 'grid', 'cols': 3, 'items': m_items})
+
+    # If the model has paired Mouth_00_ / Mouth_01_ keys (e.g. Robin, Firefly),
+    # expose a single "Alt Mouth (00 -> 01)" blend slider at the top of Mouth
+    # so the exact same Osipa joysticks, corners, lips, visemes and expression pad drive Mouth_01_.
+    if primary_m_tag and secondary_m_tag and mouth_rows:
+        alt_pair_map = dict(corner_alt_pairs)
+        for k in list(handled_keys):
+            if primary_m_tag in k:
+                alt_k = k.replace(primary_m_tag, secondary_m_tag, 1)
+                if alt_k in keyblock and alt_k in active_sk:
+                    alt_pair_map[k] = alt_k
+        if alt_pair_map:
+            for alt_k in alt_pair_map.values():
+                handled_keys.add(alt_k)
+            secondary_mouth_exprs = [k for k in secondary_mouth_exprs if k not in handled_keys]
+            secondary_ph = [k for k in secondary_ph if k not in handled_keys]
+            mouth_rows.insert(0, {
+                'type': 'grid',
+                'cols': 1,
+                'items': [{
+                    'name': 'CTRL-Mouth_Alt',
+                    'label': 'Alt Mouth  (00 -> 01)',
+                    'color': COL_EMOTION,
+                    'group': 'Face Mouth',
+                    'drivers': [],
+                    'alt_pair_map': alt_pair_map,
+                }],
+            })
 
     if mouth_rows:
-        mouth_sections.append({'title': 'Mouth', 'rows': mouth_rows})
+        mouth_sections.append({'title': 'Mouth & Lip-Sync', 'rows': mouth_rows})
 
-    # --- 2.D EMOTIONS / ANI PRESETS SECTION (Column 2, below Mouth) ---
-    emotion_keys = [
-        k for k in all_keys
-        if k not in handled_keys
-        and ("emotion_" in k.lower() or "_ani_" in k.lower())
-    ]
-    if emotion_keys:
+    # --- 2.D LEFTOVER EMOTIONS FALLBACK (if >10 or <3 emotion presets) ---
+    if leftover_emotions:
         emo_items = []
-        for k in sorted(emotion_keys):
+        for k in sorted(leftover_emotions):
             handled_keys.add(k)
             lbl = _hsr_clean_label(k, r'^(?:Emotion_|Ani_PhotoGraph_|Ani_Battle_|Ani_)', keep_variant=False)
             emo_items.append({
@@ -525,30 +1040,7 @@ def plan_hsr_controls(mesh_obj, fwd, right, up, face_size, keyblock, wgt_coll=No
             'rows': [{'type': 'grid', 'cols': 2, 'items': emo_items}],
         })
 
-    # --- 2.E SECONDARY COLUMN: PHONEMES ---
-    phoneme_keys = [k for k in all_keys if "phoneme" in k.lower() and k not in handled_keys]
-    primary_ph = [k for k in phoneme_keys if not (secondary_m_tag and secondary_m_tag in k)]
-    secondary_ph = [k for k in phoneme_keys if (secondary_m_tag and secondary_m_tag in k)]
-
-    if primary_ph:
-        ph_items = []
-        for k in sorted(primary_ph):
-            handled_keys.add(k)
-            idx_p = k.lower().find("phoneme_cn_")
-            sub = k[idx_p + len("phoneme_cn_"):] if idx_p != -1 else k
-            ph_items.append({
-                'name': f"CTRL-ph_{sub}",
-                'label': sub,
-                'color': COL_PHONEME,
-                'group': 'Face Phonemes',
-                'drivers': [{'key': k, 'axis': 'X', 'dir': +1}],
-            })
-        side_sections.append({
-            'title': 'Phonemes',
-            'rows': [{'type': 'grid', 'cols': 2, 'items': ph_items}],
-        })
-
-    # --- 2.F SECONDARY COLUMN: MOUTH ALT (when model has both Mouth_00_ and Mouth_01_) ---
+    # --- 2.E SECONDARY COLUMN: MOUTH ALT (when model has both Mouth_00_ and Mouth_01_) ---
     if secondary_mouth_exprs or secondary_ph:
         alt_items = []
         for k in sorted(secondary_mouth_exprs + secondary_ph):
@@ -729,6 +1221,11 @@ def apply_color(armature, pb, group_name, rgb, cache):
 def purge_previous(armature):
     if bpy.context.object and bpy.context.object.mode != 'OBJECT':
         bpy.ops.object.mode_set(mode='OBJECT')
+    # Remove any legacy CSW_Mouth_* constraints before deleting CTRL- bones
+    if armature and armature.pose:
+        for pb in armature.pose.bones:
+            for con in [c for c in pb.constraints if c.name.startswith("CSW_Mouth_")]:
+                pb.constraints.remove(con)
     bpy.context.view_layer.objects.active = armature
     bpy.ops.object.mode_set(mode='EDIT')
     eb = armature.data.edit_bones
@@ -892,14 +1389,19 @@ def setup_hsr_face_rig(mesh_obj, controls, armature, head_name, fwd, up, face_si
                     b_data.hide_select = True
         else:
             lim = c['lim']
+            lim_x = c.get('lim_x', lim)
+            lim_z = c.get('lim_z', lim)
             free = c['free']
             rng = c['range']
             if rng == 'both':
-                lo, hi = -lim, lim
+                lo_x, hi_x = -lim_x, lim_x
+                lo_z, hi_z = -lim_z, lim_z
             elif rng == 'neg':
-                lo, hi = -lim, 0.0
+                lo_x, hi_x = -lim_x, 0.0
+                lo_z, hi_z = -lim_z, 0.0
             else:
-                lo, hi = 0.0, lim
+                lo_x, hi_x = 0.0, lim_x
+                lo_z, hi_z = 0.0, lim_z
 
             pb.lock_location[0] = 'X' not in free
             pb.lock_location[1] = True
@@ -916,10 +1418,10 @@ def setup_hsr_face_rig(mesh_obj, controls, armature, head_name, fwd, up, face_si
             con.use_min_y = con.use_max_y = True
             con.use_min_z = con.use_max_z = True
             con.min_y = con.max_y = 0.0
-            con.min_x = lo if 'X' in free else 0.0
-            con.max_x = hi if 'X' in free else 0.0
-            con.min_z = lo if 'Z' in free else 0.0
-            con.max_z = hi if 'Z' in free else 0.0
+            con.min_x = lo_x if 'X' in free else 0.0
+            con.max_x = hi_x if 'X' in free else 0.0
+            con.min_z = lo_z if 'Z' in free else 0.0
+            con.max_z = hi_z if 'Z' in free else 0.0
 
         if c.get('widget_obj') is not None:
             pb.custom_shape = c['widget_obj']
@@ -946,17 +1448,107 @@ def setup_hsr_face_rig(mesh_obj, controls, armature, head_name, fwd, up, face_si
     bpy.ops.object.mode_set(mode='OBJECT')
 
     # Build Drivers on Shape Keys
+    ctrl_lims = {c['name']: round(float(c['lim']), 6) for c in controls}
     agg = {}
+    alt_ctrl = None
+    alt_pair_map = {}
     for c in controls:
+        if c.get('alt_pair_map'):
+            alt_ctrl = (c['name'], round(float(c['lim']), 6))
+            alt_pair_map = c['alt_pair_map']
         for d in c.get('drivers', []):
-            agg.setdefault(d['key'], []).append(
-                {'bone': c['name'], 'axis': d['axis'], 'dir': d['dir'],
-                 'lim': c['lim'], 'bidir': d.get('bidir', False)})
+            dtype = d.get('type', 'axis')
+            if dtype == 'grid2d':
+                svars = d.get('style_variants')
+                sbone = d.get('style_bone')
+                if svars and len(svars) > 1 and sbone and sbone in ctrl_lims:
+                    n_sv = len(svars)
+                    s_lim = ctrl_lims[sbone]
+                    for v_idx, v_key in enumerate(svars):
+                        agg.setdefault(v_key, []).append({
+                            'type': 'grid2d',
+                            'bone': c['name'],
+                            'lim_x': d['lim_x'],
+                            'lim_z': d['lim_z'],
+                            'half_c': d['half_c'],
+                            'half_r': d['half_r'],
+                            'gx': d['gx'],
+                            'gz': d['gz'],
+                            'style_bone': sbone,
+                            'style_lim': s_lim,
+                            'style_idx': v_idx,
+                            'style_count': n_sv,
+                            'bidir': False,
+                        })
+                else:
+                    agg.setdefault(d['key'], []).append({
+                        'type': 'grid2d',
+                        'bone': c['name'],
+                        'lim_x': d['lim_x'],
+                        'lim_z': d['lim_z'],
+                        'half_c': d['half_c'],
+                        'half_r': d['half_r'],
+                        'gx': d['gx'],
+                        'gz': d['gz'],
+                        'bidir': False,
+                    })
+            elif dtype == 'eyelid_mul':
+                agg.setdefault(d['key'], []).append({
+                    'type': 'eyelid_mul',
+                    'style_bone': c['name'],
+                    'style_lim': c['lim'],
+                    'eye_bone': d['eye_bone'],
+                    'eye_lim': ctrl_lims.get(d['eye_bone'], c['lim']),
+                    'default_on': bool(d.get('default_on', False)),
+                    'bidir': False,
+                })
+            elif dtype == 'radial':
+                agg.setdefault(d['key'], []).append({
+                    'type': 'radial',
+                    'bone': c['name'],
+                    'lim': c['lim'],
+                    'tx': d['tx'],
+                    'tz': d['tz'],
+                    'radius': d.get('radius', 0.95),
+                    'bidir': False,
+                })
+            elif dtype == 'phoneme_mix':
+                agg.setdefault(d['key'], []).append({
+                    'type': 'phoneme_mix',
+                    'slot1_bone': d['slot1_bone'],
+                    'slot2_bone': d['slot2_bone'],
+                    'blend_bone': d['blend_bone'],
+                    'step': d['step'],
+                    'index': d['index'],
+                    'blend_lim': d['blend_lim'],
+                    'bidir': False,
+                })
+            else:
+                agg.setdefault(d['key'], []).append({
+                    'type': 'axis',
+                    'bone': c['name'],
+                    'axis': d['axis'],
+                    'dir': d['dir'],
+                    'lim': c['lim'],
+                    'bidir': d.get('bidir', False),
+                })
 
-    for key, entries in agg.items():
+    def _add_loc_var(drv, name, bone_name, axis):
+        var = drv.variables.new()
+        var.name = name
+        var.type = 'TRANSFORMS'
+        tgt = var.targets[0]
+        tgt.id = armature
+        tgt.bone_target = bone_name
+        tgt.transform_type = 'LOC_' + axis
+        tgt.transform_space = 'LOCAL_SPACE'
+        return name
+
+    def _build_sk_driver(key, entries, alt_mode=None):
+        """Build driver on shape key `key`. alt_mode: None | 'primary' | 'alt'."""
         sk = keyblock.get(key)
         if sk is None:
-            continue
+            return
         sk.slider_min = -1.0 if any(e['bidir'] for e in entries) else 0.0
         try:
             sk.driver_remove("value")
@@ -966,21 +1558,136 @@ def setup_hsr_face_rig(mesh_obj, controls, armature, head_name, fwd, up, face_si
         drv.type = 'SCRIPTED'
         terms = []
         for i, e in enumerate(entries):
-            vn = f"v{i}"
-            var = drv.variables.new()
-            var.name = vn
-            var.type = 'TRANSFORMS'
-            tgt = var.targets[0]
-            tgt.id = armature
-            tgt.bone_target = e['bone']
-            tgt.transform_type = 'LOC_' + e['axis']
-            tgt.transform_space = 'LOCAL_SPACE'
-            sign = '' if e['dir'] > 0 else '-'
-            if e['bidir']:
-                terms.append(f"{sign}{vn} / {e['lim']!r}")
+            etype = e.get('type', 'axis')
+            if etype == 'grid2d':
+                vx = _add_loc_var(drv, f"x{i}", e['bone'], 'X')
+                vz = _add_loc_var(drv, f"z{i}", e['bone'], 'Z')
+                lx = round(float(e['lim_x']), 6)
+                lz = round(float(e['lim_z']), 6)
+                hc = round(float(e['half_c']), 4)
+                hr = round(float(e['half_r']), 4)
+                gx = round(float(e['gx']), 4)
+                gz = round(float(e['gz']), 4)
+                base_g = f"(max(0,1-abs({vx}/{lx!r}*{hc!r}-{gx!r}))*max(0,1-abs({vz}/{lz!r}*{hr!r}-{gz!r})))"
+                if e.get('style_bone') and e.get('style_count', 1) > 1:
+                    vs = _add_loc_var(drv, f"s{i}", e['style_bone'], 'X')
+                    sl = round(float(e['style_lim']), 6)
+                    sc = int(e['style_count']) - 1
+                    si = int(e['style_idx'])
+                    terms.append(f"(max(0,1-abs({vs}/{sl!r}*{sc}-{si}))*{base_g})")
+                else:
+                    terms.append(base_g)
+            elif etype == 'eyelid_mul':
+                ve = _add_loc_var(drv, f"e{i}", e['eye_bone'], 'Z')
+                vs = _add_loc_var(drv, f"s{i}", e['style_bone'], 'X')
+                el = round(float(e['eye_lim']), 6)
+                sl = round(float(e['style_lim']), 6)
+                s_term = f"max(0,1+{vs}/{sl!r})" if e.get('default_on') else f"max(0,{vs}/{sl!r})"
+                terms.append(f"(max(0,-{ve}/{el!r})*{s_term})")
+            elif etype == 'radial':
+                vx = _add_loc_var(drv, f"x{i}", e['bone'], 'X')
+                vz = _add_loc_var(drv, f"z{i}", e['bone'], 'Z')
+                lim = round(float(e['lim']), 6)
+                tx = round(float(e['tx']), 4)
+                tz = round(float(e['tz']), 4)
+                rad = round(float(e['radius']), 4)
+                terms.append(
+                    f"max(0,1-(({vx}/{lim!r}-{tx!r})**2+({vz}/{lim!r}-{tz!r})**2)**.5/{rad!r})"
+                )
+            elif etype == 'phoneme_mix':
+                s1 = _add_loc_var(drv, f"a{i}", e['slot1_bone'], 'X')
+                s2 = _add_loc_var(drv, f"b{i}", e['slot2_bone'], 'X')
+                bl = _add_loc_var(drv, f"t{i}", e['blend_bone'], 'X')
+                step = round(float(e['step']), 6)
+                blim = round(float(e['blend_lim']), 6)
+                idx = int(e['index'])
+                b_expr = f"min(1,max(0,{bl}/{blim!r}))"
+                terms.append(
+                    f"((1-{b_expr})*max(0,1-abs({s1}/{step!r}-{idx}))+{b_expr}*max(0,1-abs({s2}/{step!r}-{idx})))"
+                )
             else:
-                terms.append(f"max(0.0, {sign}{vn} / {e['lim']!r})")
-        drv.expression = terms[0] if len(terms) == 1 else "max(" + ", ".join(terms) + ")"
+                vn = _add_loc_var(drv, f"v{i}", e['bone'], e['axis'])
+                sign = '' if e['dir'] > 0 else '-'
+                lim = round(float(e['lim']), 6)
+                if e['bidir']:
+                    terms.append(f"{sign}{vn}/{lim!r}")
+                else:
+                    terms.append(f"max(0,{sign}{vn}/{lim!r})")
+        base_expr = terms[0] if len(terms) == 1 else "max(" + ",".join(terms) + ")"
+        if alt_mode and alt_ctrl is not None:
+            alt_bone, alt_lim = alt_ctrl
+            gv = _add_loc_var(drv, "g", alt_bone, 'X')
+            g_expr = f"min(1,max(0,{gv}/{alt_lim!r}))"
+            if alt_mode == 'primary':
+                drv.expression = f"(1-{g_expr})*({base_expr})"
+            else:
+                drv.expression = f"{g_expr}*({base_expr})"
+        else:
+            drv.expression = base_expr
+
+    for key, entries in agg.items():
+        if alt_ctrl is not None and key in alt_pair_map:
+            _build_sk_driver(key, entries, alt_mode='primary')
+            _build_sk_driver(alt_pair_map[key], entries, alt_mode='alt')
+        else:
+            _build_sk_driver(key, entries, alt_mode=None)
+
+    # Build Native TRANSFORM Bone Constraints (Jaw rotation, Tongue, Upper/Lower Teeth)
+    # Native C++ constraints evaluate live in the viewport even with Auto Run Python Scripts off
+    # and avoid same-armature scripted driver lag.
+    cleaned_targets = set()
+    for c in controls:
+        bdrvs = c.get('bone_drivers') or []
+        if not bdrvs:
+            continue
+        lim = float(c['lim'])
+        if lim <= 1e-6:
+            continue
+        for bd_idx, bd in enumerate(bdrvs):
+            tname = bd['target_bone']
+            tpb = armature.pose.bones.get(tname)
+            if tpb is None:
+                continue
+            if tname not in cleaned_targets:
+                cleaned_targets.add(tname)
+                # Remove stale CSW constraints and old scripted bone drivers from earlier builds
+                for old_con in [con for con in tpb.constraints if con.name.startswith("CSW_Mouth_")]:
+                    tpb.constraints.remove(old_con)
+                for prop_clean in ("location", "rotation_euler"):
+                    for ax_i in range(3):
+                        try:
+                            tpb.driver_remove(prop_clean, ax_i)
+                        except Exception:
+                            pass
+            con = tpb.constraints.new(type='TRANSFORM')
+            con.name = f"CSW_Mouth_{c['name']}_{bd_idx}"
+            con.target = armature
+            con.subtarget = c['name']
+            con.target_space = 'LOCAL'
+            con.owner_space = 'LOCAL'
+            con.use_motion_extrapolate = False
+            con.map_from = 'LOCATION'
+            map_to = bd.get('map_to', 'LOCATION')
+            con.map_to = map_to
+            f_ax = bd['from_axis'].lower()
+            t_ax = bd['to_axis'].lower()
+            setattr(con, f"map_to_{t_ax}_from", bd['from_axis'].upper())
+            setattr(con, f"from_min_{f_ax}", bd['from_min'] * lim)
+            setattr(con, f"from_max_{f_ax}", bd['from_max'] * lim)
+            if map_to == 'ROTATION':
+                try:
+                    con.mix_mode_rot = 'ADD'
+                except Exception:
+                    pass
+                setattr(con, f"to_min_{t_ax}_rot", bd['to_min'])
+                setattr(con, f"to_max_{t_ax}_rot", bd['to_max'])
+            else:
+                try:
+                    con.mix_mode = 'ADD'
+                except Exception:
+                    pass
+                setattr(con, f"to_min_{t_ax}", bd['to_min'])
+                setattr(con, f"to_max_{t_ax}", bd['to_max'])
 
     # Hide stick facial bones, extra bones, tweak collections, FK collections, Fingers (Detail), and Face-Root
     hidden_colls = [

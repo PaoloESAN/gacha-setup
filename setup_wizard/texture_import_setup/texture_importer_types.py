@@ -2292,6 +2292,37 @@ class GenshinTextureImporter:
         self.set_new_pupil_material_textures(material, pupil_images_dict, ramp_img, highlight_img)
 
 
+def _disable_missing_eye_lightmap_ao():
+    """Disable Lightmap AO toggles on eye/pupil materials that have no Lightmap image bound."""
+    for mat in bpy.data.materials:
+        if not mat or not mat.use_nodes or not mat.node_tree:
+            continue
+        m_low = mat.name.lower()
+        if not any(k in m_low for k in ('pupil', 'pupila', 'eye')):
+            continue
+        if any(ex in m_low for ex in ('outline', 'outlines', 'face', 'eyeshadow', 'eyestar', 'brow', 'highlight', 'veilshadow')):
+            continue
+        lm_nodes = [
+            n for n in mat.node_tree.nodes
+            if n.type == 'TEX_IMAGE' and 'lightmap' in (f"{n.name} {n.label or ''}").lower()
+        ]
+        if not lm_nodes or any(getattr(n, 'image', None) for n in lm_nodes):
+            continue
+        for n in mat.node_tree.nodes:
+            if n.type != 'GROUP':
+                continue
+            for sock_name in ('Toggle Lightmap AO', 'Use Lightmap AO', 'Use Lightmap'):
+                inp = n.inputs.get(sock_name)
+                if inp is not None:
+                    try:
+                        if isinstance(inp.default_value, bool) or type(inp) is bpy.types.NodeSocketBool:
+                            inp.default_value = False
+                        else:
+                            inp.default_value = 0.0
+                    except Exception:
+                        pass
+
+
 class GenshinAvatarTextureImporter(GenshinTextureImporter):
     def __init__(self, material_names: ShaderMaterialNames):
         super().__init__(GameType.GENSHIN_IMPACT, TextureImporterType.AVATAR)
@@ -2312,6 +2343,7 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
             for mat in bpy.data.materials:
                 if mat.use_nodes and not any(k in mat.name.lower() for k in ['outlines', 'outline', 'face', 'pupil', 'brow', 'eye']):
                     sync_material_category_textures(mat)
+            _disable_missing_eye_lightmap_ao()
             return
 
         for name, folder, files in os.walk(directory):
@@ -2371,7 +2403,8 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
 
             for f_name in files:
                 f_lower = f_name.lower()
-                if ('pupil' in f_lower or 'pupila' in f_lower) and 'diffuse' in f_lower and f_lower.endswith(('.png', '.tga', '.dds')):
+                if ('pupil' in f_lower or 'pupila' in f_lower or 'eyepupil' in f_lower) and 'diffuse' in f_lower and f_lower.endswith(('.png', '.tga', '.dds', '.jpg')):
+                    matched_numbered = False
                     for k in ['01', '02', '03', '04', '1', '2', '3', '4']:
                         k_num = str(int(k))
                         k_0num = f'{int(k):02d}'
@@ -2385,9 +2418,18 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
                                 img_obj.colorspace_settings.name = 'sRGB'
                                 pupil_diffuse_images[k_0num] = img_obj
                                 pupil_diffuse_images[k_num] = img_obj
+                            matched_numbered = True
                             break
+                    if not matched_numbered and '01' not in pupil_diffuse_images:
+                        img_p = os.path.normpath(os.path.join(name, f_name))
+                        img_obj = load_or_get_image(img_p, f_name)
+                        if img_obj:
+                            img_obj.alpha_mode = 'CHANNEL_PACKED'
+                            img_obj.colorspace_settings.name = 'sRGB'
+                            pupil_diffuse_images['01'] = img_obj
+                            pupil_diffuse_images['1'] = img_obj
 
-            has_multiple_pupil_diffuse = len(pupil_diffuse_images) > 1
+            has_multiple_pupil_diffuse = len(set(pupil_diffuse_images.values())) > 1
             is_milastra_scene = any(m.name.startswith('Beyd_Avatar_') for m in bpy.data.materials)
             has_new_pupil_setup = has_multiple_pupil_diffuse or is_sandrone or any('new pupil' in m.name.lower() or m.name in DURIN_EYE_MATERIAL_NAMES for m in bpy.data.materials)
             if is_milastra_scene:
@@ -2420,8 +2462,9 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
                                     bpy.data.materials.get('HoYoverse - New Pupil')
                     if new_pupil_mat:
                         target_pupil_mats = [new_pupil_mat]
-                for target_pupil_mat in target_pupil_mats:
-                    self.set_new_pupil_material_textures(target_pupil_mat, pupil_diffuse_images, pupil_ramp_img, None)
+                if pupil_diffuse_images or pupil_ramp_img:
+                    for target_pupil_mat in target_pupil_mats:
+                        self.set_new_pupil_material_textures(target_pupil_mat, pupil_diffuse_images, pupil_ramp_img, None)
                 if target_pupil_mats:
                     primary_pupil_mat = target_pupil_mats[0]
                     for obj in bpy.data.objects:
@@ -2762,6 +2805,7 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
         for mat in bpy.data.materials:
             if mat.use_nodes and not any(k in mat.name.lower() for k in ['outlines', 'outline', 'face', 'pupil', 'brow', 'eye']):
                 sync_material_category_textures(mat)
+        _disable_missing_eye_lightmap_ao()
 
         if is_equip:
             white_ramp = get_or_create_white_texture("White_Shadow_Ramp")
@@ -3118,6 +3162,7 @@ class GenshinNPCTextureImporter(GenshinTextureImporter):
                 for n in mat.node_tree.nodes:
                     if n.type == 'GROUP' and 'Toggle Lightmap AO' in n.inputs:
                         n.inputs['Toggle Lightmap AO'].default_value = False
+        _disable_missing_eye_lightmap_ao()
 
 
 class GenshinMonsterTextureImporter(GenshinTextureImporter):
@@ -3642,13 +3687,17 @@ class HonkaiStarRailAvatarTextureImporter(HonkaiStarRailTextureImporter):
                 j_clean = clean_key(j_key)
                 if target_part in j_clean:
                     return tex_dict
+            # Never cross-match a known body part (e.g. Weapon) to an unrelated part's JSON
+            # (e.g. Face) via generic tokens like '00'; let Priority 2/3 resolve its textures.
+            return None
 
-        # 3. Token similarity
-        m_tokens = set(re.split(r'[^a-zA-Z0-9]+', m_clean + " " + orig_clean)) - {'', 'mat', 'mihoyo', 'hoyoverse', 'star', 'rail'}
+        # 3. Token similarity (exclude pure numeric tokens like '00'/'01' to avoid false matches)
+        _stop = {'', 'mat', 'mihoyo', 'hoyoverse', 'star', 'rail'}
+        m_tokens = {t for t in re.split(r'[^a-zA-Z0-9]+', m_clean + " " + orig_clean) if t not in _stop and not t.isdigit()}
         best_match = None
         best_score = 0
         for j_key, tex_dict in json_map.items():
-            j_tokens = set(re.split(r'[^a-zA-Z0-9]+', clean_key(j_key))) - {'', 'mat', 'mihoyo', 'hoyoverse', 'star', 'rail'}
+            j_tokens = {t for t in re.split(r'[^a-zA-Z0-9]+', clean_key(j_key)) if t not in _stop and not t.isdigit()}
             score = len(m_tokens.intersection(j_tokens))
             if score > best_score:
                 best_score = score

@@ -19,7 +19,43 @@ from setup_wizard.import_order import (
 )
 from setup_wizard.texture_import_setup.texture_importer_types import GenshinTextureImporter, TextureImporterFactory, TextureImporterType
 from setup_wizard.utils.texture_utils import fix_missing_textures, load_or_get_image, scan_directory_for_textures
-from setup_wizard.utils.zzz_material_json import texture_environments
+from setup_wizard.utils.zzz_material_json import load_zzz_material_jsons, texture_environments
+
+
+def _should_invert_wuwa_rgid(face_id_image):
+    """Return True when the WuWa Face ID texture has Red > 0.55 on the majority
+    of the face while inverted Alpha does not (e.g. Aemeath), meaning body RGID
+    should be inverted so body shading matches the face.
+    """
+    if face_id_image is None:
+        return False
+    try:
+        w, h = face_id_image.size
+    except Exception:
+        return False
+    total_px = w * h
+    if total_px <= 0:
+        return False
+    try:
+        px = face_id_image.pixels[:]
+    except Exception:
+        return False
+    step = max(1, total_px // 2048)
+    r_shadow = 0
+    a_shadow = 0
+    samples = 0
+    for i in range(0, total_px, step):
+        o = i * 4
+        if px[o] > 0.55:
+            r_shadow += 1
+        if (1.0 - px[o + 3]) > 0.55:
+            a_shadow += 1
+        samples += 1
+    if samples == 0:
+        return False
+    r_ratio = r_shadow / samples
+    a_ratio = a_shadow / samples
+    return r_ratio > 0.5 and a_ratio < r_ratio
 
 
 class GameTextureImporter(ABC):
@@ -193,6 +229,17 @@ class GenshinImpactTextureImporterFacade(GameTextureImporter):
                     elif n.type == 'GROUP' and 'Use Shadow Ramp' in n.inputs:
                         n.inputs['Use Shadow Ramp'].default_value = 0.0
 
+        try:
+            from setup_wizard.character_custom_setups import run_character_setup_stage
+            run_character_setup_stage(
+                "after_materials",
+                context=self.context,
+                game_type=GameType.GENSHIN_IMPACT.name,
+                char_dir=directory,
+            )
+        except Exception as exc_cs:
+            print(f"[GI TEXTURES] Notice in character custom setup (after_materials): {exc_cs}")
+
         self.blender_operator.report({'INFO'}, 'Imported textures')
         if cache_enabled and directory:
             cache_using_cache_key(get_cache(cache_enabled), CHARACTER_MODEL_FOLDER_FILE_PATH, directory)
@@ -247,6 +294,17 @@ class HonkaiStarRailTextureImporterFacade(GameTextureImporter):
         texture_importer_type = TextureImporterType.HSR_AVATAR
         texture_importer: GenshinTextureImporter = TextureImporterFactory.create(texture_importer_type, GameType.HONKAI_STAR_RAIL)
         texture_importer.import_textures(directory)
+
+        try:
+            from setup_wizard.character_custom_setups import run_character_setup_stage
+            run_character_setup_stage(
+                "after_materials",
+                context=self.context,
+                game_type=GameType.HONKAI_STAR_RAIL.name,
+                char_dir=directory,
+            )
+        except Exception as exc_cs:
+            print(f"[HSR TEXTURES] Notice in character custom setup (after_materials): {exc_cs}")
 
         self.blender_operator.report({'INFO'}, 'Imported textures')
         if cache_enabled and directory:
@@ -609,19 +667,6 @@ class ZenlessZoneZeroTextureImporterFacade(GameTextureImporter):
         return best
 
     def _build_zzz_json_texture_map(self, folder):
-        candidates_dirs = [folder]
-        if os.path.isdir(folder):
-            for entry in sorted(os.listdir(folder), key=str.casefold):
-                full_entry = os.path.join(folder, entry)
-                if os.path.isdir(full_entry) and entry.lower() in ("materials", "material"):
-                    candidates_dirs.append(full_entry)
-
-        materials_dir = None
-        for d in candidates_dirs:
-            if os.path.isdir(d) and any(f.lower().endswith(".json") and not f.startswith("._") and not f.startswith(".") for f in os.listdir(d)):
-                materials_dir = d
-                break
-
         # Find texture directory (case-insensitive for Linux)
         tex_dir = folder
         if os.path.isdir(folder):
@@ -632,7 +677,8 @@ class ZenlessZoneZeroTextureImporterFacade(GameTextureImporter):
                         tex_dir = sub
                         break
 
-        if not materials_dir or not os.path.isdir(tex_dir):
+        mat_jsons = load_zzz_material_jsons(folder)
+        if not mat_jsons or not os.path.isdir(tex_dir):
             return {}, tex_dir
 
         image_files = [os.path.basename(path) for path in scan_directory_for_textures(folder)[0].values()]
@@ -655,18 +701,8 @@ class ZenlessZoneZeroTextureImporterFacade(GameTextureImporter):
             return None
 
         mat_map = {}
-        for jf in sorted(os.listdir(materials_dir), key=str.casefold):
-            if not jf.lower().endswith(".json") or jf.startswith("._") or jf.startswith("."):
-                continue
-            jpath = os.path.join(materials_dir, jf)
-            try:
-                with open(jpath, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-            except Exception:
-                continue
-                
+        for mat_key, data in mat_jsons.items():
             tex_envs = texture_environments(data) or {}
-            mat_key = os.path.splitext(jf)[0].lower()
             
             extracted = {}
             slot_mappings = {
@@ -1969,6 +2005,7 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
         has_het_any = False
         has_id_any = False
         has_rgid_any = False
+        should_invert_rgid = False
 
         # Process each WW - * material in the scene
         for mat in bpy.data.materials:
@@ -2116,6 +2153,9 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
                         has_id_any = True
                         print(f"[WUWA TEXTURES] Fallback: Assigned Face Diffuse ({face_diff_node.image.name}) to {mask_id_node.name} on {mat.name}")
 
+                if mask_id_node and mask_id_node.image and _should_invert_wuwa_rgid(mask_id_node.image):
+                    should_invert_rgid = True
+
             # Fallback for FTM texture: If no FTM image was assigned, use Diffuse (D) image as fallback
             ftm_node = (
                 mat.node_tree.nodes.get("FTM")
@@ -2197,35 +2237,203 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
                     main_shader.inputs["Use Emission"].default_value = use_emiss
 
             # 4. Alpha Transparency (Only for materials with alpha, touming, transparency, fur, flur in name)
-            is_alpha = any(
+            # Note: Do NOT trigger is_fur from JSON Fur_Tex / UseFurry alone because non-fur
+            # materials (e.g. Cloth) inherit those shader parameters from the same UE master material.
+            is_fur = (not mat.get("ww_is_fur_base")) and any(
                 k in orig_name.lower() or k in base_part.lower() or k in mat.name.lower()
-                for k in ["alpha", "touming", "transparency", "fur", "flur"]
+                for k in ["fur", "flur"]
+            )
+            is_alpha = is_fur or any(
+                k in orig_name.lower() or k in base_part.lower() or k in mat.name.lower()
+                for k in ["alpha", "touming", "transparency"]
             )
             if is_alpha:
                 mat["ww_is_alpha_material"] = True
+                alpha_node = None
                 for node in mat.node_tree.nodes:
                     if (node.type == 'GROUP' and node.node_tree and "alpha transparency" in node.node_tree.name.lower()) or "alpha transparency" in node.name.lower():
                         node.mute = False
-                if hasattr(mat, "surface_render_method"):
-                    try:
-                        mat.surface_render_method = 'BLENDED'
-                    except Exception:
-                        pass
-                if hasattr(mat, "blend_method"):
-                    try:
-                        mat.blend_method = 'BLEND'
-                    except Exception:
-                        pass
-                if hasattr(mat, "shadow_method"):
-                    try:
-                        mat.shadow_method = 'HASHED'
-                    except Exception:
-                        pass
-                if hasattr(mat, "use_transparency_overlap"):
-                    try:
-                        mat.use_transparency_overlap = False
-                    except Exception:
-                        pass
+                        alpha_node = node
+                if is_fur:
+                    # Alpha-masked fur cards must not receive solid extruded outline shells,
+                    # and must use DITHERED (Alpha Hashed) so overlapping fur cards sort cleanly.
+                    mat["ww_no_outline"] = True
+                    mat["ww_keep_dithered"] = True
+                    if hasattr(mat, "surface_render_method"):
+                        try:
+                            mat.surface_render_method = 'DITHERED'
+                        except Exception:
+                            pass
+                    if hasattr(mat, "blend_method"):
+                        try:
+                            mat.blend_method = 'HASHED'
+                        except Exception:
+                            pass
+                    if hasattr(mat, "shadow_method"):
+                        try:
+                            mat.shadow_method = 'HASHED'
+                        except Exception:
+                            pass
+                    for node in mat.node_tree.nodes:
+                        if node.type == 'GROUP' and (
+                            (node.node_tree and "texture converter" in node.node_tree.name.lower())
+                            or "texture converter" in node.name.lower()
+                        ):
+                            sock = node.inputs.get("RGID Threshold")
+                            if sock is not None:
+                                sock.default_value = 0.5
+                    # Wire UV2 -> Fur Mask (from JSON Fur_Tex or T_Fur*_M fallback) -> Alpha Transparency.FTM
+                    if alpha_node is not None:
+                        fur_img = None
+                        fur_stem = (mat_json_info.get("fur_tex") or "").strip()
+                        fur_candidates = []
+                        if fur_stem:
+                            fur_candidates.append(fur_stem.lower())
+                        for root_f, _, files_f in os.walk(folder):
+                            if "__MACOSX" in root_f:
+                                continue
+                            for fn in files_f:
+                                if fn.startswith(".") or not fn.lower().endswith((".png", ".tga", ".dds", ".jpg", ".jpeg")):
+                                    continue
+                                fn_stem = os.path.splitext(fn)[0].lower()
+                                if fur_stem and fn_stem == fur_stem.lower():
+                                    fur_img = load_image_safely(os.path.join(root_f, fn), "_M")
+                                    break
+                            if fur_img is not None:
+                                break
+                        if fur_img is None:
+                            for root_f, _, files_f in os.walk(folder):
+                                if "__MACOSX" in root_f:
+                                    continue
+                                for fn in sorted(files_f):
+                                    if fn.startswith(".") or not fn.lower().endswith((".png", ".tga", ".dds")):
+                                        continue
+                                    fn_low = fn.lower()
+                                    if "fur" in fn_low and "_m." in fn_low and "height" not in fn_low:
+                                        fur_img = load_image_safely(os.path.join(root_f, fn), "_M")
+                                        break
+                                if fur_img is not None:
+                                    break
+                        if fur_img is not None:
+                            try:
+                                fur_img.colorspace_settings.name = 'Non-Color'
+                                fur_img.alpha_mode = 'STRAIGHT'
+                            except Exception:
+                                pass
+                            nt = mat.node_tree
+                            uv_node = nt.nodes.get("WuWa Fur UV2") or nt.nodes.get("Denia Fur UV2")
+                            if uv_node is None:
+                                uv_node = nt.nodes.new("ShaderNodeUVMap")
+                                uv_node.name = "WuWa Fur UV2"
+                                uv_node.location = (1213.0, 330.0)
+                            uv_node.uv_map = "UV2"
+
+                            tex_node = nt.nodes.get("WuWa Fur Mask") or nt.nodes.get("Denia Fur Mask")
+                            if tex_node is None:
+                                tex_node = nt.nodes.new("ShaderNodeTexImage")
+                                tex_node.name = "WuWa Fur Mask"
+                                tex_node.location = (1468.0, 440.0)
+                            tex_node.image = fur_img
+
+                            nt.links.new(uv_node.outputs["UV"], tex_node.inputs["Vector"])
+                            ftm_in = alpha_node.inputs.get("FTM")
+                            if ftm_in is not None:
+                                for link in list(ftm_in.links):
+                                    nt.links.remove(link)
+                                nt.links.new(tex_node.outputs["Color"], ftm_in)
+                            # Remove legacy VertexColor nodes if rebuilding
+                            for old_n_name in ("WuWa Fur VertexAlpha", "WuWa Fur SolidMask", "WuWa Fur AlphaCombine"):
+                                old_n = nt.nodes.get(old_n_name)
+                                if old_n is not None:
+                                    nt.nodes.remove(old_n)
+
+                            # Split solid base-shell polygons (COL0.Alpha >= 0.05, used by WuWa Fur
+                            # materials with UseVertexAMask=1 like Lucielle's ears/tail core) into an
+                            # opaque companion slot so they never depend on shader VertexColor evaluation
+                            # across Geometry Nodes / Material Preview / Blender versions.
+                            solid_mat = None
+                            for obj_m in bpy.data.objects:
+                                if obj_m.type != 'MESH' or not obj_m.data or not obj_m.data.polygons:
+                                    continue
+                                mat_indices = [
+                                    idx for idx, m_slot in enumerate(obj_m.data.materials)
+                                    if m_slot == mat
+                                ]
+                                if not mat_indices:
+                                    continue
+                                col_attr = (
+                                    obj_m.data.color_attributes.get("COL0")
+                                    or (obj_m.data.color_attributes[0] if len(obj_m.data.color_attributes) > 0 else None)
+                                )
+                                if not col_attr:
+                                    continue
+                                solid_polys = []
+                                card_polys = 0
+                                for poly in obj_m.data.polygons:
+                                    if poly.material_index not in mat_indices:
+                                        continue
+                                    if col_attr.domain == 'CORNER':
+                                        avg_a = sum(col_attr.data[li].color[3] for li in poly.loop_indices) / max(1, len(poly.loop_indices))
+                                    else:
+                                        avg_a = sum(col_attr.data[vi].color[3] for vi in poly.vertices) / max(1, len(poly.vertices))
+                                    if avg_a >= 0.05:
+                                        solid_polys.append(poly)
+                                    else:
+                                        card_polys += 1
+                                if solid_polys and card_polys > 0:
+                                    if solid_mat is None:
+                                        solid_name = f"{mat.name} Base"
+                                        solid_mat = bpy.data.materials.get(solid_name)
+                                        if solid_mat is None:
+                                            solid_mat = mat.copy()
+                                            solid_mat.name = solid_name
+                                        solid_mat["ww_is_fur_base"] = True
+                                        solid_mat["ww_is_alpha_material"] = False
+                                        solid_mat["ww_no_outline"] = True
+                                        solid_mat["ww_keep_dithered"] = True
+                                        if solid_mat.node_tree:
+                                            snt = solid_mat.node_tree
+                                            for sn in list(snt.nodes):
+                                                if (sn.type == 'GROUP' and sn.node_tree and "alpha transparency" in sn.node_tree.name.lower()) or "alpha transparency" in sn.name.lower():
+                                                    bsdf_in = sn.inputs.get("BSDF")
+                                                    out_sock = sn.outputs[0] if sn.outputs else None
+                                                    if bsdf_in and bsdf_in.links and out_sock and out_sock.links:
+                                                        src_sock = bsdf_in.links[0].from_socket
+                                                        for out_link in list(out_sock.links):
+                                                            dst_sock = out_link.to_socket
+                                                            snt.links.remove(out_link)
+                                                            snt.links.new(src_sock, dst_sock)
+                                                    sn.mute = True
+                                    if solid_mat.name in [m_s.name for m_s in obj_m.data.materials if m_s]:
+                                        solid_idx = next(i for i, m_s in enumerate(obj_m.data.materials) if m_s == solid_mat)
+                                    else:
+                                        obj_m.data.materials.append(solid_mat)
+                                        solid_idx = len(obj_m.data.materials) - 1
+                                    for poly in solid_polys:
+                                        poly.material_index = solid_idx
+                                    print(f"[WUWA FUR] Split {len(solid_polys)} solid base polys -> '{solid_mat.name}' ({card_polys} fur-card polys remain on '{mat.name}')")
+                            print(f"[WUWA FUR] Wired UV2 -> '{fur_img.name}' -> Alpha Transparency.FTM on '{mat.name}'")
+                else:
+                    if hasattr(mat, "surface_render_method"):
+                        try:
+                            mat.surface_render_method = 'BLENDED'
+                        except Exception:
+                            pass
+                    if hasattr(mat, "blend_method"):
+                        try:
+                            mat.blend_method = 'BLEND'
+                        except Exception:
+                            pass
+                    if hasattr(mat, "shadow_method"):
+                        try:
+                            mat.shadow_method = 'HASHED'
+                        except Exception:
+                            pass
+                    if hasattr(mat, "use_transparency_overlap"):
+                        try:
+                            mat.use_transparency_overlap = False
+                        except Exception:
+                            pass
 
         # If HET texture was found, enable See Through node groups
         if has_het_any:
@@ -2244,6 +2452,16 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
                     inp.outputs["Use ID Color"].default_value = 1.0
                 if has_rgid_any and "Use New Shading" in inp.outputs:
                     inp.outputs["Use New Shading"].default_value = 1.0
+
+        # Invert RGID on body/main materials when Face ID requires it so body shadows match the face
+        if should_invert_rgid:
+            for mat in bpy.data.materials:
+                if not mat.node_tree:
+                    continue
+                for n in mat.node_tree.nodes:
+                    if n.type == 'GROUP' and n.inputs.get("Invert RGID") is not None:
+                        n.inputs["Invert RGID"].default_value = True
+                        print(f"[WUWA TEXTURES] Set 'Invert RGID' = True on {mat.name}.{n.name}")
 
         # Setup WuWa Outlines Materials and LD Textures
         base_outline_mat = bpy.data.materials.get("WW - Outlines")

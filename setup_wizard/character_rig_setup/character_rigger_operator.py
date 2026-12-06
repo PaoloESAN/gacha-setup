@@ -167,21 +167,120 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                 self.invoke_next_step()
                 return {'FINISHED'}
 
+        # Snapshot pre-rigging scene state so a failed rig can cleanly fall back to Disable Rigging
+        pre_objects = set(bpy.data.objects)
+        pre_collections = set(bpy.data.collections)
+        pre_armatures = [o for o in pre_objects if o.type == 'ARMATURE']
+        pre_arm_mods = {}
+        for o in pre_objects:
+            if o.type == 'MESH':
+                mods = [(m.name, m.object) for m in o.modifiers if m.type == 'ARMATURE' and m.object]
+                if mods:
+                    pre_arm_mods[o] = mods
+
         try:
             try:
                 rigify_character_service = RigifyCharacterService(self.game_type, self, context)
                 rigify_character_service.rig_character()
             except Exception as ex:
-                if self.game_type == GameType.ZENLESS_ZONE_ZERO.name:
-                    print(f"[ZZZ Rigging Notice] Rigging skipped or encountered non-fatal issue: {ex}")
-                    self.report({'WARNING'}, f'ZZZ Rigging notice: {ex}')
-                else:
-                    raise
-            # A failed rig must stop the chain; later steps cannot repair it.
+                import traceback
+                traceback.print_exc()
+                print(
+                    f"[SETUP WIZARD] Rigging failed ({self.game_type}): {ex}. "
+                    "Falling back to Disable Rigging and continuing setup."
+                )
+                self._recover_from_failed_rig(
+                    context, pre_objects, pre_collections, pre_armatures, pre_arm_mods
+                )
+                if props is not None and hasattr(props, "disable_rigging"):
+                    try:
+                        props.disable_rigging = True
+                    except Exception:
+                        pass
+                self.report(
+                    {'WARNING'},
+                    f'Rigging failed ({ex}). Disable Rigging enabled automatically; continuing setup.'
+                )
             self.invoke_next_step()
         finally:
             super().clear_custom_properties()
         return {'FINISHED'}
+
+    @staticmethod
+    def _recover_from_failed_rig(context, pre_objects, pre_collections, pre_armatures, pre_arm_mods):
+        """Safely restore OBJECT mode, clean up partial rig artifacts, and rebind meshes to original armature."""
+        try:
+            if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+                bpy.ops.object.mode_set(mode='OBJECT')
+        except Exception:
+            pass
+
+        surviving_orig_arms = []
+        for arm in pre_armatures:
+            try:
+                if arm and arm.name in bpy.data.objects:
+                    surviving_orig_arms.append(arm)
+            except ReferenceError:
+                pass
+
+        if surviving_orig_arms:
+            # Remove newly created half-built rig objects (metarig, RIG-*, WGT-*, etc.)
+            for obj in list(bpy.data.objects):
+                if obj in pre_objects:
+                    continue
+                name_low = obj.name.lower()
+                if (
+                    obj.type == 'ARMATURE'
+                    or name_low.startswith(('metarig', 'rig-', 'wgt-', 'wgts'))
+                    or 'rigify' in name_low
+                ):
+                    try:
+                        bpy.data.objects.remove(obj, do_unlink=True)
+                    except Exception:
+                        pass
+
+            # Remove newly created empty widget collections
+            for coll in list(bpy.data.collections):
+                if coll in pre_collections:
+                    continue
+                if coll.name.lower().startswith('wgt') and len(coll.objects) == 0:
+                    try:
+                        bpy.data.collections.remove(coll)
+                    except Exception:
+                        pass
+
+            # Unhide surviving original armatures
+            for arm in surviving_orig_arms:
+                try:
+                    arm.hide_viewport = False
+                    if arm.name in context.view_layer.objects:
+                        arm.hide_set(False)
+                except Exception:
+                    pass
+
+            # Restore mesh Armature modifiers if broken/cleared during failed rig
+            for mesh_obj, mods in pre_arm_mods.items():
+                try:
+                    if not mesh_obj or mesh_obj.name not in bpy.data.objects:
+                        continue
+                except ReferenceError:
+                    continue
+                for mod_name, orig_arm in mods:
+                    try:
+                        if not orig_arm or orig_arm.name not in bpy.data.objects:
+                            continue
+                    except ReferenceError:
+                        continue
+                    mod = mesh_obj.modifiers.get(mod_name)
+                    if mod is None:
+                        mod = next((m for m in mesh_obj.modifiers if m.type == 'ARMATURE'), None)
+                    if mod is not None and mod.object is None:
+                        mod.object = orig_arm
+
+            try:
+                context.view_layer.objects.active = surviving_orig_arms[0]
+            except Exception:
+                pass
 
     def invoke_next_step(self):
         if self.next_step_idx:

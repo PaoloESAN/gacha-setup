@@ -98,38 +98,72 @@ def ensure_output(tree, scene):
     return out.inputs.get('Image') or next((s for s in out.inputs if s.type == 'RGBA'), None)
 
 
+def _group_input_image(tree):
+    for n in tree.nodes:
+        if n.type == 'GROUP_INPUT':
+            sock = n.outputs.get('Image') or next((s for s in n.outputs if s.type == 'RGBA'), None)
+            if sock is not None:
+                return sock
+    return None
+
+
 def insert_effect(tree, scene, rl, node, old_output=None, old_input=None):
     """Replace a legacy effect or insert before existing grading; never loop on rerun."""
     links = tree.links
+    rl_image = rl.outputs.get('Image') or next((s for s in rl.outputs if s.type == 'RGBA'), None)
+    gi_image = _group_input_image(tree)
+    # Prefer Render Layers when it already drives downstream nodes; otherwise preserve
+    # Blender 5.x compositing_node_group chains rooted at Group Input.
+    if rl_image is not None and any(l.to_node != node for l in rl_image.links):
+        active_source = rl_image
+    elif gi_image is not None and any(l.to_node != node for l in gi_image.links):
+        active_source = gi_image
+    else:
+        active_source = rl_image or gi_image
+
     if old_output is not None:
         consumers = [l.to_socket for l in list(old_output.links)]
-        source = old_input.links[0].from_socket if old_input is not None and old_input.is_linked else rl.outputs['Image']
-        links.new(source, node.inputs['Image'])
+        source = old_input.links[0].from_socket if old_input is not None and old_input.is_linked else active_source
+        if source is not None:
+            links.new(source, node.inputs['Image'])
         for dest in consumers:
             links.new(node.outputs['Image'], dest)
     elif not node.inputs['Image'].is_linked:
-        consumers = [l.to_socket for l in list(rl.outputs['Image'].links) if l.to_node != node]
-        links.new(rl.outputs['Image'], node.inputs['Image'])
-        for dest in consumers:
-            links.new(node.outputs['Image'], dest)
+        if active_source is not None:
+            consumers = [l.to_socket for l in list(active_source.links) if l.to_node != node]
+            links.new(active_source, node.inputs['Image'])
+            for dest in consumers:
+                links.new(node.outputs['Image'], dest)
+    elif not node.outputs['Image'].is_linked and active_source is not None:
+        consumers = [l.to_socket for l in list(active_source.links) if l.to_node != node]
+        if consumers:
+            links.new(active_source, node.inputs['Image'])
+            for dest in consumers:
+                links.new(node.outputs['Image'], dest)
     output = ensure_output(tree, scene)
     if output is not None and not output.is_linked:
         links.new(node.outputs['Image'], output)
     # Lay out the utility chain without stacking the groups on top of each other.
     visited = set()
+    layout_source = (
+        gi_image
+        if gi_image is not None and any(l.to_node.get('csw_effect') for l in gi_image.links)
+        else rl_image
+    )
 
     def arrange(effect, x):
         if effect in visited:
             return
         visited.add(effect)
-        effect.location = (x, rl.location.y)
+        effect.location = (x, layout_source.node.location.y)
         for link in effect.outputs['Image'].links:
             if link.to_node.get('csw_effect'):
                 arrange(link.to_node, x + 260)
 
-    for link in rl.outputs['Image'].links:
-        if link.to_node.get('csw_effect'):
-            arrange(link.to_node, rl.location.x + 260)
+    if layout_source is not None:
+        for link in layout_source.links:
+            if link.to_node.get('csw_effect'):
+                arrange(link.to_node, layout_source.node.location.x + 260)
     # Linked image/pass sockets stay available but don't clutter the controls.
     for s in node.inputs:
         if s.is_linked:

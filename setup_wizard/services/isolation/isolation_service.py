@@ -284,7 +284,7 @@ def launch_job(
         "log_handle": log_handle,
         "originating_scene_name": context.scene.name,
         "game_type": game_type or job.get("game_type", ""),
-        "is_archive": bool(archive_file),
+        "is_archive": bool(archive_file) or bool(job.get("is_archive", False)),
         "character_directory": character_dir,
     }
 
@@ -372,22 +372,41 @@ def _poll_job():
             else:
                 scene.gacha_setup_status = "Setup completed successfully."
 
-            # Only pack textures if character was imported from an archive (.zip/.7z)
-            if _ACTIVE_JOB.get("is_archive", False):
-                for img in bpy.data.images:
-                    if img.source in ('FILE', 'SEQUENCE') and not getattr(img, 'packed_file', None):
-                        try:
-                            img.pack()
-                        except Exception:
-                            pass
+            # Pack textures if imported from an archive (.zip/.7z) OR if any image still
+            # references a file inside job_dir before we delete job_dir.
+            norm_job_dir = os.path.normcase(os.path.abspath(job_dir))
+            is_arch = bool(_ACTIVE_JOB.get("is_archive", False))
+            unpacked_in_job_dir = []
+            for img in bpy.data.images:
+                if img.source not in ('FILE', 'SEQUENCE') or getattr(img, 'packed_file', None):
+                    continue
+                fp = bpy.path.abspath(getattr(img, 'filepath', '') or '')
+                in_job_dir = bool(fp) and os.path.normcase(os.path.abspath(fp)).startswith(norm_job_dir + os.sep)
+                if is_arch or in_job_dir:
+                    try:
+                        if fp and os.path.isfile(fp) and not img.has_data:
+                            img.reload()
+                        img.pack()
+                    except Exception as e_pack:
+                        print(f"[GACHA SETUP] Notice packing '{img.name}': {e_pack}")
+                    if in_job_dir and not getattr(img, 'packed_file', None):
+                        unpacked_in_job_dir.append(img.name)
 
-            # Automatically clean up temporary blend file and directory if enabled
+            # Automatically clean up temporary blend file and directory if enabled,
+            # but never delete job_dir while unpacked images still depend on it.
             if should_auto_cleanup():
-                try:
-                    shutil.rmtree(job_dir, ignore_errors=True)
-                    print(f"[GACHA SETUP] Cleaned up temporary files: {job_dir}")
-                except Exception as del_err:
-                    print(f"[GACHA SETUP] Cleanup notice: {del_err}")
+                if unpacked_in_job_dir:
+                    print(
+                        f"[GACHA SETUP] Keeping temporary directory '{job_dir}' because "
+                        f"{len(unpacked_in_job_dir)} image(s) could not be packed: "
+                        f"{', '.join(unpacked_in_job_dir[:5])}"
+                    )
+                else:
+                    try:
+                        shutil.rmtree(job_dir, ignore_errors=True)
+                        print(f"[GACHA SETUP] Cleaned up temporary files: {job_dir}")
+                    except Exception as del_err:
+                        print(f"[GACHA SETUP] Cleanup notice: {del_err}")
         except Exception as exc:
             scene.gacha_setup_status = f"Error appending character: {exc}"
             print(f"[GACHA SETUP] Error in append_result:\n{traceback.format_exc()}")

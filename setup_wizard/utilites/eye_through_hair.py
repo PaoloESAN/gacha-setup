@@ -421,11 +421,51 @@ def _collect_selected_face_rays(objs: List[bpy.types.Object]) -> List[Tuple[Vect
     return rays
 
 
-def _collect_paired_outline_materials(obj: bpy.types.Object, hair_mats: Set[bpy.types.Material]) -> List[bpy.types.Material]:
-    """Find outline materials paired with hair_mats in Geometry Nodes Outlines modifiers."""
+def _is_outline_material_shared_with_non_hair(
+    ol_mat: bpy.types.Material,
+    hair_objs: Set[bpy.types.Object],
+) -> bool:
+    """Return True if ol_mat is referenced by any Outlines modifier on a non-hair mesh."""
+    if not ol_mat or not get_modifier_property:
+        return False
+    for o in bpy.data.objects:
+        if o.type != 'MESH' or o in hair_objs or not getattr(o, "modifiers", None):
+            continue
+        for mod in o.modifiers:
+            if getattr(mod, "type", None) != 'NODES' or not getattr(mod, "node_group", None):
+                continue
+            ng = mod.node_group
+            if "outline" not in (mod.name or "").lower() and "outline" not in (ng.name or "").lower():
+                continue
+            for item in ng.interface.items_tree:
+                if item.item_type == 'SOCKET' and item.in_out == 'INPUT' and item.socket_type == 'NodeSocketMaterial':
+                    if get_modifier_property(mod, item.identifier) == ol_mat:
+                        return True
+    return False
+
+
+def _collect_paired_outline_materials(
+    obj: bpy.types.Object,
+    hair_mats: Set[bpy.types.Material],
+    hair_objs: Optional[Set[bpy.types.Object]] = None,
+) -> List[Tuple[bpy.types.Material, bool]]:
+    """Find outline materials paired with hair_mats in Geometry Nodes Outlines modifiers.
+
+    Returns list of (material, force_no_overlap) tuples.
+    Supports both multi-slot modifiers (Genshin/HSR/ZZZ: '<Slot>' + '<Slot> Outline')
+    and single-outline-material modifiers (e.g. AKE 'Outlines' with socket '描边材质' -> 'Dots Stroke').
+    When a single outline material is shared with non-hair meshes, clones it into '<mat>_HairBlended'
+    and reassigns the hair modifier socket so non-hair outlines remain DITHERED.
+    """
     if not obj or not getattr(obj, "modifiers", None) or not hair_mats or not get_modifier_property:
         return []
-    paired: List[bpy.types.Material] = []
+    paired: List[Tuple[bpy.types.Material, bool]] = []
+    seen_names: Set[str] = set()
+    all_hair_objs = hair_objs if hair_objs is not None else {obj}
+
+    single_ol_socket_keywords = ("描边材质", "outline material", "stroke", "outline")
+    single_ol_mat_keywords = ("dots stroke", "outline", "_ol", "描边")
+
     for mod in obj.modifiers:
         if getattr(mod, "type", None) != 'NODES' or not getattr(mod, "node_group", None):
             continue
@@ -436,6 +476,8 @@ def _collect_paired_outline_materials(obj: bpy.types.Object, hair_mats: Set[bpy.
         for item in ng.interface.items_tree:
             if item.item_type == 'SOCKET' and item.in_out == 'INPUT' and item.socket_type == 'NodeSocketMaterial':
                 sockets_by_name[item.name] = item.identifier
+
+        matched_multi_slot = False
         for s_name, s_id in sockets_by_name.items():
             if s_name.lower().endswith("outline"):
                 continue
@@ -443,9 +485,34 @@ def _collect_paired_outline_materials(obj: bpy.types.Object, hair_mats: Set[bpy.
             if val in hair_mats:
                 ol_id = sockets_by_name.get(f"{s_name} Outline")
                 if ol_id:
+                    matched_multi_slot = True
                     ol_mat = get_modifier_property(mod, ol_id)
-                    if isinstance(ol_mat, bpy.types.Material) and ol_mat not in paired:
-                        paired.append(ol_mat)
+                    if isinstance(ol_mat, bpy.types.Material) and ol_mat.name not in seen_names:
+                        seen_names.add(ol_mat.name)
+                        paired.append((ol_mat, False))
+
+        # Single-outline-material modifiers (e.g. AKE 'Outlines' -> '描边材质': 'Dots Stroke')
+        if not matched_multi_slot:
+            for s_name, s_id in sockets_by_name.items():
+                val = get_modifier_property(mod, s_id)
+                if not isinstance(val, bpy.types.Material) or val in hair_mats:
+                    continue
+                s_low = (s_name or "").lower()
+                m_low = (val.name or "").lower()
+                if any(k in s_low for k in single_ol_socket_keywords) or any(k in m_low for k in single_ol_mat_keywords):
+                    target_mat = val
+                    if not target_mat.name.endswith("_HairBlended") and _is_outline_material_shared_with_non_hair(target_mat, all_hair_objs):
+                        cloned_name = f"{target_mat.name}_HairBlended"
+                        cloned = bpy.data.materials.get(cloned_name)
+                        if cloned is None:
+                            cloned = target_mat.copy()
+                            cloned.name = cloned_name
+                        if set_modifier_property:
+                            set_modifier_property(mod, s_id, cloned)
+                        target_mat = cloned
+                    if target_mat.name not in seen_names:
+                        seen_names.add(target_mat.name)
+                        paired.append((target_mat, True))
     return paired
 
 
@@ -626,10 +693,11 @@ def configure_hair_materials_blended(
             process_material(mat, is_hair_mesh_obj=True, is_outline_obj=False)
             blended_hair_mats_by_obj.setdefault(obj, set()).add(mat)
 
-    # 4. Also set paired Geometry Nodes outline materials (e.g. ZZZ Body 2 Outlines) to BLENDED
+    # 4. Also set paired Geometry Nodes outline materials (e.g. ZZZ Body 2 Outlines, AKE Dots Stroke) to BLENDED
+    hair_objs = set(blended_hair_mats_by_obj.keys())
     for obj, mats in blended_hair_mats_by_obj.items():
-        for ol_mat in _collect_paired_outline_materials(obj, mats):
-            process_material(ol_mat, is_hair_mesh_obj=False, is_outline_obj=True)
+        for ol_mat, force_no_overlap in _collect_paired_outline_materials(obj, mats, hair_objs=hair_objs):
+            process_material(ol_mat, is_hair_mesh_obj=False, is_outline_obj=True, force_no_overlap=force_no_overlap)
 
     return count
 
