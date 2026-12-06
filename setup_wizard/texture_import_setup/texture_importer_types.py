@@ -4214,6 +4214,99 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
 
         self.import_material_texture_references(directory)
 
+    @staticmethod
+    def _extract_pgr_json_floats(definition_data):
+        saved = definition_data.get('m_SavedProperties', {}) or {}
+        raw = saved.get('m_Floats', {})
+        if isinstance(raw, dict):
+            return raw
+        if isinstance(raw, list):
+            out = {}
+            for item in raw:
+                if isinstance(item, dict):
+                    k = item.get('first') or item.get('Key')
+                    if k is not None:
+                        out[k] = item.get('second', item.get('Value'))
+            return out
+        return {}
+
+    @staticmethod
+    def _is_image_alpha_uniformly_opaque(image):
+        try:
+            if not image or not image.pixels:
+                return False
+            # Fast subsampled check across alpha channel (every 64th pixel)
+            px = image.pixels[:]
+            step = max(4, (len(px) // 4 // 4096) * 4)
+            for idx in range(3, len(px), step):
+                if px[idx] < 0.98:
+                    return False
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def _enable_pgr_material_transparency(material, translucent_fac_override=None):
+        if not material or not material.node_tree:
+            return
+        alpha_mask = None
+        for node in material.node_tree.nodes:
+            if node.type == 'GROUP' and 'Enable Alpha' in node.inputs:
+                alpha_mask = node
+                node.inputs['Enable Alpha'].default_value = 1.0
+        if translucent_fac_override is not None and alpha_mask is not None and 'Fac' in alpha_mask.inputs:
+            fac_input = alpha_mask.inputs['Fac']
+            for link in list(fac_input.links):
+                material.node_tree.links.remove(link)
+            fac_input.default_value = float(translucent_fac_override)
+        if hasattr(material, 'surface_render_method'):
+            material.surface_render_method = 'BLENDED'
+        elif hasattr(material, 'blend_method'):
+            material.blend_method = 'BLEND'
+        if hasattr(material, 'use_transparency_overlap'):
+            material.use_transparency_overlap = False
+
+    def _hide_redundant_pgr_backface_pass_meshes(self, definitions):
+        """Hide Unity two-pass _Cull=1 duplicate meshes when an identical _Cull=2 twin exists."""
+        import mathutils
+        mesh_cull = {}
+        for obj in bpy.context.scene.objects:
+            if obj.type != 'MESH' or not obj.data:
+                continue
+            src = re.sub(r'\.\d{3}$', '', obj.get('pgr_source_material', ''))
+            if not src:
+                continue
+            def_path = definitions.get(src.lower())
+            if not def_path:
+                continue
+            try:
+                with open(def_path, encoding='utf-8-sig') as stream:
+                    jdata = json.load(stream)
+                floats = self._extract_pgr_json_floats(jdata)
+                cull = floats.get('_Cull')
+                bm = floats.get('_BlendMode')
+                zwrite = floats.get('_ZWrite')
+                is_trans = (bm is not None and float(bm) >= 1.0) or (zwrite == 0.0)
+                if cull in (1.0, 2.0) and is_trans:
+                    bb = [obj.matrix_world @ mathutils.Vector(c) for c in obj.bound_box]
+                    mins = (round(min(v.x for v in bb), 2), round(min(v.y for v in bb), 2), round(min(v.z for v in bb), 2))
+                    maxs = (round(max(v.x for v in bb), 2), round(max(v.y for v in bb), 2), round(max(v.z for v in bb), 2))
+                    sig = (len(obj.data.vertices), len(obj.data.polygons), mins, maxs)
+                    mesh_cull.setdefault(sig, []).append((obj, float(cull)))
+            except Exception:
+                continue
+
+        for sig, entries in mesh_cull.items():
+            if len(entries) < 2:
+                continue
+            has_front = any(c == 2.0 for _, c in entries)
+            has_back = any(c == 1.0 for _, c in entries)
+            if has_front and has_back:
+                for obj, c in entries:
+                    if c == 1.0:
+                        obj.hide_viewport = True
+                        obj.hide_render = True
+
     def import_material_texture_references(self, directory):
         """Prefer the exported material's texture references over part guesses."""
         images, definitions = {}, {}
@@ -4232,10 +4325,36 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
         materials = {slot.material for obj in bpy.context.scene.objects if obj.type == 'MESH'
                      for slot in obj.material_slots if slot.material}
         for material in materials:
+            if not material.node_tree:
+                continue
+            # Always disable transparency overlap on BLENDED PGR materials (fixes EEVEE sorting artifacts)
+            if getattr(material, 'surface_render_method', None) == 'BLENDED' and hasattr(material, 'use_transparency_overlap'):
+                material.use_transparency_overlap = False
+
             source = re.sub(r'\.\d{3}$', '', material.get('pgr_source_material', '') or material.get('_original_material_name', ''))
             definition = definitions.get(source.lower())
-            if not definition or not material.node_tree:
+            is_eye_shadow = material.node_tree.nodes.get('EyeShadow_Mix') is not None
+
+            if not definition:
+                # Fallback for eyeshadow materials without JSON: match *shade*.png directly
+                if is_eye_shadow:
+                    shade_path = images.get(source.lower())
+                    if not shade_path:
+                        for stem_key, img_path in images.items():
+                            if stem_key.endswith('shade'):
+                                shade_path = img_path
+                                break
+                    if shade_path:
+                        tex_node = material.node_tree.nodes.get(self.texture_node_names.DIFFUSE)
+                        mix_node = material.node_tree.nodes.get('EyeShadow_Mix')
+                        image = load_or_get_image(shade_path)
+                        if image and tex_node and mix_node:
+                            image.alpha_mode = 'CHANNEL_PACKED'
+                            image.colorspace_settings.name = 'sRGB'
+                            tex_node.image = image
+                            material.node_tree.links.new(tex_node.outputs['Alpha'], mix_node.inputs['Fac'])
                 continue
+
             with open(definition, encoding='utf-8-sig') as stream:
                 definition_data = json.load(stream)
                 tex_envs = definition_data.get('m_SavedProperties', {}).get('m_TexEnvs', {})
@@ -4254,7 +4373,12 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
                 if is_eye and key != '_MainTex':
                     continue
                 texture = tex_envs.get(key, {}).get('m_Texture', {})
-                path = images.get(texture.get('Name', '').lower())
+                tex_name = texture.get('Name', '') if isinstance(texture, dict) else ''
+                if key == '_MainTex' and not tex_name:
+                    # EffectCharacter shaders (e.g. Lucia Alpha04EX) store diffuse in _Effect_MainTex
+                    eff_tex = tex_envs.get('_Effect_MainTex', {}).get('m_Texture', {})
+                    tex_name = eff_tex.get('Name', '') if isinstance(eff_tex, dict) else ''
+                path = images.get(tex_name.lower())
                 node = material.node_tree.nodes.get(node_name)
                 if not path or node is None:
                     continue
@@ -4264,10 +4388,42 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
                     image.colorspace_settings.name = 'sRGB' if key == '_MainTex' else 'Non-Color'
                     node.image = image
 
+            # Wire eyeshadow alpha once texture is loaded
+            if is_eye_shadow:
+                tex_node = material.node_tree.nodes.get(self.texture_node_names.DIFFUSE)
+                mix_node = material.node_tree.nodes.get('EyeShadow_Mix')
+                if tex_node and tex_node.image and mix_node:
+                    material.node_tree.links.new(tex_node.outputs['Alpha'], mix_node.inputs['Fac'])
+                continue
+
+            # Apply JSON-driven transparency for non-Alpha-named transparent materials
+            # (e.g. Jetavie Silk, Lucia BodyEX/BodyEX02, Karenina coatings, Leia WobbleWater)
+            floats = self._extract_pgr_json_floats(definition_data)
+            bm = floats.get('_BlendMode')
+            src_b = floats.get('_SrcBlend')
+            dst_b = floats.get('_DstBlend')
+            zwrite = floats.get('_ZWrite')
+            sh_mask = floats.get('IF_MAIN_ALPHA_FOR_SHADOWMASK', 0.0)
+            is_json_transparent = (sh_mask != 1.0) and (
+                (bm is not None and float(bm) >= 1.0)
+                or (src_b == 5.0 and dst_b == 10.0)
+                or (zwrite == 0.0)
+            )
+            if is_json_transparent and not is_eye and not is_face:
+                diffuse_node = material.node_tree.nodes.get(mappings['_MainTex'])
+                fac_override = None
+                if zwrite == 0.0 and bm is None and diffuse_node and diffuse_node.image:
+                    # Custom translucent water/crystal shader (e.g. Leia WobbleWater) with opaque PNG alpha
+                    if self._is_image_alpha_uniformly_opaque(diffuse_node.image):
+                        fac_override = 0.55
+                self._enable_pgr_material_transparency(material, translucent_fac_override=fac_override)
+
             from setup_wizard.utils.pgr_chibi_face import configure_chibi_face
             diffuse = material.node_tree.nodes.get(mappings['_MainTex'])
             if diffuse is not None:
                 configure_chibi_face(material, definition_data, images, diffuse)
+
+        self._hide_redundant_pgr_backface_pass_meshes(definitions)
 
     # Fix characters with blank textures in their original material texture
     # We do this by deleting the original texture and loading the new texture
