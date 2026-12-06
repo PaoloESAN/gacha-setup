@@ -194,39 +194,64 @@ def _character_head_top_location(owner):
     return (loc.x, loc.y, loc.z + 2.0)
 
 
+def is_npr_sun(obj):
+    if obj is None or obj.type != 'LIGHT' or not obj.data or obj.data.type != 'SUN':
+        return False
+    return (
+        obj.name == 'NPR_Sun'
+        or obj.name.startswith('NPR_Sun.')
+        or bool(obj.get('is_npr_sun'))
+    )
+
+
+def is_npr_point(obj):
+    if obj is None or obj.type != 'LIGHT' or not obj.data or obj.data.type != 'POINT':
+        return False
+    return (
+        obj.name == 'NPR_PointLight'
+        or obj.name.startswith('NPR_PointLight.')
+        or bool(obj.get('is_npr_point'))
+    )
+
+
 def ensure_npr_scene_lights(context=None, owner=None):
-    """Ensure a SUN and a POINT light exist in the scene without creating extras."""
+    """Ensure dedicated NPR_Sun and NPR_PointLight objects exist in the scene,
+    even if generic Sun or Point lights were already present beforehand."""
     scene = getattr(context, 'scene', None) if context else bpy.context.scene
     if scene is None:
         return None, None
 
-    suns = [o for o in scene.objects if o.type == 'LIGHT' and o.data and o.data.type == 'SUN']
-    points = [o for o in scene.objects if o.type == 'LIGHT' and o.data and o.data.type == 'POINT']
+    npr_suns = [o for o in scene.objects if is_npr_sun(o)]
+    npr_points = [o for o in scene.objects if is_npr_point(o)]
 
-    if suns:
-        sun_obj = suns[0]
-        for s in suns:
+    if npr_suns:
+        sun_obj = npr_suns[0]
+        for s in npr_suns:
             configure_sun_properties(s.data)
+            s['is_npr_sun'] = True
     else:
         sun_data = bpy.data.lights.new(name='NPR_Sun', type='SUN')
         sun_data.energy = 1.0
         sun_data.color = (1.0, 1.0, 1.0)
         configure_sun_properties(sun_data)
         sun_obj = bpy.data.objects.new(name='NPR_Sun', object_data=sun_data)
+        sun_obj['is_npr_sun'] = True
         sun_obj.location = _character_head_top_location(owner)
         sun_obj.rotation_euler = (math.pi / 2.0, 0.0, 0.0)
         scene.collection.objects.link(sun_obj)
 
-    if points:
-        pt_obj = points[0]
-        for p in points:
+    if npr_points:
+        pt_obj = npr_points[0]
+        for p in npr_points:
             configure_point_properties(p.data)
+            p['is_npr_point'] = True
     else:
         pt_data = bpy.data.lights.new(name='NPR_PointLight', type='POINT')
         pt_data.energy = 10.0
         pt_data.color = (1.0, 1.0, 1.0)
         configure_point_properties(pt_data)
         pt_obj = bpy.data.objects.new(name='NPR_PointLight', object_data=pt_data)
+        pt_obj['is_npr_point'] = True
         sx, sy, sz = sun_obj.location
         pt_obj.location = (sx - 1.2, sy - 0.4, max(sz - 0.6, 0.8))
         scene.collection.objects.link(pt_obj)

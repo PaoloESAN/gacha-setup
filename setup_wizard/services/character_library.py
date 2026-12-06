@@ -229,8 +229,8 @@ def _ensure_character_npr_lights(entry, context, rig=None):
     scene = context.scene
     if scene is None:
         return
-    has_sun = any(o.type == 'LIGHT' and o.data and o.data.type == 'SUN' for o in scene.objects)
-    has_point = any(o.type == 'LIGHT' and o.data and o.data.type == 'POINT' for o in scene.objects)
+    has_sun = any(npr_lights.is_npr_sun(o) for o in scene.objects)
+    has_point = any(npr_lights.is_npr_point(o) for o in scene.objects)
     if has_sun and has_point:
         return
 
