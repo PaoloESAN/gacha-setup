@@ -1787,6 +1787,7 @@ def setup_lookat_eyes(armature, head_name, fwd, up, face_size, mesh_obj=None):
     bpy.ops.object.mode_set(mode='EDIT')
     eb = armature.data.edit_bones
     for nm in (MASTER, "CTRL-Eye.L", "CTRL-Eye.R", "MCH-EyeAim.L", "MCH-EyeAim.R",
+               "MCH-EyeScale.L", "MCH-EyeScale.R",
                "MCH-EyePlane.L", "MCH-EyePlane.R", "MCH-EyeSlide.L", "MCH-EyeSlide.R"):
         old = eb.get(nm)
         if old:
@@ -2052,6 +2053,38 @@ def setup_lookat_eyes(armature, head_name, fwd, up, face_size, mesh_obj=None):
             c_world = armature.matrix_world @ (e_heads[eye_name] + fwd_arm * (face_size * 0.05))
         centers[eye_name] = c_world
 
+    # Create unrolled MCH-EyeScale.L/R at each eye's exact iris surface center with the
+    # exact same axis basis as CTRL-Eye.L/R (X=horizontal, Y=depth, Z=vertical) and parent
+    # eye.L/R under it. This makes S+X, S+Z, and uniform S scale cleanly around the iris
+    # center with zero diagonal shear regardless of eye.L/R's native FBX bone roll.
+    arm_inv = armature.matrix_world.inverted()
+    bpy.ops.object.mode_set(mode='EDIT')
+    eb = armature.data.edit_bones
+    scale_mch_names = {}
+    for eye_name, ctl_name, mch_name in PAIRS:
+        side = "L" if ctl_name.endswith(".L") else "R"
+        sm_name = f"MCH-EyeScale.{side}"
+        e_eb = eb.get(eye_name)
+        c_eb = eb.get(ctl_name)
+        if not e_eb or not c_eb:
+            continue
+        c_arm = arm_inv @ centers[eye_name]
+        sm_eb = eb.new(sm_name)
+        sm_mat = c_eb.matrix.to_3x3().to_4x4()
+        sm_mat.translation = c_arm
+        sm_eb.head = c_arm
+        sm_eb.tail = c_arm + fwd_arm * blen
+        sm_eb.matrix = sm_mat
+        sm_eb.length = blen
+        sm_eb.use_deform = False
+        sm_eb.use_connect = False
+        sm_eb.parent = e_eb.parent
+        e_eb.use_connect = False
+        e_eb.parent = sm_eb
+        e_eb.inherit_scale = 'FULL'
+        scale_mch_names[eye_name] = sm_name
+    bpy.ops.object.mode_set(mode='POSE')
+
     for eye_name, ctl_name, mch_name in PAIRS:
         pbe = armature.pose.bones.get(eye_name)
         if not pbe:
@@ -2062,69 +2095,29 @@ def setup_lookat_eyes(armature, head_name, fwd, up, face_size, mesh_obj=None):
         con.subtarget = mch_name
         con.track_axis = track_axes[eye_name]
 
-        H = pbe.head.copy()
-        c_arm = armature.matrix_world.inverted() @ centers[eye_name]
-        disp = H - c_arm
+        sm_name = scale_mch_names.get(eye_name)
+        pbs = armature.pose.bones.get(sm_name) if sm_name else None
+        if pbs is not None:
+            cs_m = pbs.constraints.new('COPY_SCALE')
+            cs_m.name = "CTRL-EyeScale_Master"
+            cs_m.target = armature
+            cs_m.subtarget = MASTER
+            cs_m.target_space = 'LOCAL'
+            cs_m.owner_space = 'LOCAL'
 
-        cs_m = pbe.constraints.new('COPY_SCALE')
-        cs_m.name = "CTRL-EyeScale_Master"
-        cs_m.target = armature
-        cs_m.subtarget = MASTER
-        cs_m.target_space = 'LOCAL'
-        cs_m.owner_space = 'LOCAL'
-
-        tc_m = pbe.constraints.new('TRANSFORM')
-        tc_m.name = "CTRL-EyeScalePivot_Master"
-        tc_m.target = armature
-        tc_m.subtarget = MASTER
-        tc_m.target_space = 'LOCAL'
-        tc_m.owner_space = 'POSE'
-        tc_m.map_from = 'SCALE'
-        tc_m.map_to = 'LOCATION'
-        tc_m.use_motion_extrapolate = True
-        tc_m.mix_mode = 'ADD'
-        tc_m.map_to_x_from = 'X'
-        tc_m.map_to_y_from = 'X'
-        tc_m.map_to_z_from = 'X'
-        tc_m.from_min_x_scale = 1.0
-        tc_m.from_max_x_scale = 2.0
-        tc_m.to_min_x = 0.0
-        tc_m.to_max_x = disp.x
-        tc_m.to_min_y = 0.0
-        tc_m.to_max_y = disp.y
-        tc_m.to_min_z = 0.0
-        tc_m.to_max_z = disp.z
-
-        cs = pbe.constraints.new('COPY_SCALE')
-        cs.name = "CTRL-EyeScale"
-        cs.target = armature
-        cs.subtarget = ctl_name
-        cs.target_space = 'LOCAL'
-        cs.owner_space = 'LOCAL'
-        cs.use_offset = True
-
-        tc = pbe.constraints.new('TRANSFORM')
-        tc.name = "CTRL-EyeScalePivot"
-        tc.target = armature
-        tc.subtarget = ctl_name
-        tc.target_space = 'LOCAL'
-        tc.owner_space = 'POSE'
-        tc.map_from = 'SCALE'
-        tc.map_to = 'LOCATION'
-        tc.use_motion_extrapolate = True
-        tc.mix_mode = 'ADD'
-        tc.map_to_x_from = 'X'
-        tc.map_to_y_from = 'X'
-        tc.map_to_z_from = 'X'
-        tc.from_min_x_scale = 1.0
-        tc.from_max_x_scale = 2.0
-        tc.to_min_x = 0.0
-        tc.to_max_x = disp.x
-        tc.to_min_y = 0.0
-        tc.to_max_y = disp.y
-        tc.to_min_z = 0.0
-        tc.to_max_z = disp.z
+            cs = pbs.constraints.new('COPY_SCALE')
+            cs.name = "CTRL-EyeScale"
+            cs.target = armature
+            cs.subtarget = ctl_name
+            cs.target_space = 'LOCAL'
+            cs.owner_space = 'LOCAL'
+            cs.use_offset = True
     bpy.ops.object.mode_set(mode='OBJECT')
+
+    for sm_name in scale_mch_names.values():
+        b_sm = armature.data.bones.get(sm_name)
+        if b_sm is not None:
+            b_sm.hide = True
 
     fcoll = get_facerig_bone_collection(armature)
     if fcoll is not None:
