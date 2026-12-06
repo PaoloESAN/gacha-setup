@@ -357,6 +357,12 @@ class PunishingGrayRavenTextureImporterFacade(GameTextureImporter):
         texture_importer: GenshinTextureImporter = TextureImporterFactory.create(texture_importer_type, GameType.PUNISHING_GRAY_RAVEN)
         texture_importer.import_textures(directory)
 
+        try:
+            from setup_wizard.utils.pgr_uv1_detail import apply_pgr_uv1_detail_maps
+            apply_pgr_uv1_detail_maps(directory)
+        except Exception as ex_uv1:
+            print(f"[PGR UV1] Detail map notice: {ex_uv1}")
+
         self.blender_operator.report({'INFO'}, 'Imported textures')
         if cache_enabled and directory:
             cache_using_cache_key(get_cache(cache_enabled), CHARACTER_MODEL_FOLDER_FILE_PATH, directory)

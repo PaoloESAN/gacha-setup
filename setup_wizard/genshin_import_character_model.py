@@ -1007,6 +1007,31 @@ def _package_nte_import_into_collection(context, uemodel_path, folder, existing_
     return char_name
 
 
+def _invoke_fileselect_clear_filename(operator, context):
+    """Open the File Browser with an empty filename field (never pre-filling a saved .blend name)."""
+    raw = (getattr(operator, "filepath", "") or "").strip()
+    if raw and os.path.isdir(raw):
+        base_dir = raw
+    elif raw:
+        base_dir = os.path.dirname(raw)
+    else:
+        base_dir = (getattr(operator, "file_directory", "") or "").strip()
+        if not base_dir and bpy.data.filepath:
+            base_dir = os.path.dirname(bpy.data.filepath)
+        if not base_dir:
+            base_dir = os.path.expanduser("~")
+    if base_dir and not base_dir.endswith(("/", "\\")):
+        base_dir += os.sep
+    operator.filepath = base_dir
+    if hasattr(operator, "filename"):
+        try:
+            operator.filename = ""
+        except Exception:
+            pass
+    context.window_manager.fileselect_add(operator)
+    return {'RUNNING_MODAL'}
+
+
 class NTE_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
     """Sets Up Character for Neverness to Everness"""
 
@@ -1019,6 +1044,9 @@ class NTE_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
         options={'HIDDEN'},
         maxlen=255,
     )
+
+    def invoke(self, context, event):
+        return _invoke_fileselect_clear_filename(self, context)
 
     def draw(self, context):
         from setup_wizard.ui.unified_ui_setup_wizard_menu import draw_file_browser_setup_settings
@@ -1150,6 +1178,9 @@ class WW_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
         options={'HIDDEN'},
         maxlen=255,
     )
+
+    def invoke(self, context, event):
+        return _invoke_fileselect_clear_filename(self, context)
 
     def draw(self, context):
         from setup_wizard.ui.unified_ui_setup_wizard_menu import draw_file_browser_setup_settings
@@ -1536,6 +1567,9 @@ class AKE_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
         maxlen=255,
     )
 
+    def invoke(self, context, event):
+        return _invoke_fileselect_clear_filename(self, context)
+
     def draw(self, context):
         from setup_wizard.ui.unified_ui_setup_wizard_menu import draw_file_browser_setup_settings
         draw_file_browser_setup_settings(self.layout, context, game_type=GameType.ARKNIGHTS_ENDFIELD.name, operator=self)
@@ -1735,6 +1769,9 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
         options={"HIDDEN"},
         maxlen=255,  # Max internal buffer length, longer would be clamped.
     )
+
+    def invoke(self, context, event):
+        return _invoke_fileselect_clear_filename(self, context)
 
     def draw(self, context):
         from setup_wizard.ui.unified_ui_setup_wizard_menu import draw_file_browser_setup_settings
@@ -2287,14 +2324,20 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
             self.report({"ERROR"}, error_message)
             raise RuntimeError(error_message) from e
 
-        if self.game_type == GameType.PUNISHING_GRAY_RAVEN.name and not is_rigging_disabled(bpy.context):
-            from setup_wizard.utils.pgr_bind_pose import (
-                restore_pgr_bind_pose, bind_unskinned_pgr_faces, bind_unskinned_bianca_bands,
-            )
+        if self.game_type == GameType.PUNISHING_GRAY_RAVEN.name:
             imported = [obj for obj in bpy.data.objects if obj.name not in existing_objects]
-            restore_pgr_bind_pose(character_model_file_path, imported)
-            bind_unskinned_pgr_faces(imported)
-            bind_unskinned_bianca_bands(imported)
+            try:
+                from setup_wizard.utils.pgr_uv1_detail import restore_pgr_normalmap_uv1
+                restore_pgr_normalmap_uv1(character_model_file_path, imported)
+            except Exception as ex_uv1:
+                print(f"[PGR UV1] Notice: {ex_uv1}")
+            if not is_rigging_disabled(bpy.context):
+                from setup_wizard.utils.pgr_bind_pose import (
+                    restore_pgr_bind_pose, bind_unskinned_pgr_faces, bind_unskinned_bianca_bands,
+                )
+                restore_pgr_bind_pose(character_model_file_path, imported)
+                bind_unskinned_pgr_faces(imported)
+                bind_unskinned_bianca_bands(imported)
 
         if self.game_type == GameType.GENSHIN_IMPACT.name:
             import uuid
