@@ -3630,6 +3630,12 @@ def rig_character(
 
     from setup_wizard.character_rig_setup.pole_targets import setup_pole_targets
     setup_pole_targets(this_obj, use_arm_ik_poles, use_leg_ik_poles)
+
+    try:
+        from setup_wizard.character_custom_setups.profiles.hsr_himeko import fix_hsr_jnt_arm_parenting
+        fix_hsr_jnt_arm_parenting(this_obj)
+    except Exception as e_jnt:
+        print(f"[HSR RIG] _JNT arm coat parenting notice: {e_jnt}")
     
 def setup_neck_and_head_follow(neck_follow_value=1.0, head_follow_value=1.0):
     if bpy.context.object and hasattr(bpy.context.object, "pose") and bpy.context.object.pose:
