@@ -1476,7 +1476,13 @@ class HonkaiImpact3rdMaterialDataImporter(GameMaterialDataImporter):
                 grp_node = nt.nodes.new("ShaderNodeGroup")
                 grp_node.name = "HI3_Eye_Atlas_Controller"
             grp_node.node_tree = ctrl_ng
-            is_left = ("lefteye" in orig_low or abs(ox - 0.25) <= 1e-3 or abs(ox - 0.75) <= 1e-3)
+            import re
+            is_left_by_name = (
+                "lefteye" in orig_low
+                or bool(re.search(r'(?:^|_)eye_?l(?:$|_)', orig_low))
+            )
+            is_left_by_offset = (abs(ox - 0.25) <= 1e-3 or abs(ox - 0.75) <= 1e-3)
+            is_left = is_left_by_name or is_left_by_offset
             grp_node.label = "HI3 Left Eye Controller" if is_left else "HI3 Right Eye Controller"
             grp_node.location = (uv_group.location.x + 180, uv_group.location.y)
             if "Is Left Eye" in grp_node.inputs:
@@ -1490,6 +1496,8 @@ class HonkaiImpact3rdMaterialDataImporter(GameMaterialDataImporter):
             if "Eye Type" in grp_node.inputs and not mat.get("_hi3_eye_controller_init"):
                 grp_node.inputs["Eye Type"].default_value = initial_type
                 mat["_hi3_eye_controller_init"] = True
+                if is_left_by_name and not is_left_by_offset:
+                    mat["_hi3_eye_needs_pair_sync"] = True
             mat["_hi3_eye_side"] = "L" if is_left else "R"
             nt.links.new(uv_out, grp_node.inputs["UV"])
             for tex_name in ("Image Texture.001", "Outline_Diffuse"):
@@ -1772,6 +1780,23 @@ class HonkaiImpact3rdMaterialDataImporter(GameMaterialDataImporter):
                 _set_sock(sh_node, "Transparency Cutoff", cutoff)
                 _set_sock(sh_node, "Emission Tint", (0.0, 0.0, 0.0, 1.0))
                 _set_sock(sh_node, "Emission Strength", 0.0)
+
+        # Align Left Eye initial Eye Type to Right Eye when JSON put Eye_L in col 0
+        # (e.g. Kiana HoV: Eye_R=(0, 0.25) -> type 2, Eye_L=(0, 0.50) while matching L tile is (0.25, 0.25) -> type 2).
+        right_eye_type = None
+        for m in bpy.data.materials:
+            if m and m.node_tree and m.get("_hi3_eye_side") == "R":
+                gn = m.node_tree.nodes.get("HI3_Eye_Atlas_Controller")
+                if gn and "Eye Type" in gn.inputs:
+                    right_eye_type = int(gn.inputs["Eye Type"].default_value)
+                    break
+        if right_eye_type is not None:
+            for m in bpy.data.materials:
+                if m and m.node_tree and m.get("_hi3_eye_needs_pair_sync"):
+                    gn = m.node_tree.nodes.get("HI3_Eye_Atlas_Controller")
+                    if gn and "Eye Type" in gn.inputs:
+                        gn.inputs["Eye Type"].default_value = right_eye_type
+                    del m["_hi3_eye_needs_pair_sync"]
 
         cls._fix_hi3_eye_and_mouth_meshes(eye_atlas_tex_ids, mouth_materials_using_eye_atlas)
         try:

@@ -102,9 +102,12 @@ def _eye_controller_nodes(materials):
         orig_low = (mat.get("_original_material_name") or mat.name).lower()
         side = mat.get("_hi3_eye_side")
         if not side:
-            is_left = ("lefteye" in orig_low or (
-                "Is Left Eye" in grp.inputs and grp.inputs["Is Left Eye"].default_value >= 0.5
-            ))
+            import re as _re
+            is_left = (
+                "lefteye" in orig_low
+                or bool(_re.search(r'(?:^|_)eye_?l(?:$|_)', orig_low))
+                or ("Is Left Eye" in grp.inputs and grp.inputs["Is Left Eye"].default_value >= 0.5)
+            )
             side = "L" if is_left else "R"
         result.append((mat, grp, side))
     return result
