@@ -30,6 +30,8 @@ _HSR_JNT_ARM_PARENT_MAP = (
     (("ShoulderPart1_L_JNT", "ShoulderPart1__JNT.L"), ("DEF-upper_arm.L.001", "DEF-upper_arm.L")),
     (("Elbow_R_JNT", "Elbow__JNT.R"), ("DEF-forearm.R",)),
     (("Elbow_L_JNT", "Elbow__JNT.L"), ("DEF-forearm.L",)),
+    # Flared right-arm sleeve cuff chains sit below the elbow and must bend with the forearm
+    (("SleeveRA1_JNT", "SleeveRB1_JNT", "SleeveRC1_JNT", "SleeveRD1_JNT", "SleeveRE1_JNT", "SleeveRF1_JNT"), ("Elbow_R_JNT", "Elbow__JNT.R", "DEF-forearm.R")),
 )
 
 
