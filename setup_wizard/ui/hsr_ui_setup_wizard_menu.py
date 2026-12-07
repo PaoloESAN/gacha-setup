@@ -591,11 +591,26 @@ def update_hsr_stellartoon_props(self, context=None):
     except Exception:
         is_lp_active = False
 
+    sclera_color = list(getattr(scene, "hsr_sclera_color", (1.0, 1.0, 1.0)))
+    if len(sclera_color) == 3: sclera_color.append(1.0)
+    sclera_glow = float(getattr(scene, "hsr_sclera_glow", 0.0))
+
+    pupil_color = list(getattr(scene, "hsr_pupil_color", (1.0, 1.0, 1.0)))
+    if len(pupil_color) == 3: pupil_color.append(1.0)
+    pupil_glow = float(getattr(scene, "hsr_pupil_glow", 0.0))
+
+    exp_glow = float(getattr(scene, "hsr_exp_glow", 0.0))
+
     prop_map = {
         "Expression Cheek Intensity": exp_cheek,
         "Expression Shy Intensity": exp_shy,
         "Expression Shadow Intensity": exp_shadow,
         "Eye Can't Be Tinted?": eye_cant_tint,
+        "Sclera Color": sclera_color,
+        "Sclera Glow": sclera_glow,
+        "Pupil Color": pupil_color,
+        "Pupil Glow": pupil_glow,
+        "Expressions Glow": exp_glow,
     }
     if not is_lp_active:
         rim_x = max(0.0, min(20.0, float(getattr(scene, "hsr_rim_x", 0.0))))
@@ -1026,6 +1041,16 @@ def pull_hsr_panel_values(scene, context, force=False):
             scene.hsr_exp_shadow = float(inputs["Expression Shadow Intensity"].default_value)
         if "Eye Can't Be Tinted?" in inputs:
             scene.hsr_eye_cant_be_tinted = bool(inputs["Eye Can't Be Tinted?"].default_value > 0.5)
+        if "Sclera Color" in inputs:
+            scene.hsr_sclera_color = tuple(inputs["Sclera Color"].default_value)[:3]
+        if "Sclera Glow" in inputs:
+            scene.hsr_sclera_glow = float(inputs["Sclera Glow"].default_value)
+        if "Pupil Color" in inputs:
+            scene.hsr_pupil_color = tuple(inputs["Pupil Color"].default_value)[:3]
+        if "Pupil Glow" in inputs:
+            scene.hsr_pupil_glow = float(inputs["Pupil Glow"].default_value)
+        if "Expressions Glow" in inputs:
+            scene.hsr_exp_glow = float(inputs["Expressions Glow"].default_value)
         if "Custom Ambient Color" in inputs:
             scene.hsr_amb_color = tuple(inputs["Custom Ambient Color"].default_value)[:3]
         if "Custom Lit Color" in inputs:
@@ -1259,16 +1284,26 @@ class HSR_PT_Rig_Character_Settings(Panel):
         else:
             _draw_hsr_this_panel_controls(layout, context, scene)
 
-        # 3. Expressions (3 sliders)
+        # 3. Expressions
         box_exp = layout.box()
         box_exp.label(text="Expressions", icon="COMMUNITY")
         col_exp = box_exp.column(align=True)
         col_exp.prop(scene, "hsr_exp_cheek", text="Cheek", slider=True)
         col_exp.prop(scene, "hsr_exp_shy", text="Shy", slider=True)
         col_exp.prop(scene, "hsr_exp_shadow", text="Shadow", slider=True)
+        col_exp.prop(scene, "hsr_exp_glow", text="Expressions Glow")
 
-        # 4. Eye Can't Be Tinted?
-        layout.prop(scene, "hsr_eye_cant_be_tinted", text="Eye Can't Be Tinted?")
+        # 4. Eyes (Sclera / Pupil / Eye Can't Be Tinted?)
+        box_eyes = layout.box()
+        box_eyes.label(text="Eyes", icon="HIDE_OFF")
+        col_eyes = box_eyes.column(align=True)
+        row_sclera = col_eyes.row(align=True)
+        row_sclera.prop(scene, "hsr_sclera_color", text="")
+        row_sclera.prop(scene, "hsr_sclera_glow", text="Sclera Glow")
+        row_pupil = col_eyes.row(align=True)
+        row_pupil.prop(scene, "hsr_pupil_color", text="")
+        row_pupil.prop(scene, "hsr_pupil_glow", text="Pupil Glow")
+        col_eyes.prop(scene, "hsr_eye_cant_be_tinted", text="Eye Can't Be Tinted?")
 
         # 5. Outlines
         box_outlines = layout.box()
@@ -1372,6 +1407,55 @@ def register_hsr_properties():
         name="Eye Can't Be Tinted?",
         description="Prevent eyes from being affected by lighting tints",
         default=False,
+        update=update_hsr_stellartoon_props,
+    )
+
+    bpy.types.Scene.hsr_sclera_color = FloatVectorProperty(
+        name="Sclera Color",
+        description="Tint color for the eye sclera",
+        subtype='COLOR',
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(1.0, 1.0, 1.0),
+        update=update_hsr_stellartoon_props,
+    )
+
+    bpy.types.Scene.hsr_sclera_glow = FloatProperty(
+        name="Sclera Glow",
+        description="Additive glow intensity for the eye sclera",
+        min=0.0,
+        max=5.0,
+        default=0.0,
+        update=update_hsr_stellartoon_props,
+    )
+
+    bpy.types.Scene.hsr_pupil_color = FloatVectorProperty(
+        name="Pupil Color",
+        description="Tint color for the eye iris/pupil",
+        subtype='COLOR',
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(1.0, 1.0, 1.0),
+        update=update_hsr_stellartoon_props,
+    )
+
+    bpy.types.Scene.hsr_pupil_glow = FloatProperty(
+        name="Pupil Glow",
+        description="Additive glow intensity for the eye iris/pupil",
+        min=0.0,
+        max=5.0,
+        default=0.0,
+        update=update_hsr_stellartoon_props,
+    )
+
+    bpy.types.Scene.hsr_exp_glow = FloatProperty(
+        name="Expressions Glow",
+        description="Additive glow intensity for facial expressions",
+        min=0.0,
+        max=5.0,
+        default=0.0,
         update=update_hsr_stellartoon_props,
     )
 
@@ -1524,7 +1608,12 @@ def unregister_hsr_properties():
         "hsr_exp_cheek",
         "hsr_exp_shy",
         "hsr_exp_shadow",
+        "hsr_exp_glow",
         "hsr_eye_cant_be_tinted",
+        "hsr_sclera_color",
+        "hsr_sclera_glow",
+        "hsr_pupil_color",
+        "hsr_pupil_glow",
         "hsr_amb_color",
         "hsr_lit_color",
         "hsr_shadow_color",
