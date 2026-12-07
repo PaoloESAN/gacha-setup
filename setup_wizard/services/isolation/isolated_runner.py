@@ -245,7 +245,13 @@ def save_and_quit():
         mesh_count = sum(1 for obj in scene.objects if obj.type == "MESH")
         if not mesh_count:
             raise RuntimeError("Setup produced no mesh objects.")
-        if not JOB.get("disable_rigging", False) and not any(
+        rigger_props = getattr(scene, "character_rigger_props", None)
+        rigging_disabled = bool(
+            JOB.get("disable_rigging", False)
+            or getattr(rigger_props, "disable_rigging", False)
+            or scene.get("setup_wizard_rigging_fallback", False)
+        )
+        if not rigging_disabled and not any(
             obj.type == "ARMATURE" and obj.data.get("rig_id") for obj in scene.objects
         ):
             raise RuntimeError("Setup produced no generated rig with rig_id.")
