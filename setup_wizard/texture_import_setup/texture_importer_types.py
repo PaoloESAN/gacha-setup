@@ -4307,6 +4307,96 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
                         obj.hide_viewport = True
                         obj.hide_render = True
 
+    def _hide_redundant_pgr_duplicate_variant_meshes(self):
+        """Hide coincident duplicate/EX-form meshes (same verts, polys, bounds) to prevent Z-fighting.
+
+        Some PGR multi-form FBXs (e.g. Lucia: Inverse Crown) include both Base and EX-form
+        meshes (Upper01 + Upper01EX, Hair01 + Hair01EX, FaceVC + FaceVC.001, etc.) stacked at
+        the exact same coordinates. Keep the primary Base mesh visible and hide coincident twins.
+        """
+        import mathutils
+        groups = {}
+        for obj in bpy.context.scene.objects:
+            if obj.type != 'MESH' or not obj.data or obj.hide_viewport:
+                continue
+            if len(obj.data.vertices) == 0 or len(obj.data.polygons) == 0:
+                continue
+            bb = [obj.matrix_world @ mathutils.Vector(c) for c in obj.bound_box]
+            mins = (round(min(v.x for v in bb), 2), round(min(v.y for v in bb), 2), round(min(v.z for v in bb), 2))
+            maxs = (round(max(v.x for v in bb), 2), round(max(v.y for v in bb), 2), round(max(v.z for v in bb), 2))
+            sig = (len(obj.data.vertices), len(obj.data.polygons), mins, maxs)
+            src = re.sub(r'\.\d{3}$', '', obj.get('pgr_source_material', ''))
+            if not src:
+                for slot in obj.material_slots:
+                    if slot and slot.material and 'outline' not in slot.material.name.lower():
+                        src = re.sub(r'\.\d{3}$', '', slot.material.get('pgr_source_material', '') or slot.material.name)
+                        if src:
+                            break
+            is_ex = bool(re.search(r'ex\d*$', src, re.IGNORECASE))
+            groups.setdefault(sig, []).append((obj, src, is_ex))
+
+        for sig, entries in groups.items():
+            if len(entries) < 2:
+                continue
+            non_ex = [e for e in entries if not e[2]]
+            ex_list = [e for e in entries if e[2]]
+            if non_ex and ex_list:
+                # Hide coincident EX-form twins when a Base-form twin exists
+                for obj, _, _ in ex_list:
+                    obj.hide_viewport = True
+                    obj.hide_render = True
+                remaining = non_ex
+            else:
+                remaining = entries
+
+            # If multiple identical-geometry meshes still remain (e.g. FaceVC + FaceVC.001 or BodyEX + BodyEX02),
+            # keep the primary one (without .00X suffix) and hide the extra coincident copy.
+            if len(remaining) > 1:
+                remaining.sort(key=lambda e: (bool(re.search(r'\.\d{3}$', e[0].name)), e[0].name))
+                for obj, _, _ in remaining[1:]:
+                    obj.hide_viewport = True
+                    obj.hide_render = True
+
+    def _wire_pgr_eyeshadow_alpha(self, material, tex_node, mix_node):
+        """Wires eyeshadow opacity into EyeShadow_Mix.Fac.
+
+        Most PGR *Shade.png textures carry a semi-transparent alpha gradient (avg ~0.5).
+        Some characters (e.g. Kurumi's R3KurumiMd010011Shade.png) ship a uniform solid
+        dark color with Alpha=1.0 everywhere; linking Alpha directly makes the eyelid
+        shadow an opaque black bar. For uniformly opaque Shade textures, drive opacity
+        with a soft vertical UV gradient fading from 0 at the lower edge to 0.38 at the top.
+        """
+        nt = material.node_tree
+        fac_in = mix_node.inputs.get('Fac')
+        if fac_in is None:
+            return
+        for lnk in list(fac_in.links):
+            nt.links.remove(lnk)
+
+        if tex_node and tex_node.image and self._is_image_alpha_uniformly_opaque(tex_node.image):
+            uv_node = nt.nodes.get('EyeShadow_TexCoord') or nt.nodes.new('ShaderNodeTexCoord')
+            uv_node.name = 'EyeShadow_TexCoord'
+            uv_node.location = (-720, -180)
+
+            sep_node = nt.nodes.get('EyeShadow_SepUV') or nt.nodes.new('ShaderNodeSeparateXYZ')
+            sep_node.name = 'EyeShadow_SepUV'
+            sep_node.location = (-520, -180)
+
+            map_node = nt.nodes.get('EyeShadow_AlphaFade') or nt.nodes.new('ShaderNodeMapRange')
+            map_node.name = 'EyeShadow_AlphaFade'
+            map_node.clamp = True
+            map_node.inputs['From Min'].default_value = 0.20
+            map_node.inputs['From Max'].default_value = 0.75
+            map_node.inputs['To Min'].default_value = 0.0
+            map_node.inputs['To Max'].default_value = 0.38
+            map_node.location = (-300, -180)
+
+            nt.links.new(uv_node.outputs['UV'], sep_node.inputs['Vector'])
+            nt.links.new(sep_node.outputs['Y'], map_node.inputs['Value'])
+            nt.links.new(map_node.outputs['Result'], fac_in)
+        elif tex_node and tex_node.image:
+            nt.links.new(tex_node.outputs['Alpha'], fac_in)
+
     def import_material_texture_references(self, directory):
         """Prefer the exported material's texture references over part guesses."""
         images, definitions = {}, {}
@@ -4352,7 +4442,7 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
                             image.alpha_mode = 'CHANNEL_PACKED'
                             image.colorspace_settings.name = 'sRGB'
                             tex_node.image = image
-                            material.node_tree.links.new(tex_node.outputs['Alpha'], mix_node.inputs['Fac'])
+                            self._wire_pgr_eyeshadow_alpha(material, tex_node, mix_node)
                 continue
 
             with open(definition, encoding='utf-8-sig') as stream:
@@ -4393,7 +4483,7 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
                 tex_node = material.node_tree.nodes.get(self.texture_node_names.DIFFUSE)
                 mix_node = material.node_tree.nodes.get('EyeShadow_Mix')
                 if tex_node and tex_node.image and mix_node:
-                    material.node_tree.links.new(tex_node.outputs['Alpha'], mix_node.inputs['Fac'])
+                    self._wire_pgr_eyeshadow_alpha(material, tex_node, mix_node)
                 continue
 
             # Apply JSON-driven transparency for non-Alpha-named transparent materials
@@ -4418,12 +4508,38 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
                         fac_override = 0.55
                 self._enable_pgr_material_transparency(material, translucent_fac_override=fac_override)
 
+            # Drive PGR metallic/specular highlights from Unity JSON so non-metallic hair
+            # (_PBRMode=0, _Metallic=0) and low-specular fabrics (_PBRSpecularIntensity <= 0.35,
+            # e.g. Kurumi Cloth/Down) do not get blown-out chrome/pink matcap patches.
+            if not is_eye and not is_face:
+                pbr_mode = floats.get('_PBRMode')
+                metallic_val = floats.get('_Metallic')
+                pbr_spec = floats.get('_PBRSpecularIntensity')
+                disable_metallic = (
+                    (pbr_mode is not None and float(pbr_mode) == 0.0 and metallic_val is not None and float(metallic_val) == 0.0)
+                    or (pbr_spec is not None and float(pbr_spec) <= 0.35)
+                )
+                if disable_metallic:
+                    for n in material.node_tree.nodes:
+                        if n.type == 'GROUP' and n.node_tree and 'ww - main' in n.node_tree.name.lower():
+                            en_met = n.inputs.get('Enable Metallics?')
+                            if en_met is not None and not en_met.is_linked:
+                                en_met.default_value = 0.0
+                            met_spec = n.inputs.get('Metallic Specular Scale')
+                            if met_spec is not None and not met_spec.is_linked:
+                                met_spec.default_value = 0.0
+                            if pbr_spec is not None and float(pbr_spec) <= 0.35:
+                                spec_mul = n.inputs.get('Specular Multiplier')
+                                if spec_mul is not None and not spec_mul.is_linked:
+                                    spec_mul.default_value = round(min(0.1, max(0.0, float(pbr_spec) * 0.2)), 4)
+
             from setup_wizard.utils.pgr_chibi_face import configure_chibi_face
             diffuse = material.node_tree.nodes.get(mappings['_MainTex'])
             if diffuse is not None:
                 configure_chibi_face(material, definition_data, images, diffuse)
 
         self._hide_redundant_pgr_backface_pass_meshes(definitions)
+        self._hide_redundant_pgr_duplicate_variant_meshes()
 
     # Fix characters with blank textures in their original material texture
     # We do this by deleting the original texture and loading the new texture
