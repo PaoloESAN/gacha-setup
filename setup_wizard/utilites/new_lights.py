@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 import bpy
-from bpy.props import EnumProperty, FloatProperty, FloatVectorProperty
+from bpy.props import EnumProperty
 from bpy.types import Operator, Panel
 
 from setup_wizard.utilites import npr_lights
@@ -14,7 +14,7 @@ MODE = '_gacha_lights_plus_mode'
 MODE_NPR = 3
 VERSION = '_gacha_lights_plus_version'
 COLOR_VERSION = '_gacha_lights_plus_color_version'
-CURRENT_COLOR_VERSION = 9
+CURRENT_COLOR_VERSION = 10
 
 
 def supported():
@@ -124,32 +124,6 @@ def is_eye_shadow(material):
                      if n.type == 'GROUP' and n.node_tree)
     compact = ''.join(c for c in ' '.join(names).lower() if c.isalnum())
     return 'eyeshadow' in compact
-
-
-def is_eye_material(material):
-    names = [material.name, str(material.get('_original_material_name', ''))]
-    if material.node_tree:
-        names.extend(n.node_tree.name for n in material.node_tree.nodes
-                     if n.type == 'GROUP' and n.node_tree)
-    low = ' '.join(names).lower()
-    compact = ''.join(c for c in low if c.isalnum())
-    if any(b in compact for b in ('eyeshadow', 'eyebrow', 'eyelash', 'eyelid', 'eyeline', 'eyespecular')):
-        return False
-    return any(k in compact for k in ('pupil', 'iris', 'eyestar', 'sclera', 'cornea')) or (
-        'eye' in compact and 'face' not in compact
-    )
-
-
-def is_expression_material(material):
-    names = [material.name, str(material.get('_original_material_name', ''))]
-    if material.node_tree:
-        for n in material.node_tree.nodes:
-            if _is_expression_selector(n):
-                return True
-            if n.type == 'GROUP' and n.node_tree:
-                names.append(n.node_tree.name)
-    compact = ''.join(c for c in ' '.join(names).lower() if c.isalnum())
-    return any(k in compact for k in ('expression', 'blush', 'cheek', 'emotion', 'shy', 'facehet'))
 
 
 def excluded_materials(objects, owner):
@@ -274,7 +248,6 @@ def light_group():
     current = next((g for g in candidates if g.get(COLOR_VERSION) == CURRENT_COLOR_VERSION), None)
     if current is not None:
         current[VERSION] = 1
-        npr_lights.ensure_npr_eye_expr_exposed(current)
         for old in candidates:
             if old is current:
                 continue
@@ -295,7 +268,6 @@ def light_group():
     updated.name = primary_name
     updated[VERSION] = 1
     updated[COLOR_VERSION] = CURRENT_COLOR_VERSION
-    npr_lights.ensure_npr_eye_expr_exposed(updated)
     return updated
 
 
@@ -434,63 +406,13 @@ def setup_material(material, owner, group, exclusions=None, clone_cache=None):
         tree.links.new(node.outputs['Shader'], target_socket)
         npr_lights.wire_npr_inputs(material, tree, source, node, clone_cache=clone_cache)
         _wrap_goo_links(tree, source, node, target_socket)
-        visible_sockets = {
-            'Shader',
-            'Sclera Color',
-            'Sclera Glow',
-            'Pupil Color',
-            'Pupil Glow',
-            'Expressions Glow',
-        }
         for socket in node.inputs:
-            socket.hide = socket.name not in visible_sockets
+            socket.hide = socket.name != 'Shader'
         node.inputs['Index'].default_value = int(owner.get(MODE, 0))
-        _sync_node_eye_expr(node, material)
         count += 1
     tree.update_tag()
     material.update_tag()
     return count
-
-
-def _sync_node_eye_expr(node, material):
-    sclera_in = node.inputs.get('Sclera Mask')
-    pupil_in = node.inputs.get('Pupil Mask')
-    has_explicit_eye_masks = bool(
-        (sclera_in is not None and sclera_in.is_linked)
-        or (pupil_in is not None and pupil_in.is_linked)
-    )
-    eye_mask_in = node.inputs.get('Eye Mask')
-    if eye_mask_in is not None and not eye_mask_in.is_linked:
-        eye_mask_in.default_value = (
-            0.0 if has_explicit_eye_masks else (1.0 if is_eye_material(material) else 0.0)
-        )
-
-    expr_mask_in = node.inputs.get('Expr Mask')
-    if expr_mask_in is not None and not expr_mask_in.is_linked:
-        expr_mask_in.default_value = 1.0 if is_expression_material(material) else 0.0
-
-
-def _make_scene_float_prop_accessors(key, default):
-    def _get(self):
-        return float(self.get(key, default))
-
-    def _set(self, value):
-        self[key] = float(value)
-        npr_lights.sync_npr_eye_expr_settings(self)
-
-    return _get, _set
-
-
-def _make_scene_color_prop_accessors(key, default=(1.0, 1.0, 1.0)):
-    def _get(self):
-        val = self.get(key, default)
-        return (float(val[0]), float(val[1]), float(val[2]))
-
-    def _set(self, value):
-        self[key] = (float(value[0]), float(value[1]), float(value[2]))
-        npr_lights.sync_npr_eye_expr_settings(self)
-
-    return _get, _set
 
 
 def get_mode(self):
@@ -527,13 +449,11 @@ def set_mode(self, value):
                                 node,
                                 clone_cache=clone_cache,
                             )
-                        _sync_node_eye_expr(node, material)
             material.node_tree.update_tag()
     if mode_val == MODE_NPR:
         npr_lights.ensure_npr_scene_lights(bpy.context, owner=self)
         npr_lights.set_lighting_collections_hidden(self, True, bpy.context)
         npr_lights.sync_npr_world_light(bpy.context.scene, is_render=False)
-        npr_lights.sync_npr_eye_expr_settings(bpy.context.scene)
     else:
         npr_lights.set_lighting_collections_hidden(self, False, bpy.context)
     self.update_tag()
@@ -572,7 +492,6 @@ class GACHA_OT_SetupNewLights(Operator):
             npr_lights.ensure_npr_scene_lights(context, owner=owner)
             npr_lights.set_lighting_collections_hidden(owner, True, context)
             npr_lights.sync_npr_world_light(context.scene, is_render=False)
-            npr_lights.sync_npr_eye_expr_settings(context.scene)
         _clear_lights_cache()
         self.report({'INFO'}, f'Lights+ configured on {count} character materials')
         return {'FINISHED'}
@@ -714,31 +633,6 @@ class GACHA_PT_NPRLightSettings(Panel):
                     frow.active = float(light.get('Range', 0.0)) > 0.001
                     frow.prop(light, '["Fade Size"]', text='Fade Size', slider=True)
 
-        npr_grp = npr_lights.find_npr_eye_expr_group()
-        if npr_grp is not None:
-            ebox = layout.box()
-            ebox.label(text='Eyes & Expressions', icon='HIDE_OFF')
-            ecol = ebox.column(align=True)
-            n_st = npr_grp.nodes.get('NPR_ScleraTint')
-            n_se = npr_grp.nodes.get('NPR_ScleraEmission')
-            if n_st is not None or n_se is not None:
-                row = ecol.row(align=True)
-                if n_st is not None:
-                    row.prop(n_st.outputs[0], 'default_value', text='')
-                if n_se is not None:
-                    row.prop(n_se.outputs[0], 'default_value', text='Sclera Glow')
-            n_pt = npr_grp.nodes.get('NPR_PupilTint')
-            n_pe = npr_grp.nodes.get('NPR_PupilEmission')
-            if n_pt is not None or n_pe is not None:
-                row = ecol.row(align=True)
-                if n_pt is not None:
-                    row.prop(n_pt.outputs[0], 'default_value', text='')
-                if n_pe is not None:
-                    row.prop(n_pe.outputs[0], 'default_value', text='Pupil Glow')
-            n_xe = npr_grp.nodes.get('NPR_ExprEmission')
-            if n_xe is not None:
-                ecol.prop(n_xe.outputs[0], 'default_value', text='Expressions Glow')
-
 
 def register():
     bpy.types.Object.gacha_lights_plus_mode = EnumProperty(
@@ -747,28 +641,6 @@ def register():
                                  ('DIFFUSE', 'Diffuse', '', 2),
                                  ('NPR', 'NPR', '', 3)],
         get=get_mode, set=set_mode,
-    )
-    g_st, s_st = _make_scene_color_prop_accessors('_gacha_npr_sclera_tint')
-    bpy.types.Scene.gacha_npr_sclera_tint = FloatVectorProperty(
-        name='Sclera Color', subtype='COLOR', size=3, min=0.0, max=1.0,
-        default=(1.0, 1.0, 1.0), get=g_st, set=s_st,
-    )
-    g_se, s_se = _make_scene_float_prop_accessors('_gacha_npr_sclera_emission', 0.0)
-    bpy.types.Scene.gacha_npr_sclera_emission = FloatProperty(
-        name='Sclera Glow', min=0.0, max=5.0, default=0.0, get=g_se, set=s_se,
-    )
-    g_pt, s_pt = _make_scene_color_prop_accessors('_gacha_npr_pupil_tint')
-    bpy.types.Scene.gacha_npr_pupil_tint = FloatVectorProperty(
-        name='Pupil Color', subtype='COLOR', size=3, min=0.0, max=1.0,
-        default=(1.0, 1.0, 1.0), get=g_pt, set=s_pt,
-    )
-    g_pe, s_pe = _make_scene_float_prop_accessors('_gacha_npr_pupil_emission', 0.0)
-    bpy.types.Scene.gacha_npr_pupil_emission = FloatProperty(
-        name='Pupil Glow', min=0.0, max=5.0, default=0.0, get=g_pe, set=s_pe,
-    )
-    g_xe, s_xe = _make_scene_float_prop_accessors('_gacha_npr_expr_emission', 0.0)
-    bpy.types.Scene.gacha_npr_expr_emission = FloatProperty(
-        name='Expressions Glow', min=0.0, max=5.0, default=0.0, get=g_xe, set=s_xe,
     )
     bpy.utils.register_class(GACHA_OT_SetupNewLights)
     bpy.utils.register_class(GACHA_PT_NPRLightSettings)
@@ -781,12 +653,3 @@ def unregister():
     bpy.utils.unregister_class(GACHA_OT_SetupNewLights)
     if hasattr(bpy.types.Object, 'gacha_lights_plus_mode'):
         delattr(bpy.types.Object, 'gacha_lights_plus_mode')
-    for attr in (
-        'gacha_npr_sclera_tint',
-        'gacha_npr_sclera_emission',
-        'gacha_npr_pupil_tint',
-        'gacha_npr_pupil_emission',
-        'gacha_npr_expr_emission',
-    ):
-        if hasattr(bpy.types.Scene, attr):
-            delattr(bpy.types.Scene, attr)
