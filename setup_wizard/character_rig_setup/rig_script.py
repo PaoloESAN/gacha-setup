@@ -6028,6 +6028,11 @@ def rig_character(
     from setup_wizard.character_rig_setup.pole_targets import setup_pole_targets
     setup_pole_targets(this_obj, use_arm_ik_poles, use_leg_ik_poles)
     apply_genshin_lighting_rest_pose(this_obj)
+    try:
+        from setup_wizard.character_custom_setups.profiles.genshin_mitya import fix_mitya_cloth_rig
+        fix_mitya_cloth_rig(this_obj)
+    except Exception as e_mitya:
+        print(f"[GI RIG] Mitya cloth follow notice: {e_mitya}")
 
 
 def setup_neck_and_head_follow(neck_follow_value=1.0, head_follow_value=1.0):
