@@ -793,6 +793,14 @@ class HonkaiStarRailCharacterRigger(CharacterRigger):
                     con.owner_space = 'LOCAL'
                     con.target_space = 'LOCAL'
 
+            # 5d. Apply JD-inspired Isaac FaceRig enhancements (independent Eye-Scale-Control.L/R
+            # gaze tracking + scaling, master Eye-Track-Master iris scale, clamped limits, colors, side rings)
+            try:
+                from setup_wizard.character_rig_setup.isaac_facerig_enhancements import enhance_isaac_face_rig
+                enhance_isaac_face_rig(body_rig, self.context)
+            except Exception as enh_err:
+                print(f"[FACE RIG] JD enhancements notice: {enh_err}")
+
             # 6. Ensure all meshes with Armature modifiers point to body_rig
             # and restore eye vertex groups renamed to DEF-eye.L/R before Isaac FaceRig replaced those bones with eye_L/R
             eye_vg_remap = {

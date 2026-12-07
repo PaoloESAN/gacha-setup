@@ -719,6 +719,11 @@ def setup_endfield_isaac_face_rig(body_rig, context=None, face_mapping=None, eye
             bind_isaac_eye_tracking(body_rig, eyes, eye_pivots, context)
             if is_endfield:
                 bind_endfield_iris_scale(body_rig, eyes, context)
+            try:
+                from setup_wizard.character_rig_setup.isaac_facerig_enhancements import enhance_isaac_face_rig
+                enhance_isaac_face_rig(body_rig, context)
+            except Exception as enh_err:
+                print(f"[AKE FACE RIG] JD enhancements notice: {enh_err}")
                 lower_endfield_upper_face_widgets(body_rig)
                 try:
                     setup_ake_shapekey_panel(body_rig, context)
@@ -1064,6 +1069,11 @@ def setup_endfield_isaac_face_rig(body_rig, context=None, face_mapping=None, eye
     if is_endfield:
         bind_endfield_iris_scale(body_rig, eyes, context)
         lower_endfield_upper_face_widgets(body_rig)
+    try:
+        from setup_wizard.character_rig_setup.isaac_facerig_enhancements import enhance_isaac_face_rig
+        enhance_isaac_face_rig(body_rig, context)
+    except Exception as enh_err:
+        print(f"[AKE FACE RIG] JD enhancements notice: {enh_err}")
 
     # Hide the "Face" bone collection on the body rig as requested
     if hasattr(body_rig.data, "collections"):
