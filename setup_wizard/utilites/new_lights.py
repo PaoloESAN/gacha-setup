@@ -14,7 +14,7 @@ MODE = '_gacha_lights_plus_mode'
 MODE_NPR = 3
 VERSION = '_gacha_lights_plus_version'
 COLOR_VERSION = '_gacha_lights_plus_color_version'
-CURRENT_COLOR_VERSION = 10
+CURRENT_COLOR_VERSION = 12
 
 
 def supported():
