@@ -275,6 +275,82 @@ def _repair_undefined_goo_nodes(tree):
     return changed
 
 
+def _configure_zzz_engine_nodes(materials, trees, native):
+    """Toggle ZZZ SetDepthEye (eyes through hair) and Screenspace Shadow by engine."""
+    changed = 0
+    uses_zzz_depth = False
+    for material in materials:
+        tree = material.node_tree
+        if tree is None:
+            continue
+        set_depth = next(
+            (node for node in tree.nodes
+             if node.type == 'GROUP' and node.node_tree
+             and node.node_tree.name.startswith('SetDepthEye')),
+            None,
+        )
+        if set_depth is None:
+            continue
+        output = next(
+            (node for node in tree.nodes
+             if node.type == 'OUTPUT_MATERIAL' and node.is_active_output),
+            None,
+        )
+        if output is None:
+            continue
+        depth_in = set_depth.inputs.get('Shader')
+        depth_out = set_depth.outputs.get('Shader')
+        surface = output.inputs.get('Surface')
+        if depth_in is None or depth_out is None or surface is None:
+            continue
+        uses_zzz_depth = True
+        if native:
+            if not any(link.from_socket == depth_out for link in surface.links):
+                tree.links.new(depth_out, surface)
+                changed += 1
+        elif surface.is_linked and surface.links[0].from_node == set_depth and depth_in.is_linked:
+            tree.links.new(depth_in.links[0].from_socket, surface)
+            changed += 1
+
+    if native and uses_zzz_depth:
+        scene = getattr(bpy.context, 'scene', None)
+        eevee = getattr(scene, 'eevee', None) if scene else None
+        if eevee is not None:
+            for attribute in ('use_raytracing', 'use_ssr', 'use_ssr_refraction'):
+                if hasattr(eevee, attribute) and not getattr(eevee, attribute):
+                    setattr(eevee, attribute, True)
+                    changed += 1
+
+    for tree in trees:
+        if not tree.name.startswith('Face Shader'):
+            continue
+        mix001 = tree.nodes.get('Mix.001')
+        inv = tree.nodes.get('Invert Color')
+        if mix001 is None or inv is None or mix001.type != 'MIX':
+            continue
+        if not any(
+            node.type == 'GROUP' and node.node_tree
+            and node.node_tree.name.startswith('Screenspace Shadow')
+            for node in tree.nodes
+        ):
+            continue
+        b_sock = _socket(mix001.inputs, 'B_Color')
+        inv_out = inv.outputs.get('Color')
+        if b_sock is None or inv_out is None:
+            continue
+        if native:
+            if not any(link.from_socket == inv_out for link in b_sock.links):
+                tree.links.new(inv_out, b_sock)
+                changed += 1
+        else:
+            if b_sock.is_linked:
+                for link in list(b_sock.links):
+                    tree.links.remove(link)
+                changed += 1
+            b_sock.default_value = (1.0, 1.0, 1.0, 1.0)
+    return changed
+
+
 def configure_genshin_engine_nodes(materials=None):
     """Restore native or portable links on marked trees, including nested copies.
 
@@ -340,6 +416,7 @@ def configure_genshin_engine_nodes(materials=None):
                 if not any(link.from_socket == output_socket for link in input_socket.links):
                     tree.links.new(output_socket, input_socket)
                     changed += 1
+    changed += _configure_zzz_engine_nodes(candidates, visited, native)
     return changed
 
 
