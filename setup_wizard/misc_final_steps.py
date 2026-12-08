@@ -29,7 +29,8 @@ def cleanup_temp_extracted_archive(context=None):
         return
     temp_dir = scene.get("setup_wizard_temp_extract_dir")
     if temp_dir and os.path.isdir(temp_dir):
-        norm_temp = os.path.normcase(os.path.abspath(temp_dir))
+        from setup_wizard.utils.texture_utils import path_key
+        norm_temp = path_key(temp_dir)
         still_unpacked = []
         for img in bpy.data.images:
             if img.source not in ("FILE", "SEQUENCE") or getattr(img, "packed_file", None):
@@ -37,7 +38,7 @@ def cleanup_temp_extracted_archive(context=None):
             fp = bpy.path.abspath(getattr(img, "filepath", "") or "")
             if not fp:
                 continue
-            norm_fp = os.path.normcase(os.path.abspath(fp))
+            norm_fp = path_key(fp)
             if norm_fp.startswith(norm_temp + os.sep) or norm_fp == norm_temp:
                 try:
                     if not img.has_data and os.path.isfile(fp):

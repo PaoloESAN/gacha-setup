@@ -408,8 +408,11 @@ def load_wuwa_json_material_parameters(folder: str) -> Dict[str, Dict[str, Any]]
         return results
 
     json_files = []
-    for root, _, files in os.walk(folder):
-        for f in files:
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = sorted((d for d in dirs if d != "__MACOSX" and not d.startswith(".")), key=str.casefold)
+        if "__MACOSX" in root:
+            continue
+        for f in sorted(files, key=str.casefold):
             if not f.startswith("._") and not f.startswith(".") and f.lower().endswith(".json") and f.startswith("MI_"):
                 json_files.append((root, f))
 
@@ -488,8 +491,11 @@ def load_wuwa_json_mappings(folder: str) -> Dict[str, Dict[str, str]]:
 
     # Build map of available image files on disk (case-insensitive base stem -> full filename)
     file_disk_map = {}
-    for root, _, files in os.walk(folder):
-        for f in files:
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = sorted((d for d in dirs if d != "__MACOSX" and not d.startswith(".")), key=str.casefold)
+        if "__MACOSX" in root:
+            continue
+        for f in sorted(files, key=str.casefold):
             if f.startswith("._") or f.startswith("."):
                 continue
             ext = os.path.splitext(f)[1].lower()
@@ -499,8 +505,11 @@ def load_wuwa_json_mappings(folder: str) -> Dict[str, Dict[str, str]]:
 
     # Discover all MI_*.json files
     json_files = []
-    for root, _, files in os.walk(folder):
-        for f in files:
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = sorted((d for d in dirs if d != "__MACOSX" and not d.startswith(".")), key=str.casefold)
+        if "__MACOSX" in root:
+            continue
+        for f in sorted(files, key=str.casefold):
             if not f.startswith("._") and not f.startswith(".") and f.lower().endswith(".json") and f.startswith("MI_"):
                 json_files.append((root, f))
 

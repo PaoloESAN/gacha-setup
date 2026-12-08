@@ -4,6 +4,11 @@
 import os
 import re
 import json
+import unicodedata
+
+
+def _nte_key(text):
+    return unicodedata.normalize('NFC', str(text)).casefold()
 
 
 def normalize_nte_name(name):
@@ -32,14 +37,17 @@ def build_image_files_map(folder):
 
     valid_exts = ('.png', '.tga', '.dds', '.jpg', '.jpeg', '.webp', '.hdr', '.png.001', '.tga.001', '.dds.001')
     try:
-        for root, _, files in os.walk(folder):
-            for f in files:
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = sorted((d for d in dirs if d != "__MACOSX" and not d.startswith(".")), key=str.casefold)
+            if "__MACOSX" in root:
+                continue
+            for f in sorted(files, key=str.casefold):
                 if f.startswith("._") or f.startswith("."):
                     continue
-                f_lower = f.lower()
+                f_lower = _nte_key(f)
                 if any(f_lower.endswith(ext) for ext in valid_exts):
                     image_files_list.append(f)
-                    base_no_ext = f.rsplit('.', 1)[0].lower()
+                    base_no_ext = _nte_key(f.rsplit('.', 1)[0])
                     image_files_map[base_no_ext] = f
                     # Also register without .001 if packed
                     if '.' in base_no_ext:
@@ -213,11 +221,14 @@ def load_nte_character_data(folder):
             database["ramp_atlas_file"] = f
             break
 
-    # Scan for JSON files
+    # Scan for JSON files in deterministic order (macOS APFS os.walk is unsorted)
     json_files = []
     try:
-        for root, _, files in os.walk(folder):
-            for f in files:
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = sorted((d for d in dirs if d != "__MACOSX" and not d.startswith(".")), key=str.casefold)
+            if "__MACOSX" in root:
+                continue
+            for f in sorted(files, key=str.casefold):
                 if not f.startswith("._") and not f.startswith(".") and f.lower().endswith('.json'):
                     json_files.append(os.path.join(root, f))
     except Exception as ex:
@@ -258,16 +269,18 @@ def load_nte_character_data(folder):
         }
 
         # Index by multiple keys for guaranteed matching
-        database["materials"][raw_filename.lower()] = mat_info
-        database["materials"][raw_filename.rsplit('.', 1)[0].lower()] = mat_info
+        database["materials"][_nte_key(raw_filename)] = mat_info
+        database["materials"][_nte_key(raw_filename.rsplit('.', 1)[0])] = mat_info
         database["materials"][clean_name] = mat_info
 
-        # Also index by parts (e.g. '01', '02', '03', 'hair_01', 'face', 'eyes')
-        parts = clean_name.split('_')
-        for p in parts:
-            if len(p) >= 2 and p not in ["player", "skin", "body", "cloth", "ter"]:
-                if p not in database["materials"]:
-                    database["materials"][p] = mat_info
+        # Also index by parts (e.g. '01', '02', '03', 'hair_01', 'face', 'eyes'),
+        # but never let auxiliary overlay JSONs hijack core character slots.
+        if not any(aux in clean_name for aux in ("common_face", "bantou", "touming")):
+            parts = clean_name.split('_')
+            for p in parts:
+                if len(p) >= 2 and p not in ["player", "skin", "body", "cloth", "ter"]:
+                    if p not in database["materials"]:
+                        database["materials"][p] = mat_info
 
     return database
 

@@ -1682,8 +1682,13 @@ class HSROutlineColorTexMixin:
             return None
 
         exts = ('.png', '.tga', '.dds', '.webp', '.jpg', '.jpeg')
-        for root, _, files in os.walk(char_dir):
-            for fname in files:
+        for root, dirs, files in os.walk(char_dir):
+            dirs[:] = sorted((d for d in dirs if d != "__MACOSX" and not d.startswith(".")), key=str.casefold)
+            if "__MACOSX" in root:
+                continue
+            for fname in sorted(files, key=str.casefold):
+                if fname.startswith("._") or fname.startswith("."):
+                    continue
                 stem, ext = os.path.splitext(fname)
                 if stem.lower() == tex_low and ext.lower() in exts:
                     try:

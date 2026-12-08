@@ -3514,8 +3514,13 @@ class HonkaiStarRailAvatarTextureImporter(HonkaiStarRailTextureImporter):
         for d in candidates:
             if not d or not os.path.isdir(d):
                 continue
-            for root, _, files in os.walk(d):
-                for f in files:
+            for root, dirs, files in os.walk(d):
+                dirs[:] = sorted((sub for sub in dirs if sub != "__MACOSX" and not sub.startswith(".")), key=str.casefold)
+                if "__MACOSX" in root:
+                    continue
+                for f in sorted(files, key=str.casefold):
+                    if f.startswith(("._", ".")):
+                        continue
                     if f.lower().endswith(image_exts):
                         full_p = os.path.normpath(os.path.join(root, f))
                         if full_p not in seen_paths:
@@ -3592,8 +3597,8 @@ class HonkaiStarRailAvatarTextureImporter(HonkaiStarRailTextureImporter):
 
         json_map = {}
         for m_dir in materials_dirs:
-            for jf in os.listdir(m_dir):
-                if not jf.lower().endswith('.json') or jf.startswith('config') or jf.startswith('character_setup_wizard'):
+            for jf in sorted(os.listdir(m_dir), key=str.casefold):
+                if jf.startswith(("._", ".")) or not jf.lower().endswith('.json') or jf.startswith('config') or jf.startswith('character_setup_wizard'):
                     continue
                 jpath = os.path.join(m_dir, jf)
                 try:
@@ -4400,10 +4405,11 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
     def import_material_texture_references(self, directory):
         """Prefer the exported material's texture references over part guesses."""
         images, definitions = {}, {}
-        for folder, _, files in os.walk(directory):
+        for folder, dirs, files in os.walk(directory):
+            dirs[:] = sorted((d for d in dirs if d != '__MACOSX' and not d.startswith('.')), key=str.casefold)
             if '__MACOSX' in folder:
                 continue
-            for filename in sorted(files):
+            for filename in sorted(files, key=str.casefold):
                 if filename.startswith('.'):
                     continue
                 stem, extension = os.path.splitext(filename)

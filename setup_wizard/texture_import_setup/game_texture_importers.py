@@ -2784,10 +2784,11 @@ class ArknightsEndfieldTextureImporterFacade(GameTextureImporter):
 
         # 1. Scan texture files
         texture_file_map = {}
-        for root, _, files in os.walk(folder):
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = sorted((d for d in dirs if d != "__MACOSX" and not d.startswith(".")), key=str.casefold)
             if "__MACOSX" in root:
                 continue
-            for f in files:
+            for f in sorted(files, key=str.casefold):
                 if f.startswith("._") or f.startswith("."):
                     continue
                 if f.lower().endswith(('.png', '.tga', '.jpg', '.jpeg', '.dds', '.tif', '.tiff', '.bmp', '.webp')):
@@ -2798,10 +2799,11 @@ class ArknightsEndfieldTextureImporterFacade(GameTextureImporter):
 
         # 2. Parse JSON files in Materials/ or character folder if present
         json_tex_mappings = {}
-        for root, _, files in os.walk(folder):
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = sorted((d for d in dirs if d != "__MACOSX" and not d.startswith(".")), key=str.casefold)
             if "__MACOSX" in root:
                 continue
-            for f in files:
+            for f in sorted(files, key=str.casefold):
                 if f.startswith("._") or f.startswith("."):
                     continue
                 if f.lower().endswith('.json'):
@@ -3059,10 +3061,11 @@ class HonkaiImpact3rdTextureImporterFacade(GameTextureImporter):
         texture_file_map = {}
         material_json_map = {}
         for base_dir in search_roots:
-            for root, _, files in os.walk(base_dir):
+            for root, dirs, files in os.walk(base_dir):
+                dirs[:] = sorted((d for d in dirs if d != "__MACOSX" and not d.startswith(".")), key=str.casefold)
                 if "__MACOSX" in root:
                     continue
-                for f in files:
+                for f in sorted(files, key=str.casefold):
                     if f.startswith("._") or f.startswith("."):
                         continue
                     f_low = f.lower()

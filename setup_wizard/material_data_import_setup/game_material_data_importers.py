@@ -189,9 +189,10 @@ class GameMaterialDataImporter(ABC):
                 material_data_directory = character_directory
             else:
                 for root, dirs, files in os.walk(character_directory):
+                    dirs[:] = sorted((d for d in dirs if d != "__MACOSX" and not d.startswith(".")), key=str.casefold)
                     if "__MACOSX" in root:
                         continue
-                    if any(f.endswith('.json') and not f.startswith('._') and not f.startswith('.') for f in files):
+                    if any(f.endswith('.json') and not f.startswith('._') and not f.startswith('.') for f in sorted(files, key=str.casefold)):
                         material_data_directory_exists = True
                         material_data_directory = root
                         break
@@ -200,7 +201,7 @@ class GameMaterialDataImporter(ABC):
 
         material_data_files = []
         if material_data_directory:
-            for filename in os.listdir(material_data_directory):
+            for filename in sorted(os.listdir(material_data_directory), key=str.casefold):
                 if filename.endswith('.json') and not filename.startswith('._') and not filename.startswith('.'):
                     material_data_file = MaterialDataFile(filename)
                     material_data_files.append(material_data_file)

@@ -374,14 +374,16 @@ def _poll_job():
 
             # Pack textures if imported from an archive (.zip/.7z) OR if any image still
             # references a file inside job_dir before we delete job_dir.
-            norm_job_dir = os.path.normcase(os.path.abspath(job_dir))
+            from setup_wizard.utils.texture_utils import path_key
+            norm_job_dir = path_key(job_dir)
             is_arch = bool(_ACTIVE_JOB.get("is_archive", False))
             unpacked_in_job_dir = []
             for img in bpy.data.images:
                 if img.source not in ('FILE', 'SEQUENCE') or getattr(img, 'packed_file', None):
                     continue
                 fp = bpy.path.abspath(getattr(img, 'filepath', '') or '')
-                in_job_dir = bool(fp) and os.path.normcase(os.path.abspath(fp)).startswith(norm_job_dir + os.sep)
+                norm_fp = path_key(fp) if fp else ''
+                in_job_dir = bool(norm_fp) and (norm_fp.startswith(norm_job_dir + os.sep) or norm_fp == norm_job_dir)
                 if is_arch or in_job_dir:
                     try:
                         if fp and os.path.isfile(fp) and not img.has_data:
