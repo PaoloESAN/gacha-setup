@@ -36,6 +36,15 @@ class GI_OT_JoinMeshesOnArmature(Operator, CustomOperatorProperties):
                 from setup_wizard.utils.genshin_face_expressions import setup_scene_face_expressions
                 setup_scene_face_expressions(context.scene)
                 try:
+                    from setup_wizard.character_custom_setups import run_character_setup_stage
+                    run_character_setup_stage(
+                        "finish_setup",
+                        context=context,
+                        game_type=self.game_type,
+                    )
+                except Exception as exc_cs:
+                    print(f"[GI JOIN] Notice in character custom setup (finish_setup): {exc_cs}")
+                try:
                     from setup_wizard.milastra.milastra_setup import apply_milastra_face_skin_tint
                     apply_milastra_face_skin_tint()
                 except Exception as ex_mil:
