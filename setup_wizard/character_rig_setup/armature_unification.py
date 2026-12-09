@@ -211,9 +211,12 @@ def unify_multi_branch_armature(armature_obj):
 
 
 def is_sam_character(armature_obj):
-    """Return True if ``armature_obj`` resolves to HSR character Sam (including sam-robot)."""
-    if not armature_obj:
+    """Return True if ``armature_obj`` resolves to HSR character Sam (including sam-robot / firefly-destruction)."""
+    if not armature_obj or armature_obj.type != 'ARMATURE':
         return False
+    arm = getattr(armature_obj, "data", None)
+    if arm and arm.bones.get("Mirror") and any(b.name.endswith("_Mirror") for b in arm.bones):
+        return True
     try:
         from setup_wizard.character_rig_setup.rig_ui_utils import resolve_rig_character_name
         resolved = resolve_rig_character_name(armature_obj.name, arm_obj=armature_obj) or ""
