@@ -1984,6 +1984,7 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
             load_image_safely,
             load_wuwa_json_mappings,
             load_wuwa_json_material_parameters,
+            apply_wuwa_tacet_mark_decal,
             TEXTURE_TYPE_MAPPINGS_JAREDNYTS,
         )
 
@@ -2440,6 +2441,17 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
                             mat.use_transparency_overlap = False
                         except Exception:
                             pass
+
+            if mat_json_info and mat_json_info.get("use_xinghen", False):
+                try:
+                    apply_wuwa_tacet_mark_decal(
+                        mat,
+                        mat_json_info,
+                        folder=folder,
+                        recursive_images=recursive_images,
+                    )
+                except Exception as ex:
+                    print(f"[WUWA TEXTURES] Notice applying Tacet Mark (XingHen) on {mat.name}: {ex}")
 
         # If HET texture was found, enable See Through node groups
         if has_het_any:

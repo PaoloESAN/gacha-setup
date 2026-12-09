@@ -2661,6 +2661,9 @@ def rig_wuthering_waves_character(context=None):
         # Create breast circle controls for character
         create_wuwa_breast_controls(RigArmatureObj)
 
+        # Allow scaling finger master controls on X to curl just the fingertips (matching Genshin/ZZZ/HSR)
+        setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(RigArmatureObj)
+
         # First organize Rigify collections and UI
         clean_name = extract_clean_character_name(OrigArmature)
         organize_rigify_bone_collections(RigArmatureObj, orig_arm_name=OrigArmature, char_name=clean_name)
@@ -2948,6 +2951,24 @@ def create_wuwa_breast_controls(rig_obj):
             if b.name not in ["chest", "breast.L", "breast.R"]:
                 assign_bone_to_collection(rig_obj, b.name, 'Other')
                 b.hide = False
+
+
+def setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(rigified_rig):
+    if not rigified_rig:
+        return
+    if rigified_rig.animation_data and rigified_rig.animation_data.drivers:
+        for oDrv in rigified_rig.animation_data.drivers:
+            for variable in oDrv.driver.variables:
+                for target in variable.targets:
+                    if ".03" in oDrv.data_path and target.data_path.endswith("scale.y"):
+                        target.data_path = target.data_path[:-1] + "x"
+
+    fingerlist = ["thumb.01_master", "f_index.01_master", "f_middle.01_master", "f_ring.01_master", "f_pinky.01_master"]
+    for side in [".L", ".R"]:
+        for bone in fingerlist:
+            pb = rigified_rig.pose.bones.get(bone + side)
+            if pb:
+                pb.lock_scale[0] = False
 
 
 def organize_rigify_bone_collections(rig_obj, orig_arm_name=None, char_name=None):

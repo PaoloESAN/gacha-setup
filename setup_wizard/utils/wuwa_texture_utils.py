@@ -443,10 +443,14 @@ def load_wuwa_json_material_parameters(folder: str) -> Dict[str, Dict[str, Any]]
 
             textures = data.get("Textures", {})
             fur_tex_stem = ""
+            star_tex_stem = ""
             for tk, tv in textures.items():
-                if tk.lower() in ("fur_tex", "furtex") and tv:
+                if not tv:
+                    continue
+                if tk.lower() in ("fur_tex", "furtex") and not fur_tex_stem:
                     fur_tex_stem = str(tv).split(".")[-1].split("/")[-1]
-                    break
+                elif "xingstar" in str(tv).lower() and not star_tex_stem:
+                    star_tex_stem = str(tv).split("/")[-1].split(".")[0]
 
             entry = {
                 "stem": stem,
@@ -457,7 +461,9 @@ def load_wuwa_json_material_parameters(folder: str) -> Dict[str, Dict[str, Any]]
                 "normal_strength": normal_str,
                 "use_emission": use_emission,
                 "use_furry": bool(switches.get("UseFurry", False)),
+                "use_xinghen": bool(switches.get("UseXingHen", False)),
                 "fur_tex": fur_tex_stem,
+                "star_tex": star_tex_stem,
                 "switches": switches,
                 "scalars": scalars,
                 "colors": colors,
@@ -614,3 +620,321 @@ def load_wuwa_json_mappings(folder: str) -> Dict[str, Dict[str, str]]:
                 mappings[bang_key]["_D"] = mappings["hair"]["_D"]
 
     return mappings
+
+
+def _find_gustling_waters_blend() -> Optional[str]:
+    addon_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    cand = os.path.join(addon_dir, "shaders", "wuwa", "Gustling Waters.blend")
+    if os.path.isfile(cand):
+        return cand
+    return None
+
+
+def _get_or_create_tacet_mark_decal_group(star_tex_stem: str = "", folder: str = "", recursive_images=None):
+    """
+    Returns a NodeTree based on 'Tacet Mark' (from Gustling Waters.blend) adapted
+    as a self-contained shader overlay with 'Base Shader' and UV/side parameters.
+    """
+    import math
+    import bpy
+
+    standard_names = {"t_3xingstar_d", "t_5xingstar_d", "t_6xingstar_d"}
+    star_low = (star_tex_stem or "").lower()
+    is_custom_star = bool(star_low and star_low not in standard_names)
+    group_name = f"Tacet Mark Decal ({star_tex_stem})" if is_custom_star else "Tacet Mark Decal"
+
+    existing = bpy.data.node_groups.get(group_name)
+    if existing is not None and existing.interface.items_tree.get("Base Shader") and existing.interface.items_tree.get("UVpositionX"):
+        return existing
+
+    base_ng = bpy.data.node_groups.get("Tacet Mark")
+    if base_ng is None:
+        blend_path = _find_gustling_waters_blend()
+        if blend_path and os.path.isfile(blend_path):
+            with bpy.data.libraries.load(blend_path, link=False) as (data_from, data_to):
+                if "Tacet Mark" in data_from.node_groups:
+                    data_to.node_groups = ["Tacet Mark"]
+            base_ng = bpy.data.node_groups.get("Tacet Mark")
+
+    if base_ng is None:
+        return None
+
+    ng = base_ng.copy()
+    ng.name = group_name
+    ng.use_fake_user = True
+
+    iface = ng.interface
+    if not iface.items_tree.get("Base Shader"):
+        iface.new_socket(name="Base Shader", in_out='INPUT', socket_type='NodeSocketShader')
+    for sock_name, default_val in (
+        ("UVpositionX", 0.0),
+        ("UVpositionY", 0.0),
+        ("UVScaleX", 1.0),
+        ("UVScaleY", 1.0),
+        ("Rotation Angle (0-1)", 0.0),
+        ("XingHenPosition", 0.5),
+    ):
+        if not iface.items_tree.get(sock_name):
+            s = iface.new_socket(name=sock_name, in_out='INPUT', socket_type='NodeSocketFloat')
+            s.default_value = default_val
+
+    grp_in = next((n for n in ng.nodes if n.type == 'GROUP_INPUT'), None)
+    if grp_in is None:
+        grp_in = ng.nodes.new('NodeGroupInput')
+
+    # Build internal UV0 -> XingHen UV transform
+    # U: (u - 0.5) * UVScaleX - UVpositionX + 0.5
+    # V: 1.0 - ((1.0 - v) * UVScaleY + UVpositionY + 0.5)
+    uv0 = ng.nodes.new('ShaderNodeUVMap')
+    uv0.uv_map = "UV0"
+    uv0.location = (-1600, 0)
+    sep0 = ng.nodes.new('ShaderNodeSeparateXYZ')
+    sep0.location = (-1420, 0)
+    ng.links.new(uv0.outputs['UV'], sep0.inputs['Vector'])
+
+    def _math(op, x, y):
+        n = ng.nodes.new('ShaderNodeMath')
+        n.operation = op
+        n.location = (x, y)
+        return n
+
+    sub_u = _math('SUBTRACT', -1240, 120); sub_u.inputs[1].default_value = 0.5
+    mul_u = _math('MULTIPLY', -1080, 120)
+    sub_px = _math('SUBTRACT', -920, 120)
+    add_u = _math('ADD', -760, 120); add_u.inputs[1].default_value = 0.5
+    ng.links.new(sep0.outputs['X'], sub_u.inputs[0])
+    ng.links.new(sub_u.outputs['Value'], mul_u.inputs[0])
+    ng.links.new(grp_in.outputs["UVScaleX"], mul_u.inputs[1])
+    ng.links.new(mul_u.outputs['Value'], sub_px.inputs[0])
+    ng.links.new(grp_in.outputs["UVpositionX"], sub_px.inputs[1])
+    ng.links.new(sub_px.outputs['Value'], add_u.inputs[0])
+
+    sub_1v = _math('SUBTRACT', -1240, -120); sub_1v.inputs[0].default_value = 1.0
+    mul_v = _math('MULTIPLY', -1080, -120)
+    add_py = _math('ADD', -920, -120)
+    add_half = _math('ADD', -760, -120); add_half.inputs[1].default_value = 0.5
+    sub_fv = _math('SUBTRACT', -600, -120); sub_fv.inputs[0].default_value = 1.0
+    ng.links.new(sep0.outputs['Y'], sub_1v.inputs[1])
+    ng.links.new(sub_1v.outputs['Value'], mul_v.inputs[0])
+    ng.links.new(grp_in.outputs["UVScaleY"], mul_v.inputs[1])
+    ng.links.new(mul_v.outputs['Value'], add_py.inputs[0])
+    ng.links.new(grp_in.outputs["UVpositionY"], add_py.inputs[1])
+    ng.links.new(add_py.outputs['Value'], add_half.inputs[0])
+    ng.links.new(add_half.outputs['Value'], sub_fv.inputs[1])
+
+    comb = ng.nodes.new('ShaderNodeCombineXYZ')
+    comb.location = (-440, 0)
+    ng.links.new(add_u.outputs['Value'], comb.inputs['X'])
+    ng.links.new(sub_fv.outputs['Value'], comb.inputs['Y'])
+
+    # Angle = -2 * pi * Rotation Angle (0-1)
+    mul_ang = _math('MULTIPLY', -440, -180)
+    mul_ang.inputs[1].default_value = -2.0 * math.pi
+    ng.links.new(grp_in.outputs["Rotation Angle (0-1)"], mul_ang.inputs[0])
+
+    vrot = ng.nodes.new('ShaderNodeVectorRotate')
+    vrot.rotation_type = 'Z_AXIS'
+    vrot.location = (-260, 0)
+    vrot.inputs['Center'].default_value = (0.5, 0.5, 0.0)
+    ng.links.new(comb.outputs['Vector'], vrot.inputs['Vector'])
+    ng.links.new(mul_ang.outputs['Value'], vrot.inputs['Angle'])
+
+    uv_out_sock = vrot.outputs['Vector']
+
+    # Wire transformed UV and set CLIP on all star image textures
+    tex_nodes = [n for n in ng.nodes if n.type == 'TEX_IMAGE']
+    for tn in tex_nodes:
+        tn.extension = 'CLIP'
+        ng.links.new(uv_out_sock, tn.inputs["Vector"])
+
+    # If custom star texture (e.g. T_6XingStar02_D), load and assign it to the matching slot
+    if is_custom_star and folder:
+        custom_img = None
+        for root_f, _, files_f in os.walk(folder):
+            if "__MACOSX" in root_f:
+                continue
+            for fn in files_f:
+                if os.path.splitext(fn)[0].lower() == star_low:
+                    custom_img = load_image_safely(os.path.join(root_f, fn), "_D")
+                    break
+            if custom_img is not None:
+                break
+        if custom_img is not None:
+            for tn in tex_nodes:
+                img_low = tn.image.name.lower() if tn.image else ""
+                if ("3xingstar" in star_low and "3xingstar" in img_low) or \
+                   ("5xingstar" in star_low and "5xingstar" in img_low) or \
+                   ("6xingstar" in star_low and "6xingstar" in img_low):
+                    tn.image = custom_img
+
+    # Replace Transparent BSDF with Base Shader and multiply Fac by Side Mask & UV bounds
+    grp_out = next((n for n in ng.nodes if n.type == 'GROUP_OUTPUT'), None)
+    if grp_out and grp_out.inputs.get("Shader") and grp_out.inputs["Shader"].links:
+        final_mix = grp_out.inputs["Shader"].links[0].from_node
+        if final_mix.type == 'MIX_SHADER':
+            # Shader[1] was Transparent BSDF -> replace with Base Shader
+            for lk in list(final_mix.inputs[1].links):
+                ng.links.remove(lk)
+            ng.links.new(grp_in.outputs["Base Shader"], final_mix.inputs[1])
+
+            fac_in = final_mix.inputs[0]
+            if fac_in.links:
+                orig_fac_sock = fac_in.links[0].from_socket
+                ng.links.remove(fac_in.links[0])
+
+                # 1. UV [0.005, 0.995] bounds mask
+                sep_uv = ng.nodes.new('ShaderNodeSeparateXYZ')
+                sep_uv.location = (final_mix.location.x - 680, final_mix.location.y + 320)
+                ng.links.new(uv_out_sock, sep_uv.inputs['Vector'])
+
+                ux_gt0 = _math('GREATER_THAN', final_mix.location.x - 520, final_mix.location.y + 380); ux_gt0.inputs[1].default_value = 0.005
+                ux_lt1 = _math('LESS_THAN', final_mix.location.x - 520, final_mix.location.y + 320); ux_lt1.inputs[1].default_value = 0.995
+                uy_gt0 = _math('GREATER_THAN', final_mix.location.x - 520, final_mix.location.y + 260); uy_gt0.inputs[1].default_value = 0.005
+                uy_lt1 = _math('LESS_THAN', final_mix.location.x - 520, final_mix.location.y + 200); uy_lt1.inputs[1].default_value = 0.995
+                ng.links.new(sep_uv.outputs['X'], ux_gt0.inputs[0])
+                ng.links.new(sep_uv.outputs['X'], ux_lt1.inputs[0])
+                ng.links.new(sep_uv.outputs['Y'], uy_gt0.inputs[0])
+                ng.links.new(sep_uv.outputs['Y'], uy_lt1.inputs[0])
+
+                mul_ux = _math('MULTIPLY', final_mix.location.x - 360, final_mix.location.y + 350)
+                mul_uy = _math('MULTIPLY', final_mix.location.x - 360, final_mix.location.y + 230)
+                mul_uv = _math('MULTIPLY', final_mix.location.x - 220, final_mix.location.y + 290)
+                ng.links.new(ux_gt0.outputs['Value'], mul_ux.inputs[0])
+                ng.links.new(ux_lt1.outputs['Value'], mul_ux.inputs[1])
+                ng.links.new(uy_gt0.outputs['Value'], mul_uy.inputs[0])
+                ng.links.new(uy_lt1.outputs['Value'], mul_uy.inputs[1])
+                ng.links.new(mul_ux.outputs['Value'], mul_uv.inputs[0])
+                ng.links.new(mul_uy.outputs['Value'], mul_uv.inputs[1])
+
+                # 2. Internal Side Mask via UV3 & XingHenPosition
+                uv3 = ng.nodes.new('ShaderNodeUVMap')
+                uv3.uv_map = "UV3"
+                uv3.location = (final_mix.location.x - 840, final_mix.location.y + 80)
+                sep3 = ng.nodes.new('ShaderNodeSeparateXYZ')
+                sep3.location = (final_mix.location.x - 680, final_mix.location.y + 80)
+                ng.links.new(uv3.outputs['UV'], sep3.inputs['Vector'])
+
+                uv3_gt = _math('GREATER_THAN', final_mix.location.x - 520, final_mix.location.y + 110); uv3_gt.inputs[1].default_value = 0.5
+                uv3_lt = _math('LESS_THAN', final_mix.location.x - 520, final_mix.location.y + 40); uv3_lt.inputs[1].default_value = 0.5
+                ng.links.new(sep3.outputs['X'], uv3_gt.inputs[0])
+                ng.links.new(sep3.outputs['X'], uv3_lt.inputs[0])
+
+                is_both = _math('LESS_THAN', final_mix.location.x - 520, final_mix.location.y - 40); is_both.inputs[1].default_value = 0.25
+                is_neg = _math('GREATER_THAN', final_mix.location.x - 520, final_mix.location.y - 110); is_neg.inputs[1].default_value = 0.749
+                ng.links.new(grp_in.outputs["XingHenPosition"], is_both.inputs[0])
+                ng.links.new(grp_in.outputs["XingHenPosition"], is_neg.inputs[0])
+
+                mix_lr = ng.nodes.new('ShaderNodeMix')
+                mix_lr.data_type = 'FLOAT'
+                mix_lr.location = (final_mix.location.x - 360, final_mix.location.y + 60)
+                ng.links.new(is_neg.outputs['Value'], mix_lr.inputs['Factor'])
+                ng.links.new(uv3_gt.outputs['Value'], mix_lr.inputs['A'])
+                ng.links.new(uv3_lt.outputs['Value'], mix_lr.inputs['B'])
+
+                mix_both = ng.nodes.new('ShaderNodeMix')
+                mix_both.data_type = 'FLOAT'
+                mix_both.location = (final_mix.location.x - 220, final_mix.location.y + 60)
+                mix_both.inputs['B'].default_value = 1.0
+                ng.links.new(is_both.outputs['Value'], mix_both.inputs['Factor'])
+                ng.links.new(mix_lr.outputs['Result'], mix_both.inputs['A'])
+
+                mul_side = _math('MULTIPLY', final_mix.location.x - 100, final_mix.location.y + 180)
+                ng.links.new(mul_uv.outputs['Value'], mul_side.inputs[0])
+                ng.links.new(mix_both.outputs['Result'], mul_side.inputs[1])
+
+                mul_mask = _math('MULTIPLY', final_mix.location.x - 20, final_mix.location.y + 120)
+                mul_mask.use_clamp = True
+                ng.links.new(orig_fac_sock, mul_mask.inputs[0])
+                ng.links.new(mul_side.outputs['Value'], mul_mask.inputs[1])
+                ng.links.new(mul_mask.outputs['Value'], fac_in)
+
+    return ng
+
+
+def apply_wuwa_tacet_mark_decal(mat, mat_json_info: dict, folder: str = "", recursive_images=None) -> bool:
+    """
+    Wires a self-contained 'Tacet Mark Decal' (XingHen) overlay onto a Wuthering Waves
+    material whose Material Instance JSON has 'UseXingHen': true.
+    """
+    import bpy
+
+    if not mat or not mat.use_nodes or not mat.node_tree:
+        return False
+
+    nt = mat.node_tree
+    nodes = nt.nodes
+    links = nt.links
+
+    star_tex_stem = (mat_json_info.get("star_tex") or "").strip()
+    ng = _get_or_create_tacet_mark_decal_group(star_tex_stem, folder=folder, recursive_images=recursive_images)
+    if ng is None:
+        return False
+
+    scalars = mat_json_info.get("scalars", {}) or {}
+    pos_x = float(scalars.get("UVpositionX", 0.0))
+    pos_y = float(scalars.get("UVpositionY", 0.0))
+    scale_x = float(scalars.get("UVScaleX", 1.0))
+    scale_y = float(scalars.get("UVScaleY", 1.0))
+    rot_01 = float(scalars.get("Rotation Angle (0-1) (S)", 0.0)) % 1.0
+    xinghen_pos = float(scalars.get("XingHenPosition", 0.5))
+
+    # Determine star type slider: 0 = 3 Star, 1 = 5 Star, 2 = 6 Star
+    star_low = star_tex_stem.lower()
+    if "3xingstar" in star_low:
+        tex_slider = 0.0
+    elif "6xingstar" in star_low:
+        tex_slider = 2.0
+    else:
+        tex_slider = 1.0
+
+    # Clean up existing XingHen helper nodes if re-applying (preserve Base Shader connection)
+    decal_node = next(
+        (n for n in nodes if n.type == 'GROUP' and n.node_tree and n.node_tree.name.startswith("Tacet Mark Decal")),
+        None,
+    )
+    out_node = next((n for n in nodes if n.type == 'OUTPUT_MATERIAL' and n.is_active_output), None)
+    if out_node is None:
+        out_node = next((n for n in nodes if n.type == 'OUTPUT_MATERIAL'), None)
+    if out_node is None:
+        return False
+
+    base_shader_sock = None
+    if decal_node is not None:
+        if decal_node.inputs.get("Base Shader") and decal_node.inputs["Base Shader"].links:
+            base_shader_sock = decal_node.inputs["Base Shader"].links[0].from_socket
+    else:
+        if out_node.inputs.get("Surface") and out_node.inputs["Surface"].links:
+            base_shader_sock = out_node.inputs["Surface"].links[0].from_socket
+
+    # Remove any old external XingHen helper nodes
+    for n in list(nodes):
+        if n.get("ww_xinghen_node") and n != decal_node:
+            nodes.remove(n)
+
+    if decal_node is None:
+        decal_node = nodes.new('ShaderNodeGroup')
+        decal_node.name = "Tacet Mark Decal"
+        decal_node.label = "Tacet Mark Decal"
+    decal_node.node_tree = ng
+    decal_node["ww_xinghen_node"] = True
+    decal_node.location = (out_node.location.x - 260, out_node.location.y - 120)
+
+    for inp_name, val in (
+        ("Texture Slider", tex_slider),
+        ("UVpositionX", pos_x),
+        ("UVpositionY", pos_y),
+        ("UVScaleX", scale_x),
+        ("UVScaleY", scale_y),
+        ("Rotation Angle (0-1)", rot_01),
+        ("XingHenPosition", xinghen_pos),
+    ):
+        sock = decal_node.inputs.get(inp_name)
+        if sock is not None:
+            for lk in list(sock.links):
+                links.remove(lk)
+            sock.default_value = val
+
+    if base_shader_sock is not None:
+        links.new(base_shader_sock, decal_node.inputs['Base Shader'])
+    links.new(decal_node.outputs['Shader'], out_node.inputs['Surface'])
+    return True
