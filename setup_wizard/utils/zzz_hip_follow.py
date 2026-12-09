@@ -148,17 +148,6 @@ def _angle_name_for(side):
     return f'MCH-ZZZ-HipAngle.{side}'
 
 
-def _enable_preserve_volume(armature, meshes, thigh_names):
-    """Enable Dual Quaternion volume preservation on hip/thigh body meshes."""
-    for mesh in meshes:
-        if not any(re.fullmatch(r'Skn_[LR]_Pelvis_0[1-4]', g.name) or g.name in thigh_names
-                   for g in mesh.vertex_groups):
-            continue
-        for mod in mesh.modifiers:
-            if mod.type == 'ARMATURE' and mod.object == armature:
-                mod.use_deform_preserve_volume = True
-
-
 def _configure_pivot_constraints(armature, pivot_name, thigh_name, angle_name, slot, side, influence_scale, thigh_length):
     pivot = armature.pose.bones[pivot_name]
     rot = pivot.constraints.get('ZZZ Hip Follow') or pivot.constraints.new('COPY_ROTATION')
@@ -257,7 +246,6 @@ def setup_zzz_hip_follow(armature, influence=0.5):
 
     for mesh in meshes:
         smooth_hip_weights(mesh, armature, plans)
-    _enable_preserve_volume(armature, meshes, {thigh for _, thigh, _, _, _ in side_plans})
 
     influence_scale = influence / 0.5 if influence else 0.0
 
