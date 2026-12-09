@@ -242,6 +242,69 @@ def unregister():
             pass
 
 
+def _get_bundled_addon_version(zip_path):
+    """Read bl_info['version'] tuple from a bundled dependency zip, or None."""
+    import ast
+    import zipfile
+    if not os.path.isfile(zip_path):
+        return None
+    try:
+        with zipfile.ZipFile(zip_path, 'r') as zf:
+            for member in zf.namelist():
+                if member.endswith('__init__.py') and member.count('/') == 1:
+                    src = zf.read(member).decode('utf-8', errors='replace')
+                    tree = ast.parse(src)
+                    for node in tree.body:
+                        if isinstance(node, ast.Assign):
+                            for target in node.targets:
+                                if isinstance(target, ast.Name) and target.id == 'bl_info':
+                                    info = ast.literal_eval(node.value)
+                                    ver = info.get('version')
+                                    if isinstance(ver, (tuple, list)):
+                                        return tuple(ver)
+    except Exception:
+        pass
+    return None
+
+
+def _get_installed_addon_info(search_key):
+    """Return (module_name, version_tuple, module_obj) for an installed addon matching search_key."""
+    import addon_utils
+    from setup_wizard.utils.optional_addons import find_addon
+    mod_name = find_addon(search_key)
+    if not mod_name:
+        return None, None, None
+    mod_obj = next((m for m in addon_utils.modules(refresh=False) if m.__name__ == mod_name), None)
+    ver = None
+    if mod_obj is not None:
+        bl_ver = addon_utils.module_bl_info(mod_obj).get('version')
+        if isinstance(bl_ver, (tuple, list)):
+            ver = tuple(bl_ver)
+    return mod_name, ver, mod_obj
+
+
+def _uninstall_addon_module(mod_name, mod_obj=None):
+    """Disable and remove an installed addon module before replacing it."""
+    import addon_utils
+    import shutil
+    try:
+        addon_utils.disable(mod_name, default_set=True)
+    except Exception:
+        pass
+    try:
+        bpy.ops.preferences.addon_remove(module=mod_name)
+    except Exception as ex:
+        print(f'Notice removing addon {mod_name}: {ex}')
+    if mod_obj is not None and getattr(mod_obj, '__file__', None):
+        mod_dir = os.path.dirname(os.path.abspath(mod_obj.__file__))
+        if os.path.isdir(mod_dir) and os.path.basename(mod_dir).lower() != 'addons':
+            try:
+                shutil.rmtree(mod_dir)
+            except Exception:
+                pass
+    addon_utils.modules(refresh=True)
+
+
 def on_register():
     installed = []
     try:
@@ -260,6 +323,17 @@ def on_register():
                     import addon_utils
                     from setup_wizard.utils.optional_addons import find_addon
                     addon_utils.enable(find_addon('rigify'), default_set=True)
+                    continue
+                if search_key == 'expy' and filename:
+                    bundled_path = os.path.join(os.path.dirname(__file__), 'dependencies', filename)
+                    bundled_ver = _get_bundled_addon_version(bundled_path)
+                    mod_name, inst_ver, mod_obj = _get_installed_addon_info('expy')
+                    if bundled_ver and mod_name and (inst_ver is None or inst_ver < bundled_ver):
+                        print(f'[SETUP WIZARD] Replacing Expy-Kit version {inst_ver} ({mod_name}) with bundled {bundled_ver}...')
+                        _uninstall_addon_module(mod_name, mod_obj)
+                        name = install_addon(default_module, filename, search_key, overwrite=True)
+                        if name:
+                            installed.append(name)
                 continue
             if filename:
                 name = install_addon(default_module, filename, search_key)
@@ -278,11 +352,11 @@ def is_addon_enabled_or_installed(search_key):
     return addon_installed(search_key)
 
 
-def install_addon(addon, filename, search_key=""):
+def install_addon(addon, filename, search_key="", overwrite=False):
     addon_path = os.path.join(os.path.dirname(__file__), 'dependencies', filename)
     if os.path.exists(addon_path):
         print(f'Installing addon: {addon_path}')
-        result = bpy.ops.preferences.addon_install(filepath=addon_path, overwrite=False)
+        result = bpy.ops.preferences.addon_install(filepath=addon_path, overwrite=overwrite)
         import addon_utils
         addon_utils.modules(refresh=True)
         from setup_wizard.utils.optional_addons import find_addon

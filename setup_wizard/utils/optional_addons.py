@@ -31,9 +31,23 @@ def addon_installed(search_key):
     return find_addon(search_key) is not None
 
 
+_REQUIRED_OP_TYPES = {
+    'expy': ('OBJECT_OT_expykit_extract_metarig', 'OBJECT_OT_expykit_convert_bone_names'),
+}
+
+
+def _required_ops_registered(search_key):
+    op_names = _REQUIRED_OP_TYPES.get(search_key.lower(), ())
+    return bool(op_names) and all(hasattr(bpy.types, name) for name in op_names)
+
+
 @contextmanager
 def temporary_addon(search_key):
     """Nested uses share registration; only undo registration owned by this call."""
+    if _required_ops_registered(search_key):
+        yield find_addon(search_key) or search_key
+        return
+
     module = find_addon(search_key)
     if not module:
         raise RuntimeError(f'{search_key} is required. Install the add-on first; it can remain disabled.')
@@ -44,7 +58,7 @@ def temporary_addon(search_key):
             # Some dependencies read their preferences entry during register().
             # Remove only the entry this scope created after the operation.
             addon_utils.enable(module, default_set=True, persistent=False)
-            if not addon_utils.check(module)[1]:
+            if not addon_utils.check(module)[1] and not _required_ops_registered(search_key):
                 raise RuntimeError(f'Could not activate installed dependency: {module}')
         yield module
     finally:
@@ -52,7 +66,8 @@ def temporary_addon(search_key):
             addon_utils.disable(module, default_set=not was_enabled)
         elif not was_enabled and module in bpy.context.preferences.addons:
             entry = bpy.context.preferences.addons.get(module)
-            bpy.context.preferences.addons.remove(entry)
+            if entry is not None:
+                bpy.context.preferences.addons.remove(entry)
 
 
 def uses_addon(search_key):
