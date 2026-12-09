@@ -324,12 +324,12 @@ def on_register():
                     from setup_wizard.utils.optional_addons import find_addon
                     addon_utils.enable(find_addon('rigify'), default_set=True)
                     continue
-                if search_key == 'expy' and filename:
+                if search_key in ('expy', 'ueformat') and filename:
                     bundled_path = os.path.join(os.path.dirname(__file__), 'dependencies', filename)
                     bundled_ver = _get_bundled_addon_version(bundled_path)
-                    mod_name, inst_ver, mod_obj = _get_installed_addon_info('expy')
+                    mod_name, inst_ver, mod_obj = _get_installed_addon_info(search_key)
                     if bundled_ver and mod_name and (inst_ver is None or inst_ver < bundled_ver):
-                        print(f'[SETUP WIZARD] Replacing Expy-Kit version {inst_ver} ({mod_name}) with bundled {bundled_ver}...')
+                        print(f'[SETUP WIZARD] Replacing {mod_name} version {inst_ver} with bundled {bundled_ver}...')
                         _uninstall_addon_module(mod_name, mod_obj)
                         name = install_addon(default_module, filename, search_key, overwrite=True)
                         if name:
