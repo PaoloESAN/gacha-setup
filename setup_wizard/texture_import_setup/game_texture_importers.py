@@ -1927,6 +1927,9 @@ class NevernessToEvernessTextureImporterFacade(GameTextureImporter):
                                     except Exception:
                                         pass
 
+            from setup_wizard.replace_default_materials_setup.game_default_material_replacers import apply_nte_fur_material_setup
+            apply_nte_fur_material_setup(mat, best_diff=best_diff)
+
         from setup_wizard.replace_default_materials_setup.game_default_material_replacers import ensure_hair_white_texture
         ensure_hair_white_texture(folder, image_files)
 

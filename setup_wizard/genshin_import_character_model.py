@@ -618,22 +618,30 @@ class HNA_OT_SetUpCharacter(Operator, BasicSetupUIOperator):
     bl_label = "Honkai: Nexus Anima: Set Up Character (UI)"
 
 
-def find_all_uemodel_files(directory_or_file):
+def find_all_uemodel_files(directory_or_file, include_siblings=False):
     """
-    Finds all .uemodel files in the given directory (sorted largest first),
-    or returns [file] when given a single .uemodel file path.
+    Finds all .uemodel / .ueformat files in the given directory (sorted largest first),
+    or returns [file] when given a single .uemodel / .ueformat file path (unless
+    ``include_siblings=True``, in which case it scans the parent directory).
     """
     if not directory_or_file:
         return []
 
+    exts = (".uemodel", ".ueformat")
+
     if os.path.isfile(directory_or_file):
         if os.path.basename(directory_or_file).startswith("._"):
             real_cand = os.path.join(os.path.dirname(directory_or_file), os.path.basename(directory_or_file)[2:])
-            if os.path.isfile(real_cand) and real_cand.lower().endswith(".uemodel"):
-                return [real_cand]
-        elif directory_or_file.lower().endswith(".uemodel"):
-            return [directory_or_file]
-        directory_or_file = os.path.dirname(directory_or_file)
+            if os.path.isfile(real_cand) and real_cand.lower().endswith(exts):
+                if not include_siblings:
+                    return [real_cand]
+                directory_or_file = os.path.dirname(real_cand)
+        elif directory_or_file.lower().endswith(exts):
+            if not include_siblings:
+                return [directory_or_file]
+            directory_or_file = os.path.dirname(directory_or_file)
+        else:
+            directory_or_file = os.path.dirname(directory_or_file)
 
     if not os.path.isdir(directory_or_file):
         return []
@@ -645,7 +653,7 @@ def find_all_uemodel_files(directory_or_file):
         for file_name in files:
             if file_name.startswith("._") or file_name.startswith("."):
                 continue
-            if file_name.lower().endswith(".uemodel"):
+            if file_name.lower().endswith(exts):
                 full_path = os.path.join(root, file_name)
                 try:
                     size = os.path.getsize(full_path)
@@ -1067,7 +1075,7 @@ class NTE_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
                 self.report({"ERROR"}, f"Failed to extract archive: {e_ext}")
                 return {"CANCELLED"}
 
-        uemodel_paths = find_all_uemodel_files(self.filepath)
+        uemodel_paths = find_all_uemodel_files(self.filepath, include_siblings=True)
         if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
             self.report({"ERROR"}, f"No .uemodel file found in: {self.filepath}")
             return {"CANCELLED"}
@@ -1945,7 +1953,7 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
                     character_model_file_path_or_directory = real_f
 
         if self.game_type == GameType.NEVERNESS_TO_EVERNESS.name:
-            uemodel_paths = find_all_uemodel_files(character_model_file_path_or_directory)
+            uemodel_paths = find_all_uemodel_files(character_model_file_path_or_directory, include_siblings=True)
             if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
                 self.report({"ERROR"}, f"No .uemodel file found in: {character_model_file_path_or_directory}")
                 raise RuntimeError(f"No .uemodel file found in: {character_model_file_path_or_directory}")

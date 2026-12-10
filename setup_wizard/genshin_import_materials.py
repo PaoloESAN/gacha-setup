@@ -456,6 +456,45 @@ def copy_nte_modifiers_to_character_models():
     # 3. Find node groups for Light Vectors and Outlines
     ng_light = next((ng for ng in bpy.data.node_groups if any(k in ng.name for k in ["Light Vectors", "灯光矢量"])), None)
     ng_outline = next((ng for ng in bpy.data.node_groups if any(k in ng.name for k in ["几何节点描边", "描边", "Outline", "Outlines"])), None)
+    if ng_outline and not ng_outline.nodes.get("NTE_NoOutline_Filter"):
+        try:
+            g_in = next((n for n in ng_outline.nodes if n.type == 'GROUP_INPUT'), None)
+            g_out = next((n for n in ng_outline.nodes if n.type == 'GROUP_OUTPUT'), None)
+            inner_grp = next((n for n in ng_outline.nodes if n.type == 'GROUP'), None)
+            if g_in and g_out and inner_grp:
+                geo_in_sock = next((s for s in g_in.outputs if s.type == 'GEOMETRY'), None)
+                geo_out_sock = next((s for s in g_out.inputs if s.type == 'GEOMETRY'), None)
+                inner_geo_in = next((s for s in inner_grp.inputs if s.type == 'GEOMETRY'), None)
+                inner_geo_out = next((s for s in inner_grp.outputs if s.type == 'GEOMETRY'), None)
+                if geo_in_sock and geo_out_sock and inner_geo_in and inner_geo_out:
+                    attr_node = ng_outline.nodes.new('GeometryNodeInputNamedAttribute')
+                    attr_node.name = "NTE_NoOutline_Attr"
+                    attr_node.data_type = 'BOOLEAN'
+                    attr_node.inputs['Name'].default_value = "nte_no_outline"
+                    attr_node.location = (inner_grp.location.x - 420, inner_grp.location.y - 180)
+
+                    sep_node = ng_outline.nodes.new('GeometryNodeSeparateGeometry')
+                    sep_node.name = "NTE_NoOutline_Filter"
+                    sep_node.domain = 'FACE'
+                    sep_node.location = (inner_grp.location.x - 220, inner_grp.location.y)
+
+                    join_node = ng_outline.nodes.new('GeometryNodeJoinGeometry')
+                    join_node.name = "NTE_NoOutline_Join"
+                    join_node.location = (inner_grp.location.x + 220, inner_grp.location.y)
+
+                    for l in list(inner_geo_in.links):
+                        ng_outline.links.remove(l)
+                    for l in list(geo_out_sock.links):
+                        ng_outline.links.remove(l)
+
+                    ng_outline.links.new(geo_in_sock, sep_node.inputs['Geometry'])
+                    ng_outline.links.new(attr_node.outputs['Attribute'], sep_node.inputs['Selection'])
+                    ng_outline.links.new(sep_node.outputs['Inverted'], inner_geo_in)
+                    ng_outline.links.new(inner_geo_out, join_node.inputs['Geometry'])
+                    ng_outline.links.new(sep_node.outputs['Selection'], join_node.inputs['Geometry'])
+                    ng_outline.links.new(join_node.outputs['Geometry'], geo_out_sock)
+        except Exception as ex_ol_filter:
+            print(f"[NTE Outlines] Notice adding nte_no_outline filter: {ex_ol_filter}")
 
     # Character mesh objects: all character meshes, excluding temp template/sphere meshes and eyestar
     temp_mesh_names = ["球体", "sphere", "template", "shader", "eyestar", "eye_star", "eye star", "eyespecular", "eye_specular"]
@@ -537,6 +576,20 @@ def copy_nte_modifiers_to_character_models():
             set_nte_gn_input(mod_o, ["Socket_3", "描边权重", "Weight"], 1.0)
             if mrim_mat:
                 set_nte_gn_input(mod_o, ["Socket_6", "描边颜色", "Outline Material", "mrim"], mrim_mat)
+            no_outline_indices = {
+                idx for idx, s in enumerate(mesh_obj.material_slots)
+                if s.material and s.material.get("nte_no_outline")
+            }
+            if no_outline_indices and mesh_obj.data and len(mesh_obj.data.polygons) > 0:
+                attr = mesh_obj.data.attributes.get("nte_no_outline")
+                if attr is None or attr.domain != 'FACE' or attr.data_type != 'BOOLEAN':
+                    if attr is not None:
+                        mesh_obj.data.attributes.remove(attr)
+                    attr = mesh_obj.data.attributes.new(name="nte_no_outline", type='BOOLEAN', domain='FACE')
+                attr.data.foreach_set(
+                    "value",
+                    [p.material_index in no_outline_indices for p in mesh_obj.data.polygons],
+                )
 
     # Clean up any leftover template sphere objects
     for o in list(bpy.data.objects):

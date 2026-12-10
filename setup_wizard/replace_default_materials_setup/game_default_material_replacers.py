@@ -3149,6 +3149,89 @@ def setup_common_face_material(mat, folder=None, image_files=None):
         pass
 
 
+def apply_nte_fur_material_setup(mat, best_diff=None):
+    """Applies WuWa-style fur alpha transparency and outline exclusion to an NTE fur material."""
+    if not mat or not mat.use_nodes or not mat.node_tree:
+        return False
+
+    mat_name_lower = mat.name.lower()
+    nt = mat.node_tree
+
+    diff_node = None
+    for n in nt.nodes:
+        if n.type == 'TEX_IMAGE' and (
+            (getattr(n, 'label', '') or '').split('.')[0] in ('NTE_Body_Diffuse', 'NTE_Hair_Diffuse')
+            or n.name.split('.')[0] in ('NTE_Body_Diffuse', 'NTE_Hair_Diffuse')
+        ):
+            diff_node = n
+            break
+    if diff_node is None:
+        for n in nt.nodes:
+            if n.type == 'TEX_IMAGE' and n.image and 'fur' in n.image.name.lower():
+                diff_node = n
+                break
+
+    diff_img = diff_node.image if diff_node else None
+    diff_name_low = diff_img.name.lower() if diff_img else ""
+    best_diff_low = (best_diff or "").lower()
+    is_fur = (
+        any(k in mat_name_lower for k in ("fur", "flur"))
+        or "fur" in diff_name_low
+        or "fur" in best_diff_low
+    )
+    if not is_fur or diff_node is None or diff_img is None:
+        return False
+
+    mat["nte_no_outline"] = True
+    mat["nte_is_fur"] = True
+    if hasattr(mat, "surface_render_method"):
+        try:
+            mat.surface_render_method = 'DITHERED'
+        except Exception:
+            pass
+    if hasattr(mat, "blend_method"):
+        try:
+            mat.blend_method = 'HASHED'
+        except Exception:
+            pass
+    if hasattr(mat, "shadow_method"):
+        try:
+            mat.shadow_method = 'HASHED'
+        except Exception:
+            pass
+    try:
+        diff_img.alpha_mode = 'STRAIGHT'
+    except Exception:
+        pass
+
+    out_node = next((n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL'), None)
+    if out_node is not None:
+        surf_in = out_node.inputs.get("Surface")
+        alpha_out = diff_node.outputs.get("Alpha")
+        if surf_in is not None and alpha_out is not None and surf_in.is_linked:
+            existing_mix = nt.nodes.get("NTE Fur Mix Shader")
+            if existing_mix is None:
+                orig_from_socket = surf_in.links[0].from_socket
+                for link in list(surf_in.links):
+                    nt.links.remove(link)
+                trans_node = nt.nodes.get("NTE Fur Transparent")
+                if trans_node is None:
+                    trans_node = nt.nodes.new("ShaderNodeBsdfTransparent")
+                    trans_node.name = "NTE Fur Transparent"
+                    trans_node.location = (out_node.location.x - 360, out_node.location.y - 160)
+                mix_node = nt.nodes.new("ShaderNodeMixShader")
+                mix_node.name = "NTE Fur Mix Shader"
+                mix_node.location = (out_node.location.x - 160, out_node.location.y)
+                nt.links.new(alpha_out, mix_node.inputs[0])
+                nt.links.new(trans_node.outputs["BSDF"], mix_node.inputs[1])
+                nt.links.new(orig_from_socket, mix_node.inputs[2])
+                nt.links.new(mix_node.outputs["Shader"], surf_in)
+            else:
+                nt.links.new(alpha_out, existing_mix.inputs[0])
+    print(f"[NTE FUR] Wired '{diff_img.name}'.Alpha -> Transparent/DITHERED on '{mat.name}' (nte_no_outline=True)")
+    return True
+
+
 class NevernessToEvernessDefaultMaterialReplacer(GameDefaultMaterialReplacer):
     def __init__(self, blender_operator, context):
         self.blender_operator = blender_operator
@@ -3304,6 +3387,11 @@ class NevernessToEvernessDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                                                 n.inputs[s_name].default_value = float(s_val)
                                             except Exception:
                                                 pass
+                            apply_nte_fur_material_setup(mat, best_diff=mat_info.get("textures", {}).get("diffuse"))
+                        else:
+                            apply_nte_fur_material_setup(mat)
+                    else:
+                        apply_nte_fur_material_setup(mat)
 
         if folder and image_files:
             for ng_name in ['异环-头发', '异环-身体', '异环-面部', 'Matcap采样']:
