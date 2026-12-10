@@ -72,9 +72,24 @@ def align_head_controller_widget(rig):
     if not control or not eyes or not control.custom_shape or not eyes.custom_shape:
         return
     transform = control.custom_shape_transform or control
+    # Match Genshin proportion (~24% of eye tracker width) and tuck right below center.
+    eye_verts = eyes.custom_shape.data.vertices
+    eye_scale_x = eyes.custom_shape_scale_xyz.x * (eyes.bone.length if eyes.use_custom_shape_bone_size else 1.0)
+    eye_scale_y = eyes.custom_shape_scale_xyz.y * (eyes.bone.length if eyes.use_custom_shape_bone_size else 1.0)
+    eye_width = (max(v.co.x for v in eye_verts) - min(v.co.x for v in eye_verts)) * eye_scale_x
+    ctrl_verts = control.custom_shape.data.vertices
+    ctrl_raw_width = max(v.co.x for v in ctrl_verts) - min(v.co.x for v in ctrl_verts)
+    if eye_width > 0 and ctrl_raw_width > 0:
+        target_scale = (eye_width * 0.21) / ctrl_raw_width
+        if control.use_custom_shape_bone_size and control.bone.length > 0:
+            target_scale /= control.bone.length
+        control.custom_shape_scale_xyz = (target_scale, target_scale, target_scale)
+
     # Bone.y_axis is relative to the parent; use the armature-space matrix.
     up = eyes.bone.matrix_local.to_3x3().col[1].normalized()
-    top = max(v.co.y for v in eyes.custom_shape.data.vertices) * eyes.custom_shape_scale_xyz.y
-    target = eyes.bone.head_local + up * (top + eyes.bone.length * 2)
+    eye_bottom = min(v.co.y for v in eye_verts) * eye_scale_y
+    ctrl_scale_y = control.custom_shape_scale_xyz.y * (control.bone.length if control.use_custom_shape_bone_size else 1.0)
+    ctrl_mid = 0.5 * (max(v.co.y for v in ctrl_verts) + min(v.co.y for v in ctrl_verts)) * ctrl_scale_y
+    target = eyes.bone.head_local + up * (eye_bottom - ctrl_mid)
     inverse = transform.bone.matrix_local.to_3x3().normalized().inverted()
     control.custom_shape_translation = inverse @ (target - transform.bone.head_local)

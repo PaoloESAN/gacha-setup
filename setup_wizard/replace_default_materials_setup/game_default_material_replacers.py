@@ -1836,10 +1836,68 @@ class PunishingGrayRavenDefaultMaterialReplacer(GameDefaultMaterialReplacer):
         self.blender_operator: Operator = blender_operator
         self.context: Context = context
 
+    def _load_pgr_manifest(self):
+        op_dir = getattr(self.blender_operator, 'file_directory', '') or ''
+        op_fp = getattr(self.blender_operator, 'filepath', '') or ''
+        cache_enabled = getattr(getattr(self.context, 'window_manager', None), 'cache_enabled', False)
+        char_dir = (
+            op_dir
+            or (os.path.dirname(op_fp) if op_fp else '')
+            or get_active_character_directory()
+            or get_cache(cache_enabled).get(CHARACTER_MODEL_FOLDER_FILE_PATH)
+        )
+        if not char_dir or not os.path.isdir(char_dir):
+            return {}, {}
+        manifest_path = os.path.join(char_dir, 'manifest.json')
+        if not os.path.isfile(manifest_path):
+            for folder, dirs, files in os.walk(char_dir):
+                dirs[:] = [d for d in dirs if d != '__MACOSX' and not d.startswith('.')]
+                if 'manifest.json' in files:
+                    manifest_path = os.path.join(folder, 'manifest.json')
+                    break
+        if not os.path.isfile(manifest_path):
+            return {}, {}
+        try:
+            with open(manifest_path, encoding='utf-8-sig') as stream:
+                data = json.load(stream)
+        except Exception:
+            return {}, {}
+        parts_map = {}
+        for part in data.get('parts', []) or []:
+            mats = [
+                m for m in (part.get('materials') or [])
+                if m and not m.endswith(('OL', 'SK', 'XT'))
+            ] or list(part.get('materials') or [])
+            if not mats:
+                continue
+            primary = mats[0]
+            for key in (part.get('name'), part.get('mesh')):
+                if key:
+                    parts_map[key] = primary
+                    parts_map[key.lower()] = primary
+        mat_tex_map = {}
+        for mname, mdata in (data.get('materials') or {}).items():
+            tex = mdata.get('tex') or {}
+            main_tex = (tex.get('_MainTex') or {}).get('file', '')
+            mat_tex_map[mname.lower()] = os.path.basename(main_tex).lower() if main_tex else ''
+        return parts_map, mat_tex_map
+
     def replace_default_materials(self):
         meshes = [mesh for mesh in bpy.context.scene.objects if mesh.type == 'MESH' and mesh.name not in self.MESH_IGNORE_LIST]
+        manifest_parts_map, manifest_mat_tex_map = self._load_pgr_manifest()
 
         for mesh in meshes:
+            if len(mesh.material_slots) == 0 and manifest_parts_map:
+                base_mesh_name = re.sub(r'\.\d{3}$', '', mesh.name)
+                manifest_mat_name = (
+                    manifest_parts_map.get(mesh.name)
+                    or manifest_parts_map.get(base_mesh_name)
+                    or manifest_parts_map.get(base_mesh_name.lower())
+                )
+                if manifest_mat_name:
+                    placeholder = bpy.data.materials.get(manifest_mat_name) or bpy.data.materials.new(manifest_mat_name)
+                    mesh.data.materials.append(placeholder)
+
             for material_slot in mesh.material_slots:
                 material_name = material_slot.name
 
@@ -1866,7 +1924,7 @@ class PunishingGrayRavenDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                 mesh_body_part_name = mesh_body_part_name or material_name
                 if 'Face' in mesh_body_part_name:  # 6.Karenina_Ember (material w/ Face in it, but not called just Face)
                     mesh_body_part_name = 'Face'
-                elif 'Eye' in mesh_body_part_name:
+                elif re.fullmatch(r'eyes?\d*', mesh_body_part_name, re.IGNORECASE):
                     mesh_body_part_name = 'Eye'
                 if 'OL' in mesh_body_part_name:  # 9S (Generic), Bianca_Veritas (Ink-lit Hermit)
                     mesh_body_part_name = mesh_body_part_name.replace('OL', '')
@@ -1875,7 +1933,7 @@ class PunishingGrayRavenDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                     material_type = JaredNytsPunishingGrayRavenShaderMaterialNames.ALPHA
                 elif 'Face' in mesh_body_part_name:
                     material_type = JaredNytsPunishingGrayRavenShaderMaterialNames.FACE
-                elif 'Eye' in mesh_body_part_name:
+                elif mesh_body_part_name == 'Eye':
                     material_type = JaredNytsPunishingGrayRavenShaderMaterialNames.EYE
                 elif 'Hair' in mesh_body_part_name:
                     material_type = JaredNytsPunishingGrayRavenShaderMaterialNames.HAIR
@@ -1883,6 +1941,17 @@ class PunishingGrayRavenDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                     material_type = JaredNytsPunishingGrayRavenShaderMaterialNames.MAIN
 
                 target_mat_name = f'{JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX}{mesh_body_part_name}'
+                if manifest_mat_tex_map:
+                    existing_target = bpy.data.materials.get(target_mat_name)
+                    cur_src = re.sub(r'\.\d{3}$', '', material_name)
+                    if existing_target and existing_target.get('pgr_source_material'):
+                        existing_src = re.sub(r'\.\d{3}$', '', existing_target.get('pgr_source_material', ''))
+                        if (
+                            existing_src != cur_src
+                            and manifest_mat_tex_map.get(existing_src.lower(), '')
+                            != manifest_mat_tex_map.get(cur_src.lower(), '')
+                        ):
+                            target_mat_name = f'{JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX}{cur_src}'
                 punishing_gray_raven_material = self.create_main_material(mesh, material_type, target_mat_name)
 
                 if punishing_gray_raven_material:

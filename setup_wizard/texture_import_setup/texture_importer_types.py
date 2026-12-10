@@ -4043,12 +4043,49 @@ class PunishingGrayRavenTextureImporter(GenshinTextureImporter):
             img.colorspace_settings.name = 'Non-Color'
             pbr_node.image = img
 
+    _pgr_blue_nm_cache = {}
+
+    @classmethod
+    def _is_blue_normal_map(cls, img):
+        if not img:
+            return False
+        key = (img.name, getattr(img, 'filepath', ''))
+        if key in cls._pgr_blue_nm_cache:
+            return cls._pgr_blue_nm_cache[key]
+        is_blue = False
+        try:
+            import numpy as np
+            n_vals = len(img.pixels)
+            if n_vals >= 4:
+                px = np.asarray(img.pixels[:], dtype=np.float32).reshape(-1, 4)
+                step = max(1, len(px) // 4096)
+                sample = px[::step]
+                non_black = sample[sample[:, :3].sum(axis=1) > 0.05]
+                if len(non_black) > 0:
+                    sample = non_black
+                r_mean = float(sample[:, 0].mean())
+                b_mean = float(sample[:, 2].mean())
+                a_mean = float(sample[:, 3].mean())
+                is_blue = (b_mean > r_mean + 0.15 and a_mean > 0.85)
+        except Exception:
+            is_blue = False
+        cls._pgr_blue_nm_cache[key] = is_blue
+        return is_blue
+
+    def _configure_pgr_normal_map_mode(self, material, img):
+        if not material or not material.node_tree or not img:
+            return
+        tc = material.node_tree.nodes.get('Texture Converter')
+        if tc and 'Blue = 0 / Red = 1' in tc.inputs:
+            tc.inputs['Blue = 0 / Red = 1'].default_value = 0.0 if self._is_blue_normal_map(img) else 1.0
+
     def set_normalmap_texture(self, type: TextureType, material, img):
         img.colorspace_settings.name = 'Non-Color'
         normal_map_node = material.node_tree.nodes.get(self.texture_node_names.NORMALMAP)
 
         if normal_map_node:
             normal_map_node.image = img
+        self._configure_pgr_normal_map_mode(material, img)
 
     def set_lut_texture(self, type: TextureType, material, img):
         if type is TextureType.FACE:
@@ -4124,8 +4161,8 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
                 # Implement the texture in the correct node
                 print(f'Importing texture {file} using {self.__class__.__name__}')
 
-                # Eyes
-                if self.is_texture_identifiers_in_texture_name(['Eye'], file):
+                # Eyes (exclude WingEye / accessory eyes so they don't overwrite character Eye)
+                if self.is_texture_identifiers_in_texture_name(['Eye'], file) and 'wingeye' not in file.lower():
                     # Animator exports include EyeNM, EyeSpec and EyeHEAO.
                     # Only the color atlas belongs in the eye diffuse socket;
                     # otherwise the last auxiliary map overwrites the iris.
@@ -4405,6 +4442,7 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
     def import_material_texture_references(self, directory):
         """Prefer the exported material's texture references over part guesses."""
         images, definitions = {}, {}
+        manifest_materials = {}
         for folder, dirs, files in os.walk(directory):
             dirs[:] = sorted((d for d in dirs if d != '__MACOSX' and not d.startswith('.')), key=str.casefold)
             if '__MACOSX' in folder:
@@ -4414,7 +4452,15 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
                     continue
                 stem, extension = os.path.splitext(filename)
                 path = os.path.join(folder, filename)
-                if extension.lower() == '.json':
+                if filename.lower() == 'manifest.json' and not manifest_materials:
+                    try:
+                        with open(path, encoding='utf-8-sig') as stream:
+                            mdata = json.load(stream)
+                        for mname, minfo in (mdata.get('materials') or {}).items():
+                            manifest_materials[mname.lower()] = minfo
+                    except Exception:
+                        pass
+                elif extension.lower() == '.json':
                     definitions[stem.lower()] = path
                 elif extension.lower() in {'.png', '.tga', '.dds', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff', '.webp'}:
                     images[stem.lower()] = path
@@ -4429,9 +4475,10 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
 
             source = re.sub(r'\.\d{3}$', '', material.get('pgr_source_material', '') or material.get('_original_material_name', ''))
             definition = definitions.get(source.lower())
+            manifest_mat = manifest_materials.get(source.lower())
             is_eye_shadow = material.node_tree.nodes.get('EyeShadow_Mix') is not None
 
-            if not definition:
+            if not definition and not manifest_mat:
                 # Fallback for eyeshadow materials without JSON: match *shade*.png directly
                 if is_eye_shadow:
                     shade_path = images.get(source.lower())
@@ -4451,9 +4498,12 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
                             self._wire_pgr_eyeshadow_alpha(material, tex_node, mix_node)
                 continue
 
-            with open(definition, encoding='utf-8-sig') as stream:
-                definition_data = json.load(stream)
-                tex_envs = definition_data.get('m_SavedProperties', {}).get('m_TexEnvs', {})
+            definition_data = {}
+            if definition:
+                with open(definition, encoding='utf-8-sig') as stream:
+                    definition_data = json.load(stream)
+            tex_envs = definition_data.get('m_SavedProperties', {}).get('m_TexEnvs', {})
+            manifest_tex = (manifest_mat or {}).get('tex', {})
             is_eye = material.name == self.material_names.EYE
             is_face = material.node_tree.nodes.get(self.texture_node_names.FACE_DIFFUSE) is not None
             mappings = {
@@ -4474,6 +4524,12 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
                     # EffectCharacter shaders (e.g. Lucia Alpha04EX) store diffuse in _Effect_MainTex
                     eff_tex = tex_envs.get('_Effect_MainTex', {}).get('m_Texture', {})
                     tex_name = eff_tex.get('Name', '') if isinstance(eff_tex, dict) else ''
+                if not tex_name and manifest_tex:
+                    m_file = (manifest_tex.get(key) or {}).get('file', '')
+                    if not m_file and key == '_MainTex':
+                        m_file = (manifest_tex.get('_Effect_MainTex') or {}).get('file', '')
+                    if m_file:
+                        tex_name = os.path.splitext(os.path.basename(m_file))[0]
                 path = images.get(tex_name.lower())
                 node = material.node_tree.nodes.get(node_name)
                 if not path or node is None:
@@ -4483,6 +4539,8 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
                     image.alpha_mode = 'CHANNEL_PACKED'
                     image.colorspace_settings.name = 'sRGB' if key == '_MainTex' else 'Non-Color'
                     node.image = image
+                    if key == '_BumpMap':
+                        self._configure_pgr_normal_map_mode(material, image)
 
             # Wire eyeshadow alpha once texture is loaded
             if is_eye_shadow:
@@ -4495,6 +4553,8 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
             # Apply JSON-driven transparency for non-Alpha-named transparent materials
             # (e.g. Jetavie Silk, Lucia BodyEX/BodyEX02, Karenina coatings, Leia WobbleWater)
             floats = self._extract_pgr_json_floats(definition_data)
+            if not floats and manifest_mat:
+                floats = manifest_mat.get('f', {}) or {}
             bm = floats.get('_BlendMode')
             src_b = floats.get('_SrcBlend')
             dst_b = floats.get('_DstBlend')

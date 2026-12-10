@@ -2437,7 +2437,7 @@ def rig_character(
         if pb_h and star_obj:
             pb_h.custom_shape = star_obj
             pb_h.use_custom_shape_bone_size = False
-            pb_h.custom_shape_scale_xyz = (0.022, 0.022, 0.022)
+            pb_h.custom_shape_scale_xyz = (0.013, 0.013, 0.013)
 
     # We can now make our final bone groups look good! (Both 3.6 and 4.0 functionality.)
     def assign_bone_to_group(bone_name, group_name):

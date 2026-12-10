@@ -481,6 +481,12 @@ class GenshinImpactGeometryNodesSetup(GameGeometryNodesSetup):
         mesh = bpy.context.scene.objects.get(mesh_name) or bpy.data.objects.get(mesh_name)
         if not mesh:
             return None
+        non_outline_mats = [
+            s.material for s in mesh.material_slots
+            if s and s.material and 'outline' not in s.material.name.lower()
+        ]
+        if non_outline_mats and all(_is_pgr_transparent_material(m) for m in non_outline_mats):
+            return None
 
         for outlines_node_group_name in self.outlines_node_group_names:
             outlines_node_group = bpy.data.node_groups.get(outlines_node_group_name)
@@ -575,6 +581,12 @@ class V3_GenshinImpactGeometryNodesSetup(GameGeometryNodesSetup):
             return None
         mesh = bpy.context.scene.objects.get(mesh_name) or bpy.data.objects.get(mesh_name)
         if not mesh:
+            return None
+        non_outline_mats = [
+            s.material for s in mesh.material_slots
+            if s and s.material and 'outline' not in s.material.name.lower()
+        ]
+        if non_outline_mats and all(_is_pgr_transparent_material(m) for m in non_outline_mats):
             return None
 
         from setup_wizard.utils.neuvillette_wings import is_neuvillette_wing, configure_neuvillette_wings
@@ -1429,6 +1441,12 @@ class HonkaiStarRailGeometryNodesSetup(GameGeometryNodesSetup):
         mesh = bpy.context.scene.objects.get(mesh_name) or bpy.data.objects.get(mesh_name)
         if not mesh:
             return None
+        non_outline_mats = [
+            s.material for s in mesh.material_slots
+            if s and s.material and 'outline' not in s.material.name.lower()
+        ]
+        if non_outline_mats and all(_is_pgr_transparent_material(m) for m in non_outline_mats):
+            return None
 
         for outlines_node_group_name in self.outlines_node_group_names:
             outlines_node_group = bpy.data.node_groups.get(outlines_node_group_name)
@@ -1604,6 +1622,24 @@ class StellarToonGeometryNodesSetup(HonkaiStarRailGeometryNodesSetup):
         return modifier
 
 
+def _is_pgr_transparent_material(mat) -> bool:
+    if not mat:
+        return False
+    if getattr(mat, 'surface_render_method', None) == 'BLENDED':
+        return True
+    if getattr(mat, 'blend_method', None) == 'BLEND':
+        return True
+    nt = getattr(mat, 'node_tree', None)
+    if nt:
+        if nt.nodes.get('EyeShadow_Mix') is not None:
+            return True
+        for node in nt.nodes:
+            if node.type == 'GROUP' and 'Enable Alpha' in node.inputs:
+                if node.inputs['Enable Alpha'].default_value >= 0.5:
+                    return True
+    return False
+
+
 class PunishingGrayRavenGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
     GEOMETRY_NODES_MATERIAL_IGNORE_LIST = []
     MESH_IGNORE_LIST = [
@@ -1628,7 +1664,7 @@ class PunishingGrayRavenGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
 
         local_mesh_names_to_create_geometry_nodes_on = [
             mesh.name for mesh in bpy.data.meshes if [
-                material for material in mesh.materials if material.name.startswith(JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX)
+                material for material in mesh.materials if material and material.name.startswith(JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX)
             ]
         ]
         local_mesh_names_to_create_geometry_nodes_on = [
@@ -1647,6 +1683,12 @@ class PunishingGrayRavenGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
 
     def create_geometry_nodes_modifier(self, mesh_name):
         mesh = bpy.context.scene.objects[mesh_name]
+        non_outline_mats = [
+            s.material for s in mesh.material_slots
+            if s and s.material and 'outline' not in s.material.name.lower()
+        ]
+        if non_outline_mats and all(_is_pgr_transparent_material(m) for m in non_outline_mats):
+            return None
 
         for outlines_node_group_name in self.outlines_node_group_names:
             outlines_node_group = bpy.data.node_groups.get(outlines_node_group_name)
@@ -1720,7 +1762,7 @@ class V2_PunishingGrayRavenGeometryNodesSetup(GameGeometryNodesSetup):
 
         local_mesh_names_to_create_geometry_nodes_on = [
             mesh.name for mesh in bpy.data.meshes if [
-                material for material in mesh.materials if material.name.startswith(JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX)
+                material for material in mesh.materials if material and material.name.startswith(JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX)
             ]
         ]
         local_mesh_names_to_create_geometry_nodes_on = [
@@ -1742,6 +1784,12 @@ class V2_PunishingGrayRavenGeometryNodesSetup(GameGeometryNodesSetup):
             return None
         mesh = bpy.context.scene.objects.get(mesh_name) or bpy.data.objects.get(mesh_name)
         if not mesh:
+            return None
+        non_outline_mats = [
+            s.material for s in mesh.material_slots
+            if s and s.material and 'outline' not in s.material.name.lower()
+        ]
+        if non_outline_mats and all(_is_pgr_transparent_material(m) for m in non_outline_mats):
             return None
 
         for outlines_node_group_name in self.outlines_node_group_names:
