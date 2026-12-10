@@ -245,7 +245,13 @@ def save_and_quit():
         mesh_count = sum(1 for obj in scene.objects if obj.type == "MESH")
         if not mesh_count:
             raise RuntimeError("Setup produced no mesh objects.")
-        if not JOB.get("disable_rigging", False) and not any(
+        rigger_props = getattr(scene, "character_rigger_props", None)
+        rigging_disabled = bool(
+            JOB.get("disable_rigging", False)
+            or getattr(rigger_props, "disable_rigging", False)
+            or scene.get("setup_wizard_rigging_fallback", False)
+        )
+        if not rigging_disabled and not any(
             obj.type == "ARMATURE" and obj.data.get("rig_id") for obj in scene.objects
         ):
             raise RuntimeError("Setup produced no generated rig with rig_id.")
@@ -256,7 +262,7 @@ def save_and_quit():
 
         # Repair late-appended shader/rig images too, then freeze native absolute
         # paths before changing the blend's directory to the worker temp folder.
-        from setup_wizard.utils.texture_utils import prepare_image_paths
+        from setup_wizard.utils.texture_utils import prepare_image_paths, path_key
         from setup_wizard.import_order import get_active_character_directory
         missing = prepare_image_paths(get_active_character_directory() or JOB.get('character_directory'))
         if missing:
@@ -265,15 +271,15 @@ def save_and_quit():
         # Pack textures if imported from an archive (.zip/.7z) OR if any image lives
         # inside a temporary extraction folder (GachaSetup_*, gacha_extract_*, milastra_*).
         # Normal user folders keep their external file paths without packing.
-        job_dir_norm = os.path.normcase(os.path.abspath(os.path.dirname(str(RESULT_PATH))))
+        job_dir_norm = path_key(os.path.dirname(str(RESULT_PATH)))
         temp_markers = ("gachasetup_", "gacha_extract_", "milastra_")
 
         def _is_temp_image(img_obj):
             fp = bpy.path.abspath(getattr(img_obj, "filepath", "") or "")
             if not fp:
                 return False
-            norm_fp = os.path.normcase(os.path.abspath(fp))
-            if norm_fp.startswith(job_dir_norm + os.sep):
+            norm_fp = path_key(fp)
+            if norm_fp.startswith(job_dir_norm + os.sep) or norm_fp == job_dir_norm:
                 return True
             return any(m in norm_fp for m in temp_markers)
 

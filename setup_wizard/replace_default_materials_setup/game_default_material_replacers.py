@@ -1853,7 +1853,10 @@ class PunishingGrayRavenDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                         re.search(r'eye[ _-]*shadow', material_name, re.IGNORECASE):
                     prefix = JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX
                     name = material_name if material_name.startswith(prefix) else f'{prefix}{material_name}'
-                    material_slot.material = self.create_eye_shadow_material(name)
+                    eye_shadow_mat = self.create_eye_shadow_material(name)
+                    if not eye_shadow_mat.get('pgr_source_material'):
+                        eye_shadow_mat['pgr_source_material'] = material_name
+                    material_slot.material = eye_shadow_mat
                     continue
                 if material_name.startswith(JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX):
                     continue
@@ -1888,6 +1891,9 @@ class PunishingGrayRavenDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                     source = punishing_gray_raven_material.get('pgr_source_material', '')
                     if not source or material_name.endswith(mesh_body_part_name):
                         punishing_gray_raven_material['pgr_source_material'] = material_name
+                    # Record per-mesh original material name so two-pass _Cull=1/_Cull=2
+                    # transparent meshes can be distinguished even when merged into one material.
+                    mesh['pgr_source_material'] = material_name
                     material_slot.material = punishing_gray_raven_material
                 else:
                     self.blender_operator.report({'WARNING'}, f'Ignoring unknown mesh body part in character model: {mesh_body_part_name} / Material: {material_name}')
@@ -1897,15 +1903,44 @@ class PunishingGrayRavenDefaultMaterialReplacer(GameDefaultMaterialReplacer):
     def create_eye_shadow_material(self, name):
         material = bpy.data.materials.get(name) or bpy.data.materials.new(name)
         material.use_nodes = True
-        material.node_tree.nodes.clear()
-        transparent = material.node_tree.nodes.new('ShaderNodeBsdfTransparent')
-        transparent.inputs['Color'].default_value = (1, 1, 1, 1)
-        output = material.node_tree.nodes.new('ShaderNodeOutputMaterial')
-        material.node_tree.links.new(transparent.outputs['BSDF'], output.inputs['Surface'])
+        nodes = material.node_tree.nodes
+        links = material.node_tree.links
+        nodes.clear()
+
+        tex = nodes.new('ShaderNodeTexImage')
+        tex.name = 'Body_Diffuse_UV0'
+        tex.location = (-500, 100)
+
+        emission = nodes.new('ShaderNodeEmission')
+        emission.name = 'EyeShadow_Emission'
+        emission.inputs['Strength'].default_value = 1.0
+        emission.location = (-200, 0)
+
+        transparent = nodes.new('ShaderNodeBsdfTransparent')
+        transparent.name = 'EyeShadow_Transparent'
+        transparent.inputs['Color'].default_value = (1.0, 1.0, 1.0, 1.0)
+        transparent.location = (-200, 160)
+
+        mix = nodes.new('ShaderNodeMixShader')
+        mix.name = 'EyeShadow_Mix'
+        mix.inputs['Fac'].default_value = 0.0  # Stays invisible until Shade texture is loaded
+        mix.location = (60, 100)
+
+        output = nodes.new('ShaderNodeOutputMaterial')
+        output.location = (280, 100)
+
+        links.new(tex.outputs['Color'], emission.inputs['Color'])
+        links.new(transparent.outputs['BSDF'], mix.inputs[1])
+        links.new(emission.outputs['Emission'], mix.inputs[2])
+        links.new(mix.outputs['Shader'], output.inputs['Surface'])
+
+        material.use_backface_culling = False
         if hasattr(material, 'surface_render_method'):
-            material.surface_render_method = 'DITHERED'
+            material.surface_render_method = 'BLENDED'
         elif hasattr(material, 'blend_method'):
-            material.blend_method = 'HASHED'
+            material.blend_method = 'BLEND'
+        if hasattr(material, 'use_transparency_overlap'):
+            material.use_transparency_overlap = False
         return material
 
     def find_body_part_name(self, material_name):

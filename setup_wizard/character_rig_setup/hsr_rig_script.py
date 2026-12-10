@@ -2,6 +2,7 @@
 # Setup Wizard Integration by michael-gh1
 # Honkai: Star Rail Rigging Script (Enhanced with ZZZ Master Rig Architecture)
 
+import math
 import os
 import re
 from math import pi
@@ -477,12 +478,12 @@ def rig_character(
     bpy.ops.object.select_all(action='DESELECT')
 
     armature = obj.data
+    metarig_obj = bpy.data.objects.get("metarig")
 
     for o in bpy.data.objects:
-        if o.name in ("metarig", armature.name):
+        if o in (metarig_obj, obj) or o.name in ("metarig", armature.name):
             o.select_set(True)
 
-    metarig_obj = bpy.data.objects.get("metarig")
     if metarig_obj:
         bpy.context.view_layer.objects.active = metarig_obj
         metarm = metarig_obj.data
@@ -490,10 +491,89 @@ def rig_character(
         metarm = bpy.data.objects["metarig"].data
 
     bpy.ops.object.mode_set(mode='EDIT')
-    for bone in metarm.edit_bones:
-        if "f_" in bone.name or "thumb" in bone.name:
-            if "DEF-" + bone.name in armature.edit_bones:
-                bone.roll = armature.edit_bones["DEF-" + bone.name].roll
+    # Align hand.L and hand.R straight along forearm vector and face local +Z forward (-Y)
+    forward_target = Vector((0.0, -1.0, 0.0))
+    for side in (".R", ".L"):
+        forearm_b = metarm.edit_bones.get(f"forearm{side}")
+        hand_b = metarm.edit_bones.get(f"hand{side}")
+        if forearm_b and hand_b:
+            arm_vec = (forearm_b.tail - forearm_b.head).normalized()
+            if arm_vec.length > 1e-6:
+                hand_b.tail = hand_b.head + arm_vec * 0.05
+                hand_b.align_roll(forward_target)
+
+    # Align each finger's roll to its own anatomical inward curl plane:
+    # HSR FBX skeletons author exact per-finger converging curl axes in local Z
+    # (so ring/pinky converge into the palm and thumb curls along its pad instead
+    # of sharing a single flat index plane), though mirrored .R sides may have Z
+    # flipped 180 deg. Preserve each finger's own curl axis while guaranteeing +Z
+    # points inward so Rigify's native +X driver ((1-sy)*pi) curls all 5 fingers
+    # (including thumb) inward cleanly on both .L and .R.
+    for side in (".L", ".R"):
+        idx_b = metarm.edit_bones.get(f"f_index.01{side}")
+        pnk_b = metarm.edit_bones.get(f"f_pinky.01{side}") or metarm.edit_bones.get(f"f_ring.01{side}")
+        palm_in = None
+        v_across = None
+        if idx_b and pnk_b:
+            v_finger = (idx_b.tail - idx_b.head).normalized()
+            v_across = (pnk_b.head - idx_b.head).normalized()
+            _p = v_across.cross(v_finger) if side == ".L" else v_finger.cross(v_across)
+            if _p.length > 1e-4:
+                palm_in = _p.normalized()
+
+        thumb_expected = None
+        if palm_in is not None and v_across is not None:
+            thumb_expected = (0.15 * palm_in + 0.99 * v_across).normalized()
+
+        for fname in ("f_index", "f_middle", "f_ring", "f_pinky", "thumb"):
+            expected_in = thumb_expected if fname == "thumb" else palm_in
+            chain = [metarm.edit_bones.get(f"{fname}.{idx}{side}") for idx in ("01", "02", "03")]
+            chain = [b for b in chain if b]
+            if not chain:
+                continue
+
+            # Compute this finger's own rest-pose bend direction as secondary reference
+            z_chain_bend = None
+            if len(chain) >= 2:
+                d1 = (chain[0].tail - chain[0].head).normalized()
+                d2 = (chain[1].tail - chain[1].head).normalized()
+                if d1.length > 1e-4 and d2.length > 1e-4 and d1.angle(d2) > math.radians(1.5):
+                    bend = d2 - d1 * d1.dot(d2)
+                    if bend.length > 1e-4:
+                        bend.normalize()
+                        if expected_in is None or bend.dot(expected_in) > 0.35:
+                            z_chain_bend = bend
+
+            prev_z = None
+            for idx in ("01", "02", "03"):
+                b_meta = metarm.edit_bones.get(f"{fname}.{idx}{side}")
+                if not b_meta:
+                    continue
+                dir_b = (b_meta.tail - b_meta.head).normalized()
+                if dir_b.length < 1e-6:
+                    continue
+                orig_b = armature.edit_bones.get("DEF-" + b_meta.name) or armature.edit_bones.get(b_meta.name)
+
+                z_target = None
+                if orig_b is not None and expected_in is not None:
+                    z_raw = orig_b.matrix.col[2].to_3d().normalized()
+                    dot_z = z_raw.dot(expected_in)
+                    if abs(dot_z) > 0.55 and abs(z_raw.dot(dir_b)) < 0.85:
+                        z_target = z_raw if dot_z > 0.0 else -z_raw
+                    else:
+                        x_raw = orig_b.matrix.col[0].to_3d().normalized()
+                        dot_x = x_raw.dot(expected_in)
+                        if abs(dot_x) > 0.55 and abs(x_raw.dot(dir_b)) < 0.85:
+                            z_target = x_raw if dot_x > 0.0 else -x_raw
+
+                if z_target is None:
+                    z_target = prev_z or z_chain_bend or expected_in
+
+                if z_target is not None and z_target.length > 1e-4:
+                    b_meta.align_roll(z_target)
+                    prev_z = b_meta.matrix.col[2].to_3d().normalized()
+                    if orig_b is not None:
+                        orig_b.roll = b_meta.roll
 
     # Heel bones in metarig: Expy-kit derives heel.02 from raw mesh vertex
     # coordinates, ignoring object/parent scale (cm verts with scale 0.01).
@@ -641,6 +721,13 @@ def rig_character(
         metarig_obj.select_set(True)
         bpy.context.view_layer.objects.active = metarig_obj
         bpy.ops.object.mode_set(mode='POSE')
+
+    if metarig_obj and metarig_obj.pose:
+        for fname in ("thumb", "f_index", "f_middle", "f_ring", "f_pinky"):
+            for side in (".L", ".R"):
+                pb = metarig_obj.pose.bones.get(f"{fname}.01{side}")
+                if pb and hasattr(pb, "rigify_parameters"):
+                    pb.rigify_parameters.primary_rotation_axis = "X"
 
     from setup_wizard.character_rig_setup.finger_ik import enable_finger_ik_controls
     enable_finger_ik_controls(metarig_obj)
@@ -3630,6 +3717,17 @@ def rig_character(
 
     from setup_wizard.character_rig_setup.pole_targets import setup_pole_targets
     setup_pole_targets(this_obj, use_arm_ik_poles, use_leg_ik_poles)
+
+    try:
+        from setup_wizard.character_custom_setups.profiles.hsr_himeko import fix_hsr_jnt_arm_parenting
+        fix_hsr_jnt_arm_parenting(this_obj)
+    except Exception as e_jnt:
+        print(f"[HSR RIG] _JNT arm coat parenting notice: {e_jnt}")
+
+    try:
+        setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(this_obj)
+    except Exception as e_fng:
+        print(f"[HSR RIG] Finger scale controls notice: {e_fng}")
     
 def setup_neck_and_head_follow(neck_follow_value=1.0, head_follow_value=1.0):
     if bpy.context.object and hasattr(bpy.context.object, "pose") and bpy.context.object.pose:
@@ -3644,19 +3742,81 @@ def setup_neck_and_head_follow(neck_follow_value=1.0, head_follow_value=1.0):
 
 # Make it so that the finger scale controls can be scaled on the X axis to curl in just the fingertips instead of the entire finger.
 def setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(rigified_rig):
+    if not rigified_rig or not rigified_rig.pose:
+        return
+    bpy.context.view_layer.objects.active = rigified_rig
     bpy.ops.object.mode_set(mode='POSE')
 
-    for oDrv in rigified_rig.animation_data.drivers:
-        for variable in oDrv.driver.variables:
-            for target in variable.targets:
-                if ".03" in oDrv.data_path and target.data_path[-7:] == "scale.y":
-                    target.data_path = target.data_path[:-1] + "x"
+    if rigified_rig.animation_data:
+        # Remove any non-X duplicate _drv rotation_euler drivers so fingers only curl on local X
+        for oDrv in list(rigified_rig.animation_data.drivers):
+            if "_drv" in oDrv.data_path and "rotation_euler" in oDrv.data_path and oDrv.array_index != 0:
+                try:
+                    rigified_rig.animation_data.drivers.remove(oDrv)
+                except Exception:
+                    pass
 
+        for oDrv in rigified_rig.animation_data.drivers:
+            if "_drv" in oDrv.data_path and "rotation_euler" in oDrv.data_path:
+                oDrv.array_index = 0
+                oDrv.driver.expression = "((1-sy)*pi)"
+            for variable in oDrv.driver.variables:
+                for target in variable.targets:
+                    if ".03" in oDrv.data_path and target.data_path[-7:] == "scale.y":
+                        target.data_path = target.data_path[:-1] + "x"
+
+        # Verify curl polarity functionally per finger and side so scaling down (< 1.0)
+        # curls every finger (including the thumb) inward toward the palm consistently.
+        all_digits = ("f_index", "f_middle", "f_ring", "f_pinky", "thumb")
+        for side in (".L", ".R"):
+            db = rigified_rig.data.bones
+            idx_kn = db.get(f"DEF-f_index.01{side}")
+            pnk_kn = db.get(f"DEF-f_pinky.01{side}") or db.get(f"DEF-f_ring.01{side}")
+
+            palm_in = None
+            v_across = None
+            if idx_kn and pnk_kn:
+                v_finger = (idx_kn.tail_local - idx_kn.head_local).normalized()
+                v_across = (pnk_kn.head_local - idx_kn.head_local).normalized()
+                _p = v_across.cross(v_finger) if side == ".L" else v_finger.cross(v_across)
+                if _p.length > 1e-6:
+                    palm_in = _p.normalized()
+
+            if palm_in is None or v_across is None:
+                continue
+
+            palm_world = (rigified_rig.matrix_world.to_3x3() @ palm_in).normalized()
+            thumb_in_world = (
+                rigified_rig.matrix_world.to_3x3() @ (0.15 * palm_in + 0.99 * v_across).normalized()
+            ).normalized()
+
+            for digit in all_digits:
+                tp = db.get(f"DEF-{digit}.03{side}") or db.get(f"DEF-{digit}.02{side}")
+                master = rigified_rig.pose.bones.get(f"{digit}.01_master{side}")
+                tip_pb = rigified_rig.pose.bones.get(tp.name) if tp else None
+                if not (master and tip_pb):
+                    continue
+                expected_world = thumb_in_world if digit == "thumb" else palm_world
+                bpy.context.view_layer.update()
+                p0 = (rigified_rig.matrix_world @ tip_pb.tail).copy()
+                master.scale = (1.0, 0.9, 1.0)
+                bpy.context.view_layer.update()
+                d = (rigified_rig.matrix_world @ tip_pb.tail) - p0
+                master.scale = (1.0, 1.0, 1.0)
+                bpy.context.view_layer.update()
+                if d.length > 1e-6 and d.normalized().dot(expected_world) < 0.0:
+                    for oDrv in rigified_rig.animation_data.drivers:
+                        dp = oDrv.data_path
+                        if "_drv" in dp and "rotation_euler" in dp and side in dp and digit in dp:
+                            oDrv.driver.expression = "-((1-sy)*pi)"
 
     fingerlist = ["thumb.01_master", "f_index.01_master", "f_middle.01_master", "f_ring.01_master", "f_pinky.01_master"]
     for side in [".L", ".R"]:
         for bone in fingerlist:
-            rigified_rig.pose.bones[bone + side].lock_scale[0] = False
+            pb = rigified_rig.pose.bones.get(bone + side)
+            if pb:
+                pb.lock_scale[0] = False
+                pb.lock_scale[1] = False
 
 
 # Let's 'exclude' that wgt collection: https://blenderartists.org/t/disable-exlude-from-view-layer-in-collection/1324744

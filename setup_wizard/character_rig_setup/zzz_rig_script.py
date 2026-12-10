@@ -740,79 +740,62 @@ def rig_character(
         bpy.ops.object.mode_set(mode='EDIT')
         armature = bpy.data.objects[obj.name].data
 
-    ## Left side first, right side's xyz is same as left, but x is negative
-    def getboob(bone, tip):
-        if tip == "head":
-            return armature.edit_bones[bone].head.x, armature.edit_bones[bone].head.y, armature.edit_bones[bone].head.z
-        else:
-            return armature.edit_bones[bone].tail.x, armature.edit_bones[bone].tail.y, armature.edit_bones[bone].tail.z
-            
-        
+    ## Read from armature.bones (Object/Pose data) because obj is in OBJECT mode while metarig is in EDIT mode
+    def getboob_world_to_meta(bone_name):
+        b = armature.bones[bone_name]
+        meta_inv = metarig_obj.matrix_world.inverted()
+        h = meta_inv @ (obj.matrix_world @ b.head_local)
+        t = meta_inv @ (obj.matrix_world @ b.tail_local)
+        return h, t
+
     try:
         boob_bone_L = None
-        for candidate in ["breast.L", "breast.L.001", "DEF-breast.L", "Skn_L_Chest", "Skn_L_Chest_01", "+Breast L A01"]:
-            if candidate in armature.edit_bones:
+        for candidate in ["DEF-breast.L", "breast.L", "breast.L.001", "Skn_L_Chest", "Skn_L_Chest_01", "+Breast L A01"]:
+            if candidate in armature.bones:
                 boob_bone_L = candidate
                 break
 
         boob_bone_R = None
-        for candidate in ["breast.R", "breast.R.001", "DEF-breast.R", "Skn_R_Chest", "Skn_R_Chest_01", "+Breast R A01"]:
-            if candidate in armature.edit_bones:
+        for candidate in ["DEF-breast.R", "breast.R", "breast.R.001", "Skn_R_Chest", "Skn_R_Chest_01", "+Breast R A01"]:
+            if candidate in armature.bones:
                 boob_bone_R = candidate
                 break
 
-        def fixboob(bone, xh, yh, zh, xt, yt, zt):
-            bone.head.x = xh
-            bone.head.y = yh
-            bone.head.z = zh
-            bone.tail.x = xt
-            bone.tail.y = yt
-            bone.tail.z = zt
-
         if boob_bone_L and "breast.L" in metarm.edit_bones:
-            xh, yh, zh = getboob(boob_bone_L, "head")
-            xt, yt, zt = getboob(boob_bone_L, "tail")
-
-            # Center circle controls right on front volume of breasts
-            c_xh = xh * 0.70
-            c_xt = xt * 0.70
-
+            h_l, _ = getboob_world_to_meta(boob_bone_L)
             boobL = metarm.edit_bones["breast.L"]
-            fixboob(boobL, c_xh, yh, zh, c_xt, yt, zt)
+            boobL.head = h_l.copy()
+            boobL.tail = boobL.head + Vector((0.0, -0.06, 0.0))
+            boobL.roll = 0.0
 
             if "breast.R" in metarm.edit_bones:
                 boobR = metarm.edit_bones["breast.R"]
                 if boob_bone_R:
-                    r_xh, r_yh, r_zh = getboob(boob_bone_R, "head")
-                    r_xt, r_yt, r_zt = getboob(boob_bone_R, "tail")
-                    c_r_xh = r_xh * 0.70
-                    c_r_xt = r_xt * 0.70
-                    fixboob(boobR, c_r_xh, r_yh, r_zh, c_r_xt, r_yt, r_zt)
+                    h_r, _ = getboob_world_to_meta(boob_bone_R)
+                    boobR.head = h_r.copy()
                 else:
-                    fixboob(boobR, -c_xh, yh, zh, -c_xt, yt, zt)
-
-                boobL.roll = armature.edit_bones[boob_bone_L].roll
-                boobR.roll = -boobL.roll
+                    boobR.head = Vector((-boobL.head.x, boobL.head.y, boobL.head.z))
+                boobR.tail = boobR.head + Vector((0.0, -0.06, 0.0))
+                boobR.roll = 0.0
         elif "breast.L" in metarm.edit_bones:
-            if "spine.003" in metarm.edit_bones:
+            if not has_breasts:
+                for _bn in ("breast.L", "breast.R"):
+                    _eb = metarm.edit_bones.get(_bn)
+                    if _eb:
+                        metarm.edit_bones.remove(_eb)
+            elif "spine.003" in metarm.edit_bones:
                 chest_b = metarm.edit_bones["spine.003"]
                 ch_head = chest_b.head.copy()
                 boobL = metarm.edit_bones["breast.L"]
                 boobR = metarm.edit_bones["breast.R"]
 
-                boobL.head.x = 0.055
-                boobL.head.y = ch_head.y - 0.1
-                boobL.head.z = ch_head.z + 0.05
-                boobL.tail.x = 0.055
-                boobL.tail.y = ch_head.y - 0.2
-                boobL.tail.z = ch_head.z + 0.05
+                boobL.head = Vector((0.055, ch_head.y - 0.03, ch_head.z + 0.05))
+                boobL.tail = boobL.head + Vector((0.0, -0.06, 0.0))
+                boobL.roll = 0.0
 
-                boobR.head.x = -0.055
-                boobR.head.y = ch_head.y - 0.1
-                boobR.head.z = ch_head.z + 0.05
-                boobR.tail.x = -0.055
-                boobR.tail.y = ch_head.y - 0.2
-                boobR.tail.z = ch_head.z + 0.05
+                boobR.head = Vector((-0.055, ch_head.y - 0.03, ch_head.z + 0.05))
+                boobR.tail = boobR.head + Vector((0.0, -0.06, 0.0))
+                boobR.roll = 0.0
     except Exception as ex:
         print(f"[DEBUG] breast metarig setup warning: {ex}")
         
@@ -1405,6 +1388,15 @@ def rig_character(
     this_obj.pose.bones["chest"].custom_shape_translation = (0.0,0.18,0.0)
     this_obj.pose.bones["chest"].custom_shape_rotation_euler[0] = 1.5708
     this_obj.pose.bones["chest"].use_custom_shape_bone_size = False
+
+    # Offset only the visual widget forward (+Y local = -Y world) so the rotation pivot stays at the real breast bone.
+    for _b_name in ("breast.L", "breast.R"):
+        _pb = this_obj.pose.bones.get(_b_name)
+        if _pb:
+            _pb.use_custom_shape_bone_size = False
+            _pb.custom_shape_scale_xyz = (0.07, 0.07, 0.07)
+            _pb.custom_shape_rotation_euler = (0.0, 0.0, 0.0)
+            _pb.custom_shape_translation = (0.0, abs(_pb.bone.head_local.x) * 2.0, 0.0)
     
     this_obj.pose.bones["shoulder.L"].custom_shape_scale_xyz = (1.6,1.6,1.6)
     this_obj.pose.bones["shoulder.R"].custom_shape_scale_xyz = (1.6,1.6,1.6)

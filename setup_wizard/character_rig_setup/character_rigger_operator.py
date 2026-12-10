@@ -192,11 +192,31 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                 self._recover_from_failed_rig(
                     context, pre_objects, pre_collections, pre_armatures, pre_arm_mods
                 )
+                try:
+                    context.scene["setup_wizard_rigging_fallback"] = True
+                except Exception:
+                    pass
                 if props is not None and hasattr(props, "disable_rigging"):
                     try:
                         props.disable_rigging = True
                     except Exception:
                         pass
+                if self.game_type == GameType.GENSHIN_IMPACT.name:
+                    try:
+                        from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                            setup_unrigged_genshin_lighting,
+                        )
+                        target_arm = next(
+                            (a for a in pre_armatures if a and a.name in bpy.data.objects),
+                            context.view_layer.objects.active,
+                        )
+                        setup_unrigged_genshin_lighting(
+                            context,
+                            only_if_panel_missing=False,
+                            target_object=target_arm,
+                        )
+                    except Exception as light_ex:
+                        print(f"[SETUP WIZARD] Notice disconnecting Lighting Panel after failed rig: {light_ex}")
                 self.report(
                     {'WARNING'},
                     f'Rigging failed ({ex}). Disable Rigging enabled automatically; continuing setup.'
@@ -224,26 +244,36 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                 pass
 
         if surviving_orig_arms:
-            # Remove newly created half-built rig objects (metarig, RIG-*, WGT-*, etc.)
+            # Remove newly created half-built rig objects and orphaned Lighting Panel objects
+            _panel_prefixes = (
+                'metarig', 'rig-', 'wgt-', 'wgts', 'colorpicker-', 'colorwheel-',
+                'slider-', 'origin-', 'lighting panel', 'border-plate',
+            )
+            _panel_exact = {'plane', 'selector', 'plate'}
             for obj in list(bpy.data.objects):
                 if obj in pre_objects:
                     continue
                 name_low = obj.name.lower()
+                base_low = name_low.split('.')[0]
                 if (
                     obj.type == 'ARMATURE'
-                    or name_low.startswith(('metarig', 'rig-', 'wgt-', 'wgts'))
+                    or name_low.startswith(_panel_prefixes)
+                    or base_low in _panel_exact
                     or 'rigify' in name_low
+                    or 'lighting panel' in name_low
                 ):
                     try:
                         bpy.data.objects.remove(obj, do_unlink=True)
                     except Exception:
                         pass
 
-            # Remove newly created empty widget collections
+            # Remove newly created empty widget / lighting panel collections
             for coll in list(bpy.data.collections):
                 if coll in pre_collections:
                     continue
-                if coll.name.lower().startswith('wgt') and len(coll.objects) == 0:
+                if len(coll.objects) == 0 and (
+                    coll.name.lower().startswith('wgt') or 'lighting' in coll.name.lower()
+                ):
                     try:
                         bpy.data.collections.remove(coll)
                     except Exception:
@@ -278,6 +308,8 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                         mod.object = orig_arm
 
             try:
+                bpy.ops.object.select_all(action='DESELECT')
+                surviving_orig_arms[0].select_set(True)
                 context.view_layer.objects.active = surviving_orig_arms[0]
             except Exception:
                 pass

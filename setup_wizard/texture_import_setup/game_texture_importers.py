@@ -357,6 +357,12 @@ class PunishingGrayRavenTextureImporterFacade(GameTextureImporter):
         texture_importer: GenshinTextureImporter = TextureImporterFactory.create(texture_importer_type, GameType.PUNISHING_GRAY_RAVEN)
         texture_importer.import_textures(directory)
 
+        try:
+            from setup_wizard.utils.pgr_uv1_detail import apply_pgr_uv1_detail_maps
+            apply_pgr_uv1_detail_maps(directory)
+        except Exception as ex_uv1:
+            print(f"[PGR UV1] Detail map notice: {ex_uv1}")
+
         self.blender_operator.report({'INFO'}, 'Imported textures')
         if cache_enabled and directory:
             cache_using_cache_key(get_cache(cache_enabled), CHARACTER_MODEL_FOLDER_FILE_PATH, directory)
@@ -1978,6 +1984,7 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
             load_image_safely,
             load_wuwa_json_mappings,
             load_wuwa_json_material_parameters,
+            apply_wuwa_tacet_mark_decal,
             TEXTURE_TYPE_MAPPINGS_JAREDNYTS,
         )
 
@@ -2435,6 +2442,17 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
                         except Exception:
                             pass
 
+            if mat_json_info and mat_json_info.get("use_xinghen", False):
+                try:
+                    apply_wuwa_tacet_mark_decal(
+                        mat,
+                        mat_json_info,
+                        folder=folder,
+                        recursive_images=recursive_images,
+                    )
+                except Exception as ex:
+                    print(f"[WUWA TEXTURES] Notice applying Tacet Mark (XingHen) on {mat.name}: {ex}")
+
         # If HET texture was found, enable See Through node groups
         if has_het_any:
             for mat in bpy.data.materials:
@@ -2778,10 +2796,11 @@ class ArknightsEndfieldTextureImporterFacade(GameTextureImporter):
 
         # 1. Scan texture files
         texture_file_map = {}
-        for root, _, files in os.walk(folder):
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = sorted((d for d in dirs if d != "__MACOSX" and not d.startswith(".")), key=str.casefold)
             if "__MACOSX" in root:
                 continue
-            for f in files:
+            for f in sorted(files, key=str.casefold):
                 if f.startswith("._") or f.startswith("."):
                     continue
                 if f.lower().endswith(('.png', '.tga', '.jpg', '.jpeg', '.dds', '.tif', '.tiff', '.bmp', '.webp')):
@@ -2792,10 +2811,11 @@ class ArknightsEndfieldTextureImporterFacade(GameTextureImporter):
 
         # 2. Parse JSON files in Materials/ or character folder if present
         json_tex_mappings = {}
-        for root, _, files in os.walk(folder):
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = sorted((d for d in dirs if d != "__MACOSX" and not d.startswith(".")), key=str.casefold)
             if "__MACOSX" in root:
                 continue
-            for f in files:
+            for f in sorted(files, key=str.casefold):
                 if f.startswith("._") or f.startswith("."):
                     continue
                 if f.lower().endswith('.json'):
@@ -3053,10 +3073,11 @@ class HonkaiImpact3rdTextureImporterFacade(GameTextureImporter):
         texture_file_map = {}
         material_json_map = {}
         for base_dir in search_roots:
-            for root, _, files in os.walk(base_dir):
+            for root, dirs, files in os.walk(base_dir):
+                dirs[:] = sorted((d for d in dirs if d != "__MACOSX" and not d.startswith(".")), key=str.casefold)
                 if "__MACOSX" in root:
                     continue
-                for f in files:
+                for f in sorted(files, key=str.casefold):
                     if f.startswith("._") or f.startswith("."):
                         continue
                     f_low = f.lower()

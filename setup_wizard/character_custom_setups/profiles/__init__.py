@@ -10,7 +10,10 @@ from setup_wizard.character_custom_setups.profiles import (  # noqa: F401
     genshin_danica,
     genshin_durin,
     genshin_linnea,
+    genshin_mitya,
     genshin_nicole,
+    hsr_himeko,
     hsr_sparkle,
     wuwa_denia,
+    wuwa_galbrena,
 )

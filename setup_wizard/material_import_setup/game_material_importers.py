@@ -476,6 +476,9 @@ class ZenlessZoneZeroMaterialImporterFacade(GameMaterialImporter):
         except Exception:
             pass
 
+        from setup_wizard.utils.genshin_engine_nodes import configure_genshin_engine_nodes
+        configure_genshin_engine_nodes()
+
         cache_enabled = self.context.window_manager.cache_enabled
         user_selected_shader_blend_file_path = self.blender_operator.filepath if \
             self.blender_operator.filepath and not os.path.isdir(self.blender_operator.filepath) else \

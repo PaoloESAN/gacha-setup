@@ -36,6 +36,16 @@ def _filename_key(name):
     return unicodedata.normalize('NFC', name).casefold()
 
 
+def path_key(path):
+    """Canonical filesystem key for comparing paths across Windows and macOS (/var vs /private/var, NFD/NFC)."""
+    if not path:
+        return ""
+    resolved = os.path.realpath(os.path.abspath(path))
+    if os.name == 'nt':
+        return os.path.normcase(resolved)
+    return unicodedata.normalize('NFC', resolved).casefold()
+
+
 def _active_texture_directory():
     try:
         from setup_wizard.import_order import get_active_character_directory
@@ -313,9 +323,10 @@ def load_or_get_image(filepath, fname=None):
 
     # Blender image names are display labels and may be truncated or acquire
     # .001 suffixes. Identity is the resolved file path, not the label/order.
+    target_key = path_key(norm_fp)
     img = next((image for image in bpy.data.images
-                if image.filepath and os.path.normcase(absolute_texture_path(
-                    image.filepath, getattr(image, 'library', None))) == os.path.normcase(norm_fp)), None)
+                if image.filepath and path_key(absolute_texture_path(
+                    image.filepath, getattr(image, 'library', None))) == target_key), None)
     if img and is_image_missing_or_invalid(img):
         try:
             img.reload()

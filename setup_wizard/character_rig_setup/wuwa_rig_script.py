@@ -1819,6 +1819,41 @@ def rig_wuthering_waves_character(context=None):
         from setup_wizard.character_rig_setup.finger_ik import enable_finger_ik_controls, fit_wuwa_fingertips
         fit_wuwa_fingertips(armature, get_character_meshes(armature))
         enable_finger_ik_controls(armature)
+
+        # Align WuWa thumb rolls using the hand's palm frame and lock primary_rotation_axis='X'.
+        # Without this, Rigify's 'automatic' axis infers the hinge from the slight outward flare
+        # between thumb.01 and thumb.02 in WuWa's A-pose, causing thumbs to curl outward into the index finger.
+        try:
+            bpy.ops.object.mode_set(mode='EDIT')
+            ebs_thumb = armature.data.edit_bones
+            aligned_sides = []
+            for side in ('L', 'R'):
+                idx_eb = ebs_thumb.get(f'f_index.01.{side}')
+                pnk_eb = ebs_thumb.get(f'f_pinky.01.{side}') or ebs_thumb.get(f'f_ring.01.{side}')
+                t_chain = [ebs_thumb.get(f'thumb.{i:02d}.{side}') for i in (1, 2, 3)]
+                if idx_eb and pnk_eb and all(t_chain):
+                    v_down = (idx_eb.tail - idx_eb.head).normalized()
+                    v_across = (pnk_eb.head - idx_eb.head).normalized()
+                    palm_in = (v_across.cross(v_down) if side == 'L' else v_down.cross(v_across)).normalized()
+                    # Ensure palm_in points toward body center (negative X on L, positive X on R)
+                    if (side == 'L' and palm_in.x > 0.0) or (side == 'R' and palm_in.x < 0.0):
+                        palm_in = -palm_in
+                    thumb_curl_dir = (0.35 * palm_in + 0.94 * v_across).normalized()
+                    for tb in t_chain:
+                        tb.align_roll(thumb_curl_dir)
+                    aligned_sides.append(side)
+            bpy.ops.object.mode_set(mode='POSE')
+            for side in aligned_sides:
+                pb_t = armature.pose.bones.get(f'thumb.01.{side}')
+                if pb_t and hasattr(pb_t, 'rigify_parameters'):
+                    pb_t.rigify_parameters.primary_rotation_axis = 'X'
+        except Exception as e_thumb:
+            print(f"[WUWA RIG] Notice aligning thumb rolls: {e_thumb}")
+            try:
+                bpy.ops.object.mode_set(mode='POSE')
+            except Exception:
+                pass
+
         orig_obj_names = set(bpy.data.objects.keys())
         generation_success = False
         try:
@@ -2626,6 +2661,9 @@ def rig_wuthering_waves_character(context=None):
         # Create breast circle controls for character
         create_wuwa_breast_controls(RigArmatureObj)
 
+        # Allow scaling finger master controls on X to curl just the fingertips (matching Genshin/ZZZ/HSR)
+        setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(RigArmatureObj)
+
         # First organize Rigify collections and UI
         clean_name = extract_clean_character_name(OrigArmature)
         organize_rigify_bone_collections(RigArmatureObj, orig_arm_name=OrigArmature, char_name=clean_name)
@@ -2913,6 +2951,24 @@ def create_wuwa_breast_controls(rig_obj):
             if b.name not in ["chest", "breast.L", "breast.R"]:
                 assign_bone_to_collection(rig_obj, b.name, 'Other')
                 b.hide = False
+
+
+def setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(rigified_rig):
+    if not rigified_rig:
+        return
+    if rigified_rig.animation_data and rigified_rig.animation_data.drivers:
+        for oDrv in rigified_rig.animation_data.drivers:
+            for variable in oDrv.driver.variables:
+                for target in variable.targets:
+                    if ".03" in oDrv.data_path and target.data_path.endswith("scale.y"):
+                        target.data_path = target.data_path[:-1] + "x"
+
+    fingerlist = ["thumb.01_master", "f_index.01_master", "f_middle.01_master", "f_ring.01_master", "f_pinky.01_master"]
+    for side in [".L", ".R"]:
+        for bone in fingerlist:
+            pb = rigified_rig.pose.bones.get(bone + side)
+            if pb:
+                pb.lock_scale[0] = False
 
 
 def organize_rigify_bone_collections(rig_obj, orig_arm_name=None, char_name=None):

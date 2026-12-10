@@ -821,6 +821,9 @@ def _vector_rotate_sign_for_euler_light(vr_node):
     return 1.0
 
 
+NPR_TREE_VERSION = 4
+
+
 def clone_tree_for_npr(orig_tree, sun_props_ng=None, cache=None):
     """Clone a shader NodeTree recursively, replacing lightDir with Light Evaluation."""
     if cache is None:
@@ -830,13 +833,21 @@ def clone_tree_for_npr(orig_tree, sun_props_ng=None, cache=None):
 
     npr_name = f'{orig_tree.name} NPR'
     existing = bpy.data.node_groups.get(npr_name)
-    if existing is not None and existing.get(NPR_TREE_TAG) == orig_tree.name:
+    if (
+        existing is not None
+        and existing.get(NPR_TREE_TAG) == orig_tree.name
+        and existing.get('_gacha_npr_tree_version') == NPR_TREE_VERSION
+    ):
         cache[orig_tree] = existing
         return existing
 
     cloned = orig_tree.copy()
+    if existing is not None and existing.get(NPR_TREE_TAG) == orig_tree.name:
+        existing.user_remap(cloned)
+        bpy.data.node_groups.remove(existing)
     cloned.name = npr_name
     cloned[NPR_TREE_TAG] = orig_tree.name
+    cloned['_gacha_npr_tree_version'] = NPR_TREE_VERSION
     cache[orig_tree] = cloned
 
     # Replace geometry lightDir attributes with Light Evaluation.Direction
@@ -923,6 +934,25 @@ def clone_tree_for_npr(orig_tree, sun_props_ng=None, cache=None):
                         cloned.links.new(dir_sock, to_s)
             if not keep_attr:
                 cloned.nodes.remove(node)
+        elif (
+            node.bl_idname == 'ShaderNodeAttribute'
+            and getattr(node, 'attribute_name', '') == 'shadowsharpness'
+        ):
+            # ZZZ Extra FX defaults shadowsharpness to 1.090 for legacy Light Direction,
+            # which makes (0.25 - shadowsharpness) < 0 in Main Shader and Edge2 < Edge1
+            # in Face Factor, inverting NPR LightEvaluation shading. Clamp to <= 0.16.
+            fac_out = node.outputs.get('Fac')
+            if fac_out and fac_out.is_linked:
+                links = list(fac_out.links)
+                clamp_min = cloned.nodes.new('ShaderNodeMath')
+                clamp_min.operation = 'MINIMUM'
+                clamp_min.inputs[1].default_value = 0.16
+                clamp_min.location = (node.location.x + 160, node.location.y)
+                cloned.links.new(fac_out, clamp_min.inputs[0])
+                for l in links:
+                    dst = l.to_socket
+                    cloned.links.remove(l)
+                    cloned.links.new(clamp_min.outputs['Value'], dst)
 
     # Replace driver-based light directions (e.g. HNA)
     if _tree_has_light_drivers(cloned):
@@ -969,11 +999,14 @@ def clone_tree_for_npr(orig_tree, sun_props_ng=None, cache=None):
                         if up_col is not None and dst_in is not None:
                             cloned.links.new(up_col, dst_in)
 
-    # Bypass ShaderNodeShaderToRGB inside cloned NPR trees when fed by a light-dependent group
-    # or a SHADER Group Input (e.g. PGR 'See Through')
+    # Bypass ShaderNodeShaderToRGB inside cloned NPR trees when fed by a light-dependent group,
+    # a SHADER Group Input (e.g. PGR 'See Through'), or a direct non-SHADER socket
+    # (e.g. WuWa 'Depth-based Rim Main' feeding Color -> Shader to RGB.Shader, which breaks
+    # Blender 5.3 Light Evaluation inside Light Accumulation).
     for node in list(cloned.nodes):
         if node.bl_idname == 'ShaderNodeShaderToRGB' and node.inputs['Shader'].is_linked:
             src_s = _resolve_reroute(node.inputs['Shader'].links[0].from_socket)
+            bypassed = False
             if src_s and src_s.node.type == 'GROUP' and src_s.node.node_tree and src_s.node.node_tree.get(NPR_TREE_TAG):
                 col_name = _ensure_rgb_output_on_cloned_tree(src_s.node.node_tree)
                 if col_name and col_name in src_s.node.outputs:
@@ -981,6 +1014,7 @@ def clone_tree_for_npr(orig_tree, sun_props_ng=None, cache=None):
                         dst_s = out_l.to_socket
                         cloned.links.remove(out_l)
                         cloned.links.new(src_s.node.outputs[col_name], dst_s)
+                    bypassed = True
             elif src_s and src_s.node.bl_idname == 'NodeGroupInput' and src_s.type == 'SHADER':
                 orig_idx = list(src_s.node.outputs).index(src_s)
                 in_name = f'NPR Input {orig_idx}'
@@ -996,6 +1030,15 @@ def clone_tree_for_npr(orig_tree, sun_props_ng=None, cache=None):
                     dst_s = out_l.to_socket
                     cloned.links.remove(out_l)
                     cloned.links.new(src_s.node.outputs[in_name], dst_s)
+                bypassed = True
+            elif src_s and src_s.type in {'RGBA', 'VECTOR', 'VALUE'}:
+                for out_l in list(node.outputs['Color'].links):
+                    dst_s = out_l.to_socket
+                    cloned.links.remove(out_l)
+                    cloned.links.new(src_s, dst_s)
+                bypassed = True
+            if bypassed and not node.outputs['Alpha'].is_linked:
+                cloned.nodes.remove(node)
 
     # Inject NPR Sun Properties multipliers/offsets into lighting inputs
     _inject_sun_properties(cloned, sun_props_ng)
@@ -1054,119 +1097,426 @@ def cleanup_npr_nodes(tree):
             tree.nodes.remove(node)
 
 
-def _wire_eye_and_expression_masks(tree, source_socket, light_node):
-    """Connect shader-driven Sclera / Pupil / Expr masks on `light_node`.
+def _ensure_transparency_output_on_cloned_tree(tree, out_name=None, visited=None):
+    """Ensure a cloned NPR NodeTree exposes a Float transparency output (0=opaque, 1=transparent).
 
-    For unified face shaders like HSR's `StellarToon - Face`:
-    - `Eye Factor` (FaceMap.R in 0.49..0.51) -> `Pupil Mask` (exact iris/pupil)
-    - `Face Lightmap.Face Lightmap Color.X > 0.75` -> `Sclera Mask` (exact white sclera)
-    - `ExpressionMap` * (`Expression Cheek/Shy Intensity`) -> `Expr Mask`
+    Returns the output socket name if the shader branch uses Transparent BSDF, else None.
     """
-    sclera_mask_in = light_node.inputs.get('Sclera Mask')
-    pupil_mask_in = light_node.inputs.get('Pupil Mask')
-    eye_mask_in = light_node.inputs.get('Eye Mask')
-    expr_mask_in = light_node.inputs.get('Expr Mask')
-    expr_col_in = light_node.inputs.get('Expr Color')
-    if not any((sclera_mask_in, pupil_mask_in, eye_mask_in, expr_mask_in)):
+    if visited is None:
+        visited = set()
+    key = (tree, out_name)
+    if key in visited:
+        return None
+    visited.add(key)
+
+    go = next((n for n in tree.nodes if n.type == 'GROUP_OUTPUT' and n.is_active_output), None)
+    if go is None:
+        go = next((n for n in tree.nodes if n.type == 'GROUP_OUTPUT'), None)
+    if go is None:
+        return None
+
+    # Find target shader input on Group Output
+    target_in = None
+    if out_name:
+        cand = go.inputs.get(out_name)
+        if cand is not None and cand.type == 'SHADER' and cand.is_linked:
+            target_in = cand
+    if target_in is None:
+        for inp in go.inputs:
+            if inp.type == 'SHADER' and inp.is_linked:
+                target_in = inp
+                break
+    if target_in is None:
+        return None
+
+    # Use 'NPR Transparency' for the primary shader output; disambiguate secondary outputs
+    primary_sh = next((inp for inp in go.inputs if inp.type == 'SHADER' and inp.is_linked), None)
+    sock_name = (
+        'NPR Transparency'
+        if (target_in == primary_sh or not out_name)
+        else f'NPR Transparency ({out_name})'
+    )
+
+    existing = next(
+        (it for it in tree.interface.items_tree
+         if it.item_type == 'SOCKET' and it.in_out == 'OUTPUT' and it.name == sock_name),
+        None,
+    )
+    if existing is not None:
+        gi_sock = go.inputs.get(sock_name)
+        if gi_sock is not None and gi_sock.is_linked:
+            return sock_name
+
+    transp = _extract_transparency_from_shader_socket(
+        tree, target_in.links[0].from_socket, visited=visited, tag_nodes=False
+    )
+    if transp is None:
+        return None
+
+    if existing is None:
+        s = tree.interface.new_socket(name=sock_name, in_out='OUTPUT', socket_type='NodeSocketFloat')
+        s.default_value = 0.0
+
+    dst_in = go.inputs.get(sock_name)
+    if dst_in is None:
+        return None
+    if transp is True:
+        val_n = tree.nodes.new('ShaderNodeValue')
+        val_n.outputs[0].default_value = 1.0
+        val_n.location = (go.location.x - 180, go.location.y - 220)
+        tree.links.new(val_n.outputs[0], dst_in)
+    else:
+        tree.links.new(transp, dst_in)
+    return sock_name
+
+
+def _extract_transparency_from_shader_socket(tree, from_socket, visited=None, tag_nodes=False):
+    """Extract a [0..1] transparency factor (0=opaque, 1=transparent) from a SHADER socket.
+
+    Returns None (opaque), True (100% transparent), or a NodeSocket producing float in [0..1].
+    """
+    from_socket = _resolve_reroute(from_socket)
+    if from_socket is None or from_socket.type != 'SHADER':
+        return None
+
+    node = from_socket.node
+    if node.bl_idname == 'ShaderNodeBsdfTransparent':
+        return True
+
+    def _tag(n):
+        if tag_nodes:
+            n[NPR_NODE_TAG] = True
+        return n
+
+    if node.bl_idname == 'ShaderNodeMixShader':
+        s1 = _resolve_reroute(node.inputs[1].links[0].from_socket) if node.inputs[1].is_linked else None
+        s2 = _resolve_reroute(node.inputs[2].links[0].from_socket) if node.inputs[2].is_linked else None
+        t1 = _extract_transparency_from_shader_socket(tree, s1, visited, tag_nodes) if s1 else None
+        t2 = _extract_transparency_from_shader_socket(tree, s2, visited, tag_nodes) if s2 else None
+        if t1 is None and t2 is None:
+            return None
+
+        fac_in = node.inputs[0]
+        fac_linked = fac_in.is_linked
+        fac_sock = fac_in.links[0].from_socket if fac_linked else None
+        fac_val = float(fac_in.default_value)
+
+        if t1 is None and t2 is True:
+            if fac_linked:
+                return fac_sock
+            if fac_val <= 1e-4:
+                return None
+            if fac_val >= 1.0 - 1e-4:
+                return True
+            v = _tag(tree.nodes.new('ShaderNodeValue'))
+            v.outputs[0].default_value = fac_val
+            v.location = (node.location.x + 160, node.location.y - 260)
+            return v.outputs[0]
+
+        if t1 is True and t2 is None:
+            if not fac_linked:
+                inv_val = 1.0 - fac_val
+                if inv_val <= 1e-4:
+                    return None
+                if inv_val >= 1.0 - 1e-4:
+                    return True
+                v = _tag(tree.nodes.new('ShaderNodeValue'))
+                v.outputs[0].default_value = inv_val
+                v.location = (node.location.x + 160, node.location.y - 260)
+                return v.outputs[0]
+            inv = _tag(tree.nodes.new('ShaderNodeMath'))
+            inv.operation = 'SUBTRACT'
+            inv.use_clamp = True
+            inv.inputs[0].default_value = 1.0
+            inv.location = (node.location.x + 160, node.location.y - 260)
+            tree.links.new(fac_sock, inv.inputs[1])
+            return inv.outputs['Value']
+
+        if t1 is None and t2 is not None:
+            if not fac_linked:
+                if fac_val <= 1e-4:
+                    return None
+                if fac_val >= 1.0 - 1e-4:
+                    return t2
+            mul = _tag(tree.nodes.new('ShaderNodeMath'))
+            mul.operation = 'MULTIPLY'
+            mul.use_clamp = True
+            mul.location = (node.location.x + 160, node.location.y - 260)
+            if fac_linked:
+                tree.links.new(fac_sock, mul.inputs[0])
+            else:
+                mul.inputs[0].default_value = fac_val
+            tree.links.new(t2, mul.inputs[1])
+            return mul.outputs['Value']
+
+        if t1 is not None and t2 is None:
+            if not fac_linked:
+                inv_val = 1.0 - fac_val
+                if inv_val <= 1e-4:
+                    return None
+                if inv_val >= 1.0 - 1e-4:
+                    return t1
+            inv = _tag(tree.nodes.new('ShaderNodeMath'))
+            inv.operation = 'SUBTRACT'
+            inv.use_clamp = True
+            inv.inputs[0].default_value = 1.0
+            inv.location = (node.location.x + 160, node.location.y - 260)
+            if fac_linked:
+                tree.links.new(fac_sock, inv.inputs[1])
+            else:
+                inv.inputs[1].default_value = fac_val
+            mul = _tag(tree.nodes.new('ShaderNodeMath'))
+            mul.operation = 'MULTIPLY'
+            mul.use_clamp = True
+            mul.location = (node.location.x + 320, node.location.y - 260)
+            tree.links.new(inv.outputs['Value'], mul.inputs[0])
+            tree.links.new(t1, mul.inputs[1])
+            return mul.outputs['Value']
+
+        # Both t1 and t2 are non-None
+        mix = _tag(tree.nodes.new('ShaderNodeMix'))
+        mix.data_type = 'FLOAT'
+        mix.clamp_factor = True
+        mix.clamp_result = True
+        mix.location = (node.location.x + 160, node.location.y - 260)
+        if fac_linked:
+            tree.links.new(fac_sock, mix.inputs[0])
+        else:
+            mix.inputs[0].default_value = fac_val
+        if t1 is True:
+            mix.inputs[2].default_value = 1.0
+        else:
+            tree.links.new(t1, mix.inputs[2])
+        if t2 is True:
+            mix.inputs[3].default_value = 1.0
+        else:
+            tree.links.new(t2, mix.inputs[3])
+        return mix.outputs[0]
+
+    if node.type == 'GROUP' and node.node_tree:
+        sub_tree = node.node_tree
+        if not sub_tree.get(NPR_TREE_TAG):
+            if tag_nodes:
+                # Material-level non-cloned group: only inspect/clone if it contains Transparent BSDF
+                if not _tree_has_transparent(sub_tree):
+                    return None
+            npr_name = f'{sub_tree.name} NPR'
+            existing = bpy.data.node_groups.get(npr_name)
+            if (
+                existing is not None
+                and existing.get(NPR_TREE_TAG) == sub_tree.name
+                and existing.get('_gacha_npr_tree_version') == NPR_TREE_VERSION
+            ):
+                sub_npr = existing
+            else:
+                sub_npr = sub_tree.copy()
+                if existing is not None and existing.get(NPR_TREE_TAG) == sub_tree.name:
+                    existing.user_remap(sub_npr)
+                    bpy.data.node_groups.remove(existing)
+                sub_npr.name = npr_name
+                sub_npr[NPR_TREE_TAG] = sub_tree.name
+                sub_npr['_gacha_npr_tree_version'] = NPR_TREE_VERSION
+            if not tag_nodes:
+                saved = {
+                    i: (tuple(s.default_value) if hasattr(s.default_value, '__len__') else s.default_value)
+                    for i, s in enumerate(node.inputs)
+                    if not s.is_linked and hasattr(s, 'default_value')
+                }
+                node.node_tree = sub_npr
+                for i, s in enumerate(node.inputs):
+                    if not s.is_linked and i in saved:
+                        try:
+                            s.default_value = saved[i]
+                        except Exception:
+                            pass
+                sub_tree = sub_npr
+            else:
+                return None
+
+        t_out_name = _ensure_transparency_output_on_cloned_tree(
+            sub_tree, out_name=from_socket.name, visited=visited
+        )
+        if t_out_name and t_out_name in node.outputs:
+            return node.outputs[t_out_name]
+
+    return None
+
+
+def _tree_has_transparent(tree, memo=None):
+    """Return True if `tree` or any nested ShaderNodeGroup contains a Transparent BSDF."""
+    if memo is None:
+        memo = {}
+    if tree in memo:
+        return memo[tree]
+    memo[tree] = False
+    for n in tree.nodes:
+        if n.bl_idname == 'ShaderNodeBsdfTransparent':
+            memo[tree] = True
+            return True
+        if n.type == 'GROUP' and n.node_tree and _tree_has_transparent(n.node_tree, memo):
+            memo[tree] = True
+            return True
+    return False
+
+
+def ensure_npr_transparency_on_light_group(light_tree):
+    """Ensure the 'New Light Type' node group supports an optional 'NPR Transparency' input.
+
+    Mixes the NPR branch (Index Switch slot '3') with a Transparent BSDF using the
+    'NPR Transparency' float input (default 0.0 = opaque, 1.0 = transparent).
+    """
+    if light_tree is None:
+        return
+    if any(
+        it.item_type == 'SOCKET' and it.in_out == 'INPUT' and it.name == 'NPR Transparency'
+        for it in light_tree.interface.items_tree
+    ):
         return
 
-    # Find the main face shader group node (preferring the direct source node)
-    candidates = []
-    if source_socket is not None:
-        src = _resolve_reroute(source_socket).node
-        if src.type == 'GROUP' and src.node_tree and not src.get(NPR_NODE_TAG):
-            candidates.append(src)
-    for n in tree.nodes:
-        if n.type == 'GROUP' and n.node_tree and not n.get(NPR_NODE_TAG) and n not in candidates:
-            candidates.append(n)
+    idx_sw = next((n for n in light_tree.nodes if n.bl_idname == 'GeometryNodeIndexSwitch'), None)
+    grp_in = next((n for n in light_tree.nodes if n.bl_idname == 'NodeGroupInput'), None)
+    if idx_sw is None or grp_in is None:
+        return
 
-    # 1. Pupil Mask: HSR `StellarToon - Face` outputs `Eye Factor` (exact iris/pupil)
-    if pupil_mask_in is not None and not pupil_mask_in.is_linked:
-        for grp_node in candidates:
-            eye_out = grp_node.outputs.get('Eye Factor')
-            if eye_out is not None:
-                tree.links.new(eye_out, pupil_mask_in)
-                break
+    npr_slot = idx_sw.inputs.get('3')
+    if npr_slot is None or not npr_slot.is_linked:
+        return
+    npr_src = npr_slot.links[0].from_socket
 
-    # 2. Sclera Mask: HSR `Face Lightmap` (FaceMap.R > 0.75 is the white sclera behind the iris)
-    if sclera_mask_in is not None and not sclera_mask_in.is_linked:
-        for grp_node in candidates:
-            flm_out = grp_node.outputs.get('Face Lightmap Color')
-            if flm_out is not None:
-                sep = tree.nodes.new('ShaderNodeSeparateXYZ')
-                sep[NPR_NODE_TAG] = True
-                sep.location = (light_node.location.x - 420, light_node.location.y - 120)
-                tree.links.new(flm_out, sep.inputs['Vector'])
+    s = light_tree.interface.new_socket(
+        name='NPR Transparency', in_out='INPUT', socket_type='NodeSocketFloat'
+    )
+    s.default_value = 0.0
+    s.min_value = 0.0
+    s.max_value = 1.0
 
-                gt = tree.nodes.new('ShaderNodeMath')
-                gt.operation = 'GREATER_THAN'
-                gt.inputs[1].default_value = 0.75
-                gt[NPR_NODE_TAG] = True
-                gt.location = (light_node.location.x - 220, light_node.location.y - 120)
-                tree.links.new(sep.outputs['X'], gt.inputs[0])
-                tree.links.new(gt.outputs['Value'], sclera_mask_in)
-                break
+    transp_bsdf = light_tree.nodes.new('ShaderNodeBsdfTransparent')
+    transp_bsdf.inputs['Color'].default_value = (1.0, 1.0, 1.0, 1.0)
+    transp_bsdf.location = (idx_sw.location.x - 360, idx_sw.location.y - 380)
 
-    if expr_mask_in is not None and not expr_mask_in.is_linked:
-        for grp_node in candidates:
-            expr_map_in = grp_node.inputs.get('Expression Map Color')
-            cheek_in = grp_node.inputs.get('Expression Cheek Intensity')
-            shy_in = grp_node.inputs.get('Expression Shy Intensity')
-            if expr_map_in is None or not expr_map_in.is_linked or (cheek_in is None and shy_in is None):
-                continue
+    mix_sh = light_tree.nodes.new('ShaderNodeMixShader')
+    mix_sh.location = (idx_sw.location.x - 180, idx_sw.location.y - 280)
 
-            comb = tree.nodes.new('ShaderNodeCombineXYZ')
-            comb[NPR_NODE_TAG] = True
-            comb.location = (light_node.location.x - 520, light_node.location.y - 260)
-            if cheek_in is not None:
-                if cheek_in.is_linked:
-                    tree.links.new(cheek_in.links[0].from_socket, comb.inputs['X'])
-                else:
-                    comb.inputs['X'].default_value = float(cheek_in.default_value)
-            if shy_in is not None:
-                if shy_in.is_linked:
-                    tree.links.new(shy_in.links[0].from_socket, comb.inputs['Y'])
-                else:
-                    comb.inputs['Y'].default_value = float(shy_in.default_value)
-            comb.inputs['Z'].default_value = 0.0
+    light_tree.links.new(grp_in.outputs['NPR Transparency'], mix_sh.inputs[0])
+    light_tree.links.new(npr_src, mix_sh.inputs[1])
+    light_tree.links.new(transp_bsdf.outputs['BSDF'], mix_sh.inputs[2])
+    light_tree.links.new(mix_sh.outputs['Shader'], npr_slot)
 
-            dot = tree.nodes.new('ShaderNodeVectorMath')
-            dot.operation = 'DOT_PRODUCT'
-            dot[NPR_NODE_TAG] = True
-            dot.location = (light_node.location.x - 340, light_node.location.y - 260)
-            tree.links.new(expr_map_in.links[0].from_socket, dot.inputs[0])
-            tree.links.new(comb.outputs['Vector'], dot.inputs[1])
 
-            clamp = tree.nodes.new('ShaderNodeClamp')
-            clamp[NPR_NODE_TAG] = True
-            clamp.inputs['Min'].default_value = 0.0
-            clamp.inputs['Max'].default_value = 1.0
-            clamp.location = (light_node.location.x - 180, light_node.location.y - 260)
-            tree.links.new(dot.outputs['Value'], clamp.inputs['Value'])
-            tree.links.new(clamp.outputs['Result'], expr_mask_in)
+def _build_npr_transparency_for_socket(tree, source_socket, sun_props_ng, clone_cache, node_map):
+    """Return a float socket in `tree` producing [0..1] transparency for `source_socket` in NPR mode."""
+    source_socket = _resolve_reroute(source_socket)
+    if source_socket is None:
+        return None
+    src_node = source_socket.node
 
-            if expr_col_in is not None:
-                cheek_col_in = grp_node.inputs.get('Expression Cheek Color')
-                if cheek_col_in is not None:
-                    if cheek_col_in.is_linked:
-                        tree.links.new(cheek_col_in.links[0].from_socket, expr_col_in)
-                    else:
-                        expr_col_in.default_value = tuple(cheek_col_in.default_value)
-            break
+    if src_node.type == 'GROUP' and src_node.node_tree:
+        if not _tree_has_transparent(src_node.node_tree):
+            return None
+        npr_group_node = node_map.get(src_node)
+        if npr_group_node is None:
+            npr_tree = clone_tree_for_npr(src_node.node_tree, sun_props_ng=sun_props_ng, cache=clone_cache)
+            t_out_name = _ensure_transparency_output_on_cloned_tree(npr_tree, out_name=source_socket.name)
+            if not t_out_name:
+                return None
+            npr_group_node = tree.nodes.new('ShaderNodeGroup')
+            npr_group_node.node_tree = npr_tree
+            npr_group_node.name = f'{src_node.name} NPR'
+            npr_group_node[NPR_NODE_TAG] = True
+            npr_group_node.location = (src_node.location.x, src_node.location.y - 420)
+            npr_group_node.width = src_node.width
+            node_map[src_node] = npr_group_node
+            for orig_inp, dst_inp in zip(src_node.inputs, npr_group_node.inputs):
+                if orig_inp.is_linked:
+                    tree.links.new(orig_inp.links[0].from_socket, dst_inp)
+                elif hasattr(orig_inp, 'default_value') and hasattr(dst_inp, 'default_value'):
+                    try:
+                        dst_inp.default_value = orig_inp.default_value
+                    except Exception:
+                        pass
+            return npr_group_node.outputs.get(t_out_name)
+
+        t_out_name = _ensure_transparency_output_on_cloned_tree(
+            npr_group_node.node_tree, out_name=source_socket.name
+        )
+        if t_out_name and t_out_name in npr_group_node.outputs:
+            return npr_group_node.outputs[t_out_name]
+        return None
+
+    if src_node.bl_idname == 'ShaderNodeMixShader':
+        s1 = _resolve_reroute(src_node.inputs[1].links[0].from_socket) if src_node.inputs[1].is_linked else None
+        s2 = _resolve_reroute(src_node.inputs[2].links[0].from_socket) if src_node.inputs[2].is_linked else None
+        is_t1 = s1 is not None and s1.node.bl_idname == 'ShaderNodeBsdfTransparent'
+        is_t2 = s2 is not None and s2.node.bl_idname == 'ShaderNodeBsdfTransparent'
+        t1 = True if is_t1 else (_build_npr_transparency_for_socket(tree, s1, sun_props_ng, clone_cache, node_map) if s1 else None)
+        t2 = True if is_t2 else (_build_npr_transparency_for_socket(tree, s2, sun_props_ng, clone_cache, node_map) if s2 else None)
+        if t1 is None and t2 is None:
+            return None
+        fac_in = src_node.inputs[0]
+        if t1 is None and t2 is True:
+            if fac_in.is_linked:
+                return fac_in.links[0].from_socket
+            v = tree.nodes.new('ShaderNodeValue')
+            v[NPR_NODE_TAG] = True
+            v.outputs[0].default_value = float(fac_in.default_value)
+            v.location = (src_node.location.x, src_node.location.y - 380)
+            return v.outputs[0]
+        if t1 is True and t2 is None:
+            inv = tree.nodes.new('ShaderNodeMath')
+            inv.operation = 'SUBTRACT'
+            inv.use_clamp = True
+            inv[NPR_NODE_TAG] = True
+            inv.inputs[0].default_value = 1.0
+            inv.location = (src_node.location.x, src_node.location.y - 380)
+            if fac_in.is_linked:
+                tree.links.new(fac_in.links[0].from_socket, inv.inputs[1])
+            else:
+                inv.inputs[1].default_value = float(fac_in.default_value)
+            return inv.outputs['Value']
+        mix = tree.nodes.new('ShaderNodeMix')
+        mix.data_type = 'FLOAT'
+        mix.clamp_factor = True
+        mix.clamp_result = True
+        mix[NPR_NODE_TAG] = True
+        mix.location = (src_node.location.x, src_node.location.y - 380)
+        if fac_in.is_linked:
+            tree.links.new(fac_in.links[0].from_socket, mix.inputs[0])
+        else:
+            mix.inputs[0].default_value = float(fac_in.default_value)
+        if t1 is True:
+            mix.inputs[2].default_value = 1.0
+        elif t1 is not None:
+            tree.links.new(t1, mix.inputs[2])
+        else:
+            mix.inputs[2].default_value = 0.0
+        if t2 is True:
+            mix.inputs[3].default_value = 1.0
+        elif t2 is not None:
+            tree.links.new(t2, mix.inputs[3])
+        else:
+            mix.inputs[3].default_value = 0.0
+        return mix.outputs[0]
+
+    return None
 
 
 def wire_npr_inputs(material, tree, source_socket, light_node, clone_cache=None):
-    """Wire 'NPR Color', 'Base Color', and Eye/Expression masks on a 'New Light Type' group node."""
+    """Wire 'NPR Color', 'Base Color', and 'NPR Transparency' on a 'New Light Type' group node."""
+    ensure_npr_transparency_on_light_group(light_node.node_tree)
     npr_in = light_node.inputs.get('NPR Color')
     base_in = light_node.inputs.get('Base Color')
+    transp_in = light_node.inputs.get('NPR Transparency')
     if npr_in is None:
         return False
 
     sun_props_ng = sun_properties_group()
     if clone_cache is None:
         clone_cache = {}
+    node_map = {}
 
-    npr_color_socket = _build_npr_color_for_socket(tree, source_socket, sun_props_ng, clone_cache)
+    npr_color_socket = _build_npr_color_for_socket(
+        tree, source_socket, sun_props_ng, clone_cache, node_map=node_map
+    )
     if npr_color_socket is not None:
         tree.links.new(npr_color_socket, npr_in)
 
@@ -1177,7 +1527,12 @@ def wire_npr_inputs(material, tree, source_socket, light_node, clone_cache=None)
         elif npr_color_socket is not None:
             tree.links.new(npr_color_socket, base_in)
 
-    _wire_eye_and_expression_masks(tree, source_socket, light_node)
+    if transp_in is not None:
+        transp_sock = _build_npr_transparency_for_socket(
+            tree, source_socket, sun_props_ng, clone_cache, node_map=node_map
+        )
+        if transp_sock is not None:
+            tree.links.new(transp_sock, transp_in)
 
     return npr_color_socket is not None
 
@@ -1237,9 +1592,13 @@ def _clone_material_node_for_npr(tree, orig_node, sun_props_ng, clone_cache, nod
                             tree.links.new(cloned_up.outputs[col_name], dst_inp)
                             continue
                     cloned_up = _clone_material_node_for_npr(tree, up_node, sun_props_ng, clone_cache, node_map)
-                    out_idx = list(up_node.outputs).index(up_sock)
-                    if out_idx < len(cloned_up.outputs):
-                        tree.links.new(cloned_up.outputs[out_idx], dst_inp)
+                    dst_out = cloned_up.outputs.get(up_sock.name)
+                    if dst_out is None:
+                        out_idx = list(up_node.outputs).index(up_sock)
+                        if out_idx < len(cloned_up.outputs):
+                            dst_out = cloned_up.outputs[out_idx]
+                    if dst_out is not None:
+                        tree.links.new(dst_out, dst_inp)
                         continue
                 tree.links.new(up_sock, dst_inp)
             elif hasattr(orig_inp, 'default_value') and hasattr(dst_inp, 'default_value'):
@@ -1442,156 +1801,6 @@ def sync_npr_world_light(scene=None, is_render=False):
             grp.update_tag()
 
 
-_NPR_EYE_EXPR_NODE_NAMES = (
-    'NPR_ScleraTint',
-    'NPR_ScleraEmission',
-    'NPR_PupilTint',
-    'NPR_PupilEmission',
-    'NPR_ExprEmission',
-)
-
-
-def find_npr_eye_expr_group():
-    """Return the shared NPR ShaderNodeTree containing the Sclera/Pupil/Expr nodes."""
-    for grp in bpy.data.node_groups:
-        if grp.bl_idname != 'ShaderNodeTree':
-            continue
-        if any(grp.nodes.get(name) is not None for name in _NPR_EYE_EXPR_NODE_NAMES):
-            return grp
-    return None
-
-
-_NPR_EXPOSED_EYE_EXPR_SPECS = (
-    ('Sclera Color', 'NodeSocketColor', (1.0, 1.0, 1.0, 1.0), 'NPR_ScleraTint', 'MULTIPLY'),
-    ('Sclera Glow', 'NodeSocketFloat', 0.0, 'NPR_ScleraEmission', 'ADD'),
-    ('Pupil Color', 'NodeSocketColor', (1.0, 1.0, 1.0, 1.0), 'NPR_PupilTint', 'MULTIPLY'),
-    ('Pupil Glow', 'NodeSocketFloat', 0.0, 'NPR_PupilEmission', 'ADD'),
-    ('Expressions Glow', 'NodeSocketFloat', 0.0, 'NPR_ExprEmission', 'ADD'),
-)
-
-
-def _ensure_group_input_socket(tree, name, socket_type, default_value):
-    if hasattr(tree, 'interface'):
-        for item in tree.interface.items_tree:
-            if getattr(item, 'item_type', '') == 'SOCKET' and item.in_out == 'INPUT' and item.name == name:
-                return item
-        sock = tree.interface.new_socket(name=name, in_out='INPUT', socket_type=socket_type)
-        sock.default_value = default_value
-        if socket_type == 'NodeSocketFloat':
-            sock.min_value = 0.0
-            sock.max_value = 5.0
-        return sock
-    if name in tree.inputs:
-        return tree.inputs[name]
-    sock = tree.inputs.new(socket_type, name)
-    sock.default_value = default_value
-    if socket_type == 'NodeSocketFloat':
-        sock.min_value = 0.0
-        sock.max_value = 5.0
-    return sock
-
-
-def ensure_npr_eye_expr_exposed(light_group=None):
-    """Expose Sclera/Pupil/Expressions controls directly on `NPR` and `New Light Type` nodes."""
-    npr_grp = None
-    if light_group is not None:
-        for n in light_group.nodes:
-            if n.type == 'GROUP' and n.node_tree and any(
-                n.node_tree.nodes.get(name) is not None for name in _NPR_EYE_EXPR_NODE_NAMES
-            ):
-                npr_grp = n.node_tree
-                break
-    if npr_grp is None:
-        npr_grp = find_npr_eye_expr_group()
-    if npr_grp is None:
-        return
-    gi_npr = next((n for n in npr_grp.nodes if n.type == 'GROUP_INPUT'), None)
-    if gi_npr is None:
-        return
-
-    changed_npr = False
-    for sock_name, sock_type, default_val, src_node_name, op in _NPR_EXPOSED_EYE_EXPR_SPECS:
-        _ensure_group_input_socket(npr_grp, sock_name, sock_type, default_val)
-        src_node = npr_grp.nodes.get(src_node_name)
-        gi_out = gi_npr.outputs.get(sock_name)
-        if src_node is None or gi_out is None:
-            continue
-        comb_name = f'NPR_Exposed_{src_node_name}'
-        if npr_grp.nodes.get(comb_name) is not None:
-            continue
-        outgoing = [l.to_socket for l in list(src_node.outputs[0].links)]
-        if not outgoing:
-            continue
-        if op == 'MULTIPLY':
-            comb = npr_grp.nodes.new('ShaderNodeMix')
-            comb.data_type = 'RGBA'
-            comb.blend_type = 'MULTIPLY'
-            comb.inputs['Factor'].default_value = 1.0
-            comb.name = comb_name
-            comb.location = (src_node.location.x + 180, src_node.location.y)
-            npr_grp.links.new(src_node.outputs[0], comb.inputs['A'])
-            npr_grp.links.new(gi_out, comb.inputs['B'])
-            out_sock = comb.outputs['Result']
-        else:
-            comb = npr_grp.nodes.new('ShaderNodeMath')
-            comb.operation = 'ADD'
-            comb.name = comb_name
-            comb.location = (src_node.location.x + 180, src_node.location.y)
-            npr_grp.links.new(src_node.outputs[0], comb.inputs[0])
-            npr_grp.links.new(gi_out, comb.inputs[1])
-            out_sock = comb.outputs['Value']
-        for dst in outgoing:
-            npr_grp.links.new(out_sock, dst)
-        changed_npr = True
-    if changed_npr:
-        npr_grp.update_tag()
-
-    # Forward the 5 sockets through any wrapper `New Light Type` group that instances `npr_grp`
-    targets = [light_group] if light_group is not None else [
-        g for g in bpy.data.node_groups if g.bl_idname == 'ShaderNodeTree'
-    ]
-    for grp in targets:
-        if grp is None or grp == npr_grp:
-            continue
-        npr_nodes = [n for n in grp.nodes if n.type == 'GROUP' and n.node_tree == npr_grp]
-        if not npr_nodes:
-            continue
-        gi = next((n for n in grp.nodes if n.type == 'GROUP_INPUT'), None)
-        if gi is None:
-            continue
-        changed_lg = False
-        for sock_name, sock_type, default_val, _, _ in _NPR_EXPOSED_EYE_EXPR_SPECS:
-            _ensure_group_input_socket(grp, sock_name, sock_type, default_val)
-            gi_out = gi.outputs.get(sock_name)
-            if gi_out is None:
-                continue
-            for nn in npr_nodes:
-                nn_in = nn.inputs.get(sock_name)
-                if nn_in is not None and not nn_in.is_linked:
-                    grp.links.new(gi_out, nn_in)
-                    changed_lg = True
-        if changed_lg:
-            grp.update_tag()
-
-    # Keep the 5 exposed sockets visible on every `New Light Type` node in materials
-    exposed_names = {spec[0] for spec in _NPR_EXPOSED_EYE_EXPR_SPECS}
-    for mat in bpy.data.materials:
-        nt = getattr(mat, 'node_tree', None)
-        if not nt:
-            continue
-        for node in nt.nodes:
-            if node.type == 'GROUP' and node.node_tree and any(n in node.inputs for n in exposed_names):
-                for name in exposed_names:
-                    inp = node.inputs.get(name)
-                    if inp is not None and inp.hide:
-                        inp.hide = False
-
-
-def sync_npr_eye_expr_settings(scene=None):
-    """Ensure NPR Sclera / Pupil / Expressions sockets are exposed directly on New Light Type."""
-    ensure_npr_eye_expr_exposed()
-
-
 @persistent
 def _on_depsgraph_update_npr_world(scene, depsgraph=None):
     try:
@@ -1605,7 +1814,6 @@ def _on_load_post_npr_world(_dummy=None):
     try:
         scene = getattr(bpy.context, 'scene', None)
         sync_npr_world_light(scene, is_render=False)
-        sync_npr_eye_expr_settings(scene)
     except Exception:
         pass
 

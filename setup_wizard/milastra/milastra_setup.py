@@ -783,7 +783,7 @@ class MILASTRA_OT_SetupWizardUI(Operator, ImportHelper, CustomOperatorProperties
     filename_ext = ""
 
     filter_glob: StringProperty(
-        default="*.zip",
+        default="*.zip;*.fbx",
         options={"HIDDEN"},
         maxlen=255,
     )
@@ -835,8 +835,13 @@ class MILASTRA_OT_SetupWizardUI(Operator, ImportHelper, CustomOperatorProperties
                 if f.lower().endswith(".zip") and not f.startswith("._")
             )
             if not zip_files:
-                self.report({"ERROR"}, f"No .zip files found in: {selected_folder}")
-                return {"CANCELLED"}
+                has_fbx = any(
+                    not os.path.basename(f).startswith("._")
+                    for f in glob.glob(os.path.join(selected_folder, "**", "*.fbx"), recursive=True)
+                )
+                if not has_fbx:
+                    self.report({"ERROR"}, f"No .zip or .fbx files found in: {selected_folder}")
+                    return {"CANCELLED"}
             char_target = selected_folder
 
         from setup_wizard.services.isolation import isolation_service
@@ -864,9 +869,12 @@ class MILASTRA_OT_SetupWizardUI(Operator, ImportHelper, CustomOperatorProperties
         extract_dir = tempfile.mkdtemp(prefix="milastra_")
         context.scene["setup_wizard_temp_extract_dir"] = extract_dir
 
-        for zpath in zip_files:
-            with zipfile.ZipFile(zpath, "r") as zf:
-                zf.extractall(extract_dir)
+        if zip_files:
+            for zpath in zip_files:
+                with zipfile.ZipFile(zpath, "r") as zf:
+                    zf.extractall(extract_dir)
+        else:
+            shutil.copytree(char_target, extract_dir, dirs_exist_ok=True)
 
         effective_gender = _detect_exclusive_outfit_gender(extract_dir, self.gender)
         _remove_opposite_gender_files(extract_dir, effective_gender)

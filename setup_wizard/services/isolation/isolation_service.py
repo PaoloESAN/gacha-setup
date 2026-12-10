@@ -374,14 +374,16 @@ def _poll_job():
 
             # Pack textures if imported from an archive (.zip/.7z) OR if any image still
             # references a file inside job_dir before we delete job_dir.
-            norm_job_dir = os.path.normcase(os.path.abspath(job_dir))
+            from setup_wizard.utils.texture_utils import path_key
+            norm_job_dir = path_key(job_dir)
             is_arch = bool(_ACTIVE_JOB.get("is_archive", False))
             unpacked_in_job_dir = []
             for img in bpy.data.images:
                 if img.source not in ('FILE', 'SEQUENCE') or getattr(img, 'packed_file', None):
                     continue
                 fp = bpy.path.abspath(getattr(img, 'filepath', '') or '')
-                in_job_dir = bool(fp) and os.path.normcase(os.path.abspath(fp)).startswith(norm_job_dir + os.sep)
+                norm_fp = path_key(fp) if fp else ''
+                in_job_dir = bool(norm_fp) and (norm_fp.startswith(norm_job_dir + os.sep) or norm_fp == norm_job_dir)
                 if is_arch or in_job_dir:
                     try:
                         if fp and os.path.isfile(fp) and not img.has_data:
@@ -630,8 +632,6 @@ def append_result(
     except Exception:
         pass
 
-    disable_geometry_nodes_in_edit_mode(all_imported_objects)
-
     try:
         bpy.context.view_layer.update()
     except Exception:
@@ -643,26 +643,6 @@ def append_result(
         f"Rigs ready: {rig_stats.get('rig_ui_ready', 0)}"
     )
     return rig_stats
-
-
-def disable_geometry_nodes_in_edit_mode(objects):
-    """
-    Turn off 'Edit Mode' visibility for Geometry Nodes modifiers on imported meshes
-    in Blender 5.3+.
-
-    Blender 5.3 crashes (access violation in mesh_render_data_create) when the UV
-    editor draws a mesh in Edit Mode that still has Geometry Nodes modifiers
-    enabled for Edit Mode. Earlier Blender versions are unaffected, so this is
-    skipped below 5.3.
-    """
-    if bpy.app.version < (5, 3, 0):
-        return
-    for obj in objects or []:
-        if not obj or obj.type != 'MESH':
-            continue
-        for modifier in obj.modifiers:
-            if modifier.type == 'NODES' and modifier.show_in_editmode:
-                modifier.show_in_editmode = False
 
 
 def exclude_widget_collections(scene=None):

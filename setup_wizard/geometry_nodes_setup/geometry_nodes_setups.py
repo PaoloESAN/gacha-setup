@@ -1955,7 +1955,7 @@ class ZenlessZoneZeroGeometryNodesSetup(GameGeometryNodesSetup):
                     inputs = get_modifier_inputs(mod)
                     if inputs is not None:
                         in_vals = {
-                            "Input_4": 0.0 if is_face_obj else 0.3,
+                            "Input_4": 0.3 if is_face_obj else 0.0,
                             "Input_5": 0.08,
                             "Socket_2": 1.0 if is_face_obj else 0.0,
                             "Socket_8": 0.0,
@@ -1976,7 +1976,7 @@ class ZenlessZoneZeroGeometryNodesSetup(GameGeometryNodesSetup):
                     set_modifier_property(mod, "Socket_5_attribute_name", "face shadow" if is_face_obj else "")
                     set_modifier_property(mod, "Socket_9_attribute_name", "faceshadadjust" if is_face_obj else "")
 
-                    set_modifier_property(mod, "Input_4", 0.0 if is_face_obj else 0.3)
+                    set_modifier_property(mod, "Input_4", 0.3 if is_face_obj else 0.0)
                     set_modifier_property(mod, "Input_5", 0.08)
                     set_modifier_property(mod, "Socket_2", 1.0 if is_face_obj else 0.0)
                     set_modifier_property(mod, "Socket_8", 0.0)
