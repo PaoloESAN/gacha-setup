@@ -56,6 +56,8 @@ description: Agradecimientos, colaboradores y créditos de recursos.
 - **[vei](https://x.com/heikzs)** — SkillObjects · [X](https://x.com/heikzs)
 - **[Michael](https://www.youtube.com/watch?v=EN79SfbcvIE)** — [Instagram](https://www.instagram.com/raphaelgonemad/)
 - **Yolu**
+- **<button type="button" class="credits-name-button" data-omokazu-video aria-label="Reproducir el video de omokazu">omokazu</button>** — [TikTok](https://www.tiktok.com/@omodotkazu) · [X](https://x.com/omodotkazu)
+- **[Dimi sama](https://github.com/Dimi-Sama)** — [GitHub](https://github.com/Dimi-Sama)
 
 <div class="disclaimer-text">
   <strong>Aviso:</strong> Esta herramienta es un proyecto independiente y de código abierto. No está afiliada a HoYoverse, Kuro Games, Hotta Studio, Perfect World Games ni Hypergryph, ni cuenta con su respaldo o patrocinio. Todos los recursos de los juegos, las marcas y los nombres de personajes pertenecen a sus respectivos propietarios. Este complemento no incluye recursos ni modelos protegidos por derechos de autor.

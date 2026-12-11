@@ -160,6 +160,87 @@ const webPageSchema = {
 	document.addEventListener('click', confirmGladiusProfile, true);
 	document.addEventListener('auxclick', confirmGladiusProfile, true);
 
+	// Omokazu credit: clicking the card/name plays the transparent (alpha)
+	// animation over the page. WebKit browsers (Safari, iOS) cannot play
+	// alpha in WebM/VP9 but do support HEVC with alpha, so they get the
+	// .mov version; every other browser gets the VP9 .webm. If the chosen
+	// file fails to load, fall back to the other one.
+	const omokazuBase = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/videos/mitya-anim`;
+	const omokazuVideoSources = { webm: `${omokazuBase}.webm`, mov: `${omokazuBase}.mov` };
+	let omokazuOverlay: HTMLDivElement | null = null;
+	let omokazuVideo: HTMLVideoElement | null = null;
+	let omokazuFallbackUsed = false;
+
+	function omokazuPreferredSource(): string {
+		const ua = navigator.userAgent;
+		const isWebKitBrowser =
+			/AppleWebKit/i.test(ua) &&
+			(navigator.vendor?.includes('Apple') ||
+				/iPhone|iPad|iPod/.test(ua) ||
+				(/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1));
+		return isWebKitBrowser ? omokazuVideoSources.mov : omokazuVideoSources.webm;
+	}
+
+	function stopOmokazuVideo() {
+		omokazuVideo?.pause();
+		omokazuOverlay?.remove();
+		omokazuOverlay = null;
+		omokazuVideo = null;
+	}
+
+	function playOmokazuVideo() {
+		stopOmokazuVideo();
+		omokazuFallbackUsed = false;
+
+		const overlay = document.createElement('div');
+		overlay.className = 'omokazu-video-overlay';
+		overlay.setAttribute('aria-hidden', 'true');
+
+		const video = document.createElement('video');
+		video.className = 'omokazu-video';
+		video.muted = true;
+		video.playsInline = true;
+		video.preload = 'auto';
+		// Already loading on demand; keep the page-load lazy loader out of it.
+		video.dataset.lazyVideoReady = 'true';
+		video.src = omokazuPreferredSource();
+		video.addEventListener('ended', stopOmokazuVideo, { once: true });
+		video.addEventListener('error', () => {
+			if (omokazuVideo !== video) return;
+			if (!omokazuFallbackUsed) {
+				omokazuFallbackUsed = true;
+				video.src = video.src.endsWith('.webm') ? omokazuVideoSources.mov : omokazuVideoSources.webm;
+				void video.play().catch(() => {});
+			} else {
+				stopOmokazuVideo();
+			}
+		});
+
+		overlay.append(video);
+		document.body.append(overlay);
+		omokazuOverlay = overlay;
+		omokazuVideo = video;
+		void video.play().catch(() => {});
+	}
+
+	if (!(window as any).__omokazu_video_registered) {
+		(window as any).__omokazu_video_registered = true;
+		document.addEventListener('click', (event: MouseEvent) => {
+			const target = event.target instanceof Element ? event.target : null;
+			// Social icon links inside the card keep their normal behaviour.
+			if (target?.closest('[data-omokazu-video]') && !target.closest('a[href]')) {
+				event.preventDefault();
+				playOmokazuVideo();
+			} else if (omokazuVideo) {
+				stopOmokazuVideo();
+			}
+		});
+		document.addEventListener('keydown', (event: KeyboardEvent) => {
+			if (event.key === 'Escape') stopOmokazuVideo();
+		});
+		document.addEventListener('astro:before-swap', stopOmokazuVideo);
+	}
+
 	document.addEventListener('astro:page-load', () => {
 		const videos = document.querySelectorAll<HTMLVideoElement>('video:not([data-lazy-video-ready])');
 		const loadVideo = (video: HTMLVideoElement) => {

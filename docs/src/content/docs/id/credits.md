@@ -58,6 +58,8 @@ description: Ucapan terima kasih, kontributor, dan kredit aset.
 - **[vei](https://x.com/heikzs)** — SkillObjects · [X](https://x.com/heikzs)
 - **[Michael](https://www.youtube.com/watch?v=EN79SfbcvIE)** — [Instagram](https://www.instagram.com/raphaelgonemad/)
 - **Yolu**
+- **<button type="button" class="credits-name-button" data-omokazu-video aria-label="Memutar video omokazu">omokazu</button>** — [TikTok](https://www.tiktok.com/@omodotkazu) · [X](https://x.com/omodotkazu)
+- **[Dimi sama](https://github.com/Dimi-Sama)** — [GitHub](https://github.com/Dimi-Sama)
 
 <div class="disclaimer-text">
   <strong>Pernyataan:</strong> Alat ini merupakan proyek sumber terbuka independen dan tidak berafiliasi dengan, didukung, atau disponsori oleh HoYoverse, Kuro Games, Hotta Studio, Perfect World Games, maupun Hypergryph. Seluruh aset gim, merek dagang, dan nama karakter merupakan milik pemiliknya masing-masing. Add-on ini tidak menyertakan aset atau model berhak cipta.

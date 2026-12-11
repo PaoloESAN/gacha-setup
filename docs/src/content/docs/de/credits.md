@@ -58,6 +58,8 @@ description: Danksagungen, Mitwirkende und Asset-Credits.
 - **[vei](https://x.com/heikzs)** — SkillObjects · [X](https://x.com/heikzs)
 - **[Michael](https://www.youtube.com/watch?v=EN79SfbcvIE)** — [Instagram](https://www.instagram.com/raphaelgonemad/)
 - **Yolu**
+- **<button type="button" class="credits-name-button" data-omokazu-video aria-label="Omokazu-Video abspielen">omokazu</button>** — [TikTok](https://www.tiktok.com/@omodotkazu) · [X](https://x.com/omodotkazu)
+- **[Dimi sama](https://github.com/Dimi-Sama)** — [GitHub](https://github.com/Dimi-Sama)
 
 <div class="disclaimer-text">
   <strong>Haftungsausschluss:</strong> Dieses Tool ist ein unabhängiges Open-Source-Projekt und steht in keiner Verbindung zu HoYoverse, Kuro Games, Hotta Studio, Perfect World Games oder Hypergryph und wird von diesen weder unterstützt noch gesponsert. Alle Spiel-Assets, Marken und Charakternamen gehören ihren jeweiligen Eigentümern. Dieses Add-on enthält keine urheberrechtlich geschützten Assets oder Modelle.

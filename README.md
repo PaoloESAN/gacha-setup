@@ -134,6 +134,8 @@ Thanks to all those who collaborated on the original project:
 * **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)** — HJT Studios · [X](https://x.com/Gladius_Tyrfing)
 * **vei** — SkillObjects
 * **[Michael](https://www.youtube.com/watch?v=EN79SfbcvIE)** — [Instagram](https://www.instagram.com/raphaelgonemad/)
+* **[omokazu](https://www.tiktok.com/@omodotkazu)** — [TikTok](https://www.tiktok.com/@omodotkazu) | [X](https://x.com/omodotkazu)
+* **[Dimi sama](https://github.com/Dimi-Sama)** — [GitHub](https://github.com/Dimi-Sama)
 
 ---
 

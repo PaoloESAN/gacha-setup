@@ -108,3 +108,5 @@ Thanks to all those who collaborated on the original project:
   * **Hiragara**: Character assets
   * **HoyoToon**: Assets · [Discord](https://discord.com/invite/hoyotoon)
 * **Logo Icon**: <a href="https://www.flaticon.com/free-icons/star" title="star icons">Star icons created by Magnific - Flaticon</a>
+* **[omokazu](https://www.tiktok.com/@omodotkazu)** — [TikTok](https://www.tiktok.com/@omodotkazu) | [X](https://x.com/omodotkazu)
+* **[Dimi sama](https://github.com/Dimi-Sama)** — [GitHub](https://github.com/Dimi-Sama)

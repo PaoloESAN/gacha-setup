@@ -58,6 +58,8 @@ description: Remerciements, contributeurs et crédits des assets.
 - **[vei](https://x.com/heikzs)** — SkillObjects · [X](https://x.com/heikzs)
 - **[Michael](https://www.youtube.com/watch?v=EN79SfbcvIE)** — [Instagram](https://www.instagram.com/raphaelgonemad/)
 - **Yolu**
+- **<button type="button" class="credits-name-button" data-omokazu-video aria-label="Lire la vidéo d’omokazu">omokazu</button>** — [TikTok](https://www.tiktok.com/@omodotkazu) · [X](https://x.com/omodotkazu)
+- **[Dimi sama](https://github.com/Dimi-Sama)** — [GitHub](https://github.com/Dimi-Sama)
 
 <div class="disclaimer-text">
   <strong>Avertissement :</strong> Cet outil est un projet indépendant et open-source. Il n'est ni affilié, ni approuvé, ni sponsorisé par HoYoverse, Kuro Games, Hotta Studio, Perfect World Games ou Hypergryph. Tous les assets de jeu, marques déposées et noms de personnages appartiennent à leurs propriétaires respectifs. Aucun asset ou modèle protégé par le droit d'auteur n'est inclus avec cet add-on.
