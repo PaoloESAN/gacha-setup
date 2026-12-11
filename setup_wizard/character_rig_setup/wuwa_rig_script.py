@@ -2882,7 +2882,33 @@ def create_wuwa_breast_controls(rig_obj):
                         best = _d.length
         return best
 
-    def _anchor_center(side):
+    def _weighted_breast_center(org_bone_name, side):
+        target_names = {org_bone_name, org_bone_name.replace("ORG-", ""), f"DEF-breast.{side}", f"breast.{side}"}
+        samples = []
+        for _m in _meshes:
+            groups = {g.index for g in _m.vertex_groups if g.name in target_names}
+            if not groups:
+                continue
+            try:
+                _mw = _arm_inv @ _m.matrix_world
+            except Exception:
+                continue
+            for _v in _m.data.vertices:
+                w = sum(g.weight for g in _v.groups if g.group in groups)
+                if w > 0.1:
+                    samples.append((_mw @ _v.co, w))
+        if not samples:
+            return None
+        total_w = sum(w for _, w in samples)
+        center = sum((p * w for p, w in samples), mathutils.Vector()) / total_w
+        min_y = min(p.y for p, _ in samples)
+        clearance = 0.015
+        return mathutils.Vector((center.x, min_y - clearance, center.z))
+
+    def _anchor_center(side, org_bone_name):
+        weighted = _weighted_breast_center(org_bone_name, side)
+        if weighted is not None:
+            return weighted
         cands = []
         for _b in arm_data.bones:
             _bl = _b.name.lower()
@@ -2905,13 +2931,13 @@ def create_wuwa_breast_controls(rig_obj):
             _gap = _measure_gap(_pt)
         except Exception:
             pass
-        _push = (_gap + 0.003) if _gap is not None else abs(_pt.x) * 2.0
+        _push = min(_gap + 0.015, 0.08) if _gap is not None else 0.04
         return mathutils.Vector((_pt.x, _pt.y - _push, _pt.z))
 
     _bl_head = arm_data.bones.get("breast.L")
     _br_head = arm_data.bones.get("breast.R")
-    ctr_l = _anchor_center('L')
-    ctr_r = _anchor_center('R')
+    ctr_l = _anchor_center('L', chest_l)
+    ctr_r = _anchor_center('R', chest_r)
     if ctr_l is None and _bl_head is not None:
         _hl = _bl_head.head_local.copy()
         ctr_l = mathutils.Vector((_hl.x, _hl.y - abs(_hl.x) * 2.0, _hl.z))

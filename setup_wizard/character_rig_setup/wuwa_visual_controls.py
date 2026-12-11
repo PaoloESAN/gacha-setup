@@ -58,7 +58,63 @@ def outline_word_widget(rig):
     control.custom_shape_scale_xyz = (.01 * unit,) * 3
 
 
+def setup_wuwa_hand_ik_widgets(rig):
+    """Apply Genshin-style 'hand' custom shape and lift it above the back of the hand."""
+    from mathutils import Matrix
+    name = 'WGT-WuWa-Hand'
+    widget = bpy.data.objects.get(name)
+    if widget is None:
+        with bpy.data.libraries.load(str(Path(__file__).with_name('RootShape.blend')), link=False) as (_, loaded):
+            loaded.objects = ['hand']
+        if loaded.objects and loaded.objects[0]:
+            widget = loaded.objects[0]
+            widget.name = name
+            wgts_coll = next((c for c in bpy.data.collections if c.name.startswith('WGTS')), None)
+            if wgts_coll:
+                wgts_coll.objects.link(widget)
+            elif rig.users_collection:
+                rig.users_collection[0].objects.link(widget)
+            widget.hide_render = True
+    if widget is None:
+        return
+
+    HAND_WIDGET_LIFT = 0.025
+    HAND_WIDGET_SCALE = 0.7
+    for side in ('L', 'R'):
+        control = rig.pose.bones.get(f'hand_ik.{side}')
+        if not control:
+            continue
+        control.custom_shape = widget
+        control.use_custom_shape_bone_size = False
+        control.custom_shape_scale_xyz = (HAND_WIDGET_SCALE, HAND_WIDGET_SCALE, HAND_WIDGET_SCALE)
+        index = rig.data.bones.get(f'DEF-f_index.01.{side}')
+        pinky = rig.data.bones.get(f'DEF-f_pinky.01.{side}')
+        middle = rig.data.bones.get(f'DEF-f_middle.03.{side}')
+        if not all((index, pinky, middle)):
+            continue
+        transform = control.custom_shape_transform or control
+        wrist = transform.bone.head_local
+        forward = middle.tail_local - wrist
+        width = pinky.head_local - index.head_local
+        if forward.length < 1e-6 or width.length < 1e-6:
+            continue
+        forward.normalize()
+        width -= forward * width.dot(forward)
+        if width.length < 1e-6:
+            continue
+        width.normalize()
+        if side == 'R':
+            width.negate()
+        normal = forward.cross(width).normalized()
+        palm_frame = Matrix((normal, forward, width)).transposed()
+        inverse = transform.bone.matrix_local.to_3x3().normalized().inverted()
+        local_frame = inverse @ palm_frame
+        control.custom_shape_rotation_euler = local_frame.to_euler('XYZ')
+        control.custom_shape_translation = inverse @ (normal * HAND_WIDGET_LIFT)
+
+
 def arrange_wuwa_visual_controls(rig):
+    setup_wuwa_hand_ik_widgets(rig)
     outline_word_widget(rig)
     helpers = [rig.data.bones.get(name) for name in ('FacePanelRoot', 'FacePanel')]
     helpers = [bone for bone in helpers if bone]
