@@ -3,6 +3,10 @@ title: "Aset Karakter"
 description: "Tempat mengunduh model karakter FBX dan UEFormat, tekstur, material, dan aset lainnya untuk Genshin Impact, HSR, ZZZ, WuWa, NTE, dan Arknights: Endfield di Blender."
 ---
 
+:::note
+Jika ada masalah dengan karakter, Anda dapat melaporkannya di postingan Gacha Setup di server Omatsuri: [postingan Gacha Setup](https://discord.com/channels/894925535870865498/1537591546877313034)
+:::
+
 ## Tempat Mengunduh Aset
 
 Di sini Anda dapat menemukan sumber unduhan model karakter, tekstur, material, dan aset lainnya.
@@ -14,7 +18,7 @@ Di sini Anda dapat menemukan sumber unduhan model karakter, tekstur, material, d
   - [Aset Karakter](https://drive.google.com/drive/folders/10Ib8DochTJrYPgygMxgdZXwp7TBiBlA2) oleh **hiragara**
   - [Aset Karakter](https://rehoyotoon.pages.dev/gi/characters/) oleh **[HoyoToon](https://discord.com/invite/hoyotoon)**
 - **Lainnya:**
-  - [SkillObjects](https://vei-z.pages.dev/) oleh **[vei](https://x.com/heikzs)**
+  - [SkillObjects](https://vei-z.pages.dev/games/genshin/) oleh **[vei](https://x.com/heikzs)**
   - [Aset Senjata](https://rehoyotoon.pages.dev/gi/weapons/) oleh **[HoyoToon](https://discord.com/invite/hoyotoon)**
   - [Aset Monster](https://rehoyotoon.pages.dev/gi/monsters/) oleh **[HoyoToon](https://discord.com/invite/hoyotoon)**
 
@@ -24,6 +28,8 @@ Di sini Anda dapat menemukan sumber unduhan model karakter, tekstur, material, d
   - [Aset Karakter](https://hjtstudio.com/hsr) oleh **[jideeh](https://ko-fi.com/jideeh)**, **hiragara**, **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)**
   - [Aset Karakter](https://drive.google.com/drive/folders/1KTC40gnQPytyrl-7zZm1QJOgQbWIZhOU) oleh **hiragara**
   - [Aset Karakter](https://rehoyotoon.pages.dev/hsr/characters/) oleh **[HoyoToon](https://discord.com/invite/hoyotoon)**
+- **Lainnya:**
+  - [SkillObjects](https://vei-z.pages.dev/games/hsr/) oleh **[vei](https://x.com/heikzs)**
 
 ### ZZZ
 
@@ -31,24 +37,32 @@ Di sini Anda dapat menemukan sumber unduhan model karakter, tekstur, material, d
   - [Aset Karakter](https://hjtstudio.com/zzz) oleh **[jideeh](https://ko-fi.com/jideeh)**, **hiragara**, **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)**
   - [Aset Karakter](https://drive.google.com/drive/folders/1hdXOi_2WFI-ktAt-jpn-b-OKUnQlJCKW) oleh **hiragara**
   - [Aset Karakter](https://rehoyotoon.pages.dev/zzz/characters/) oleh **[HoyoToon](https://discord.com/invite/hoyotoon)**
+- **Lainnya:**
+  - [SkillObjects](https://vei-z.pages.dev/games/zzz/) oleh **[vei](https://x.com/heikzs)**
 
 ### NTE
 
 - **Karakter:**
   - [Aset Karakter](https://hjtstudio.com/nte) oleh **[jideeh](https://ko-fi.com/jideeh)**, **hiragara**, **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)**
   - [Aset Karakter](https://drive.google.com/drive/folders/1vZkwZ1-0dwy_P4LFpTHGIN92dZ4Fr2Ax) oleh **hiragara**
+- **Lainnya:**
+  - [SkillObjects](https://vei-z.pages.dev/games/nte/) oleh **[vei](https://x.com/heikzs)**
 
 ### WUWA
 
 - **Karakter:**
   - [Aset Karakter](https://hjtstudio.com/ww) oleh **[jideeh](https://ko-fi.com/jideeh)**, **hiragara**, **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)**
   - [Aset Karakter](https://drive.google.com/drive/folders/1VdKZLOTSUDFXrsHaSKq_B_CF_nMeqxVU) oleh **hiragara**
+- **Lainnya:**
+  - [SkillObjects](https://vei-z.pages.dev/games/wuwa/) oleh **[vei](https://x.com/heikzs)**
 
 ### PGR
 
 - **Karakter:**
   - [Aset Karakter](https://hjtstudio.com/pgr) oleh **[jideeh](https://ko-fi.com/jideeh)**, **hiragara**, **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)**
   - [Aset Karakter](https://drive.google.com/drive/folders/1fHHsj3Gc6w5h6EXCHIHPpi1gB7npHux3?usp=drive_link) oleh **hiragara**
+- **Lainnya:**
+  - [SkillObjects](https://vei-z.pages.dev/games/pgr/) oleh **[vei](https://x.com/heikzs)**
 
 ### HI3
 

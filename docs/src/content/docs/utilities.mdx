@@ -7,7 +7,7 @@ import { Image } from 'astro:assets';
 import vmdMotionImg from '../../assets/content/utilities/vmd_motion.png';
 import eyeThroughHair1 from '../../assets/content/utilities/eye-through-hair1.mp4';
 import eyeThroughHair2 from '../../assets/content/utilities/eye-through-hair2.mp4';
-import hairShadowImg from '../../assets/content/utilities/hair-shadow.png';
+import hairShadowVideo from '../../assets/content/utilities/hair-shadow.mp4';
 
 ## Jideeh's Camera
 
@@ -73,8 +73,8 @@ For those who need to set it up manually or want to understand how the Shader to
 
 ## Hair Shadows
 
-:::caution[Experimental]
-This feature is experimental and may produce unexpected results.
+:::caution
+The shadow is only visible when you render — it does not appear in the viewport.
 
 **Hair Shadows cannot be used at the same time as See Eye Through.**
 :::
@@ -85,9 +85,11 @@ Adds shadows from a character's hair onto their face in Blender 5.2 or newer.
 2. In **Gacha Setup → Utilities**, click **Hair Shadows**.
 3. Open the **Compositor** and select the character's **Hair Shadows** group. Adjust **Offset X** and **Offset Y** to position the shadow, **Shadow Tint** for its color, and **Strength** for its intensity.
 
-<Image src={hairShadowImg} alt="Hair Shadows compositor group and effect on character face" loading="lazy" />
+<video loop muted playsinline controls preload="none" style="width: 100%; border-radius: var(--sl-border-radius-md, 8px); margin: 1rem 0;">
+  <source src={hairShadowVideo} type="video/mp4" />
+</video>
 
-The tool enables the viewport compositor automatically. Check the result in rendered shading or in a render. Run the tool again on the same character to update its existing effect.
+The tool enables the viewport compositor automatically. Check the result in a render. Run the tool again on the same character to update its existing effect.
 
 ---
 

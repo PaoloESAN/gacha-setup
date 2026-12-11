@@ -7,7 +7,7 @@ import { Image } from 'astro:assets';
 import vmdMotionImg from '../../../assets/content/utilities/vmd_motion.png';
 import eyeThroughHair1 from '../../../assets/content/utilities/eye-through-hair1.mp4';
 import eyeThroughHair2 from '../../../assets/content/utilities/eye-through-hair2.mp4';
-import hairShadowImg from '../../../assets/content/utilities/hair-shadow.png';
+import hairShadowVideo from '../../../assets/content/utilities/hair-shadow.mp4';
 
 ## Jideeh's Camera
 
@@ -73,8 +73,8 @@ Für alle, die es manuell einrichten möchten oder Schritt für Schritt verstehe
 
 ## Hair Shadows
 
-:::caution[Experimentell]
-Diese Funktion ist experimentell und kann zu unerwarteten Ergebnissen führen.
+:::caution
+Der Schatten ist nur im Render sichtbar — er erscheint nicht in der 3D-Ansicht.
 
 **Hair Shadows kann nicht gleichzeitig mit See Eye Through verwendet werden.**
 :::
@@ -85,9 +85,11 @@ Fügt in Blender 5.2 oder neuer Schatten der Haare auf dem Gesicht eines Charakt
 2. Klicke unter **Gacha Setup → Utilities** auf **Hair Shadows**.
 3. Öffne den **Compositor** und wähle die Gruppe **Hair Shadows** des Charakters aus. Passe **Offset X** und **Offset Y** für die Schattenposition, **Shadow Tint** für die Farbe und **Strength** für die Intensität an.
 
-<Image src={hairShadowImg} alt="Hair Shadows Compositor-Gruppe und Effekt auf dem Charaktergesicht" loading="lazy" />
+<video loop muted playsinline controls preload="none" style="width: 100%; border-radius: var(--sl-border-radius-md, 8px); margin: 1rem 0;">
+  <source src={hairShadowVideo} type="video/mp4" />
+</video>
 
-Das Tool aktiviert den Viewport Compositor automatisch. Prüfe das Ergebnis in der gerenderten Ansicht oder in einem Render. Führe das Tool erneut auf demselben Charakter aus, um den bestehenden Effekt zu aktualisieren.
+Das Tool aktiviert den Viewport Compositor automatisch. Prüfe das Ergebnis in einem Render. Führe das Tool erneut auf demselben Charakter aus, um den bestehenden Effekt zu aktualisieren.
 
 ---
 

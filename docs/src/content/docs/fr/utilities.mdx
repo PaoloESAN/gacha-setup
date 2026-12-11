@@ -7,7 +7,7 @@ import { Image } from 'astro:assets';
 import vmdMotionImg from '../../../assets/content/utilities/vmd_motion.png';
 import eyeThroughHair1 from '../../../assets/content/utilities/eye-through-hair1.mp4';
 import eyeThroughHair2 from '../../../assets/content/utilities/eye-through-hair2.mp4';
-import hairShadowImg from '../../../assets/content/utilities/hair-shadow.png';
+import hairShadowVideo from '../../../assets/content/utilities/hair-shadow.mp4';
 
 ## Jideeh's Camera
 
@@ -73,8 +73,8 @@ Pour ceux qui ont besoin de le configurer manuellement ou qui souhaitent compren
 
 ## Hair Shadows
 
-:::caution[Expérimental]
-Cette fonctionnalité est expérimentale et peut produire des résultats inattendus.
+:::caution
+L’ombre n’est visible qu’au rendu — elle n’apparaît pas dans la vue 3D.
 
 **Hair Shadows ne peut pas être utilisé en même temps que See Eye Through.**
 :::
@@ -85,9 +85,11 @@ Ajoute les ombres des cheveux d'un personnage sur son visage dans Blender 5.2 ou
 2. Dans **Gacha Setup → Utilities**, cliquez sur **Hair Shadows**.
 3. Ouvrez le **Compositor** et sélectionnez le groupe **Hair Shadows** du personnage. Ajustez **Offset X** et **Offset Y** pour positionner l'ombre, **Shadow Tint** pour sa couleur, et **Strength** pour son intensité.
 
-<Image src={hairShadowImg} alt="Groupe Hair Shadows dans le compositeur et effet sur le visage du personnage" loading="lazy" />
+<video loop muted playsinline controls preload="none" style="width: 100%; border-radius: var(--sl-border-radius-md, 8px); margin: 1rem 0;">
+  <source src={hairShadowVideo} type="video/mp4" />
+</video>
 
-L'outil active automatiquement le compositeur de la vue 3D. Vérifiez le résultat en ombrage rendu (Rendered) ou dans un rendu. Relancez l'outil sur le même personnage pour mettre à jour son effet existant.
+L'outil active automatiquement le compositeur de la vue 3D. Vérifiez le résultat dans un rendu. Relancez l'outil sur le même personnage pour mettre à jour son effet existant.
 
 ---
 

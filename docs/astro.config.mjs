@@ -184,6 +184,7 @@ export default defineConfig({
 				ThemeSelect: './src/components/ThemeSelect.astro',
 				Pagination: './src/components/Pagination.astro',
 				PageSidebar: './src/components/PageSidebar.astro',
+				ThemeProvider: './src/components/ThemeProvider.astro',
 			},
 		}),
 	],

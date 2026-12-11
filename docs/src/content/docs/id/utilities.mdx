@@ -7,7 +7,7 @@ import { Image } from 'astro:assets';
 import vmdMotionImg from '../../../assets/content/utilities/vmd_motion.png';
 import eyeThroughHair1 from '../../../assets/content/utilities/eye-through-hair1.mp4';
 import eyeThroughHair2 from '../../../assets/content/utilities/eye-through-hair2.mp4';
-import hairShadowImg from '../../../assets/content/utilities/hair-shadow.png';
+import hairShadowVideo from '../../../assets/content/utilities/hair-shadow.mp4';
 
 ## Kamera Jideeh
 
@@ -73,8 +73,8 @@ Untuk Anda yang ingin menyiapkannya secara manual atau memahami cara kerja Shade
 
 ## Bayangan Rambut
 
-:::caution[Eksperimental]
-Fitur ini bersifat eksperimental dan dapat menghasilkan hasil yang tidak terduga.
+:::caution
+Bayangan ini hanya terlihat saat Anda melakukan render — bayangan ini tidak muncul di viewport.
 
 **Hair Shadows tidak dapat digunakan bersamaan dengan See Eye Through.**
 :::
@@ -85,9 +85,11 @@ Menambahkan bayangan rambut pada wajah karakter di Blender 5.2 atau yang lebih b
 2. Di **Gacha Setup → Utilities**, klik **Hair Shadows**.
 3. Buka **Compositor** dan pilih grup **Hair Shadows** milik karakter. Sesuaikan **Offset X** dan **Offset Y** untuk posisi bayangan, **Shadow Tint** untuk warna, serta **Strength** untuk intensitasnya.
 
-<Image src={hairShadowImg} alt="Grup compositor Hair Shadows dan efeknya pada wajah karakter" loading="lazy" />
+<video loop muted playsinline controls preload="none" style="width: 100%; border-radius: var(--sl-border-radius-md, 8px); margin: 1rem 0;">
+  <source src={hairShadowVideo} type="video/mp4" />
+</video>
 
-Alat ini mengaktifkan compositor viewport secara otomatis. Periksa hasilnya dalam mode rendered shading atau hasil render. Jalankan kembali alat pada karakter yang sama untuk memperbarui efek yang sudah ada.
+Alat ini mengaktifkan compositor viewport secara otomatis. Periksa hasilnya dalam render. Jalankan kembali alat pada karakter yang sama untuk memperbarui efek yang sudah ada.
 
 ---
 

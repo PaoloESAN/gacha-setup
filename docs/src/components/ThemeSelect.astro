@@ -140,11 +140,6 @@ const id = `moon-mask-${crypto.randomBytes(4).toString('hex')}`;
 	}
 </style>
 
-{/* Inlined to avoid FOUC. Uses global scope from `ThemeProvider.astro` */}
-<script is:inline>
-	StarlightThemeProvider.updatePickers();
-</script>
-
 <script>
 	type Theme = 'auto' | 'dark' | 'light'
 
@@ -175,7 +170,11 @@ const id = `moon-mask-${crypto.randomBytes(4).toString('hex')}`;
 
 	/** Update select menu UI, document theme, and local storage state. */
 	function onThemeChange(theme: Theme): void {
-		StarlightThemeProvider.updatePickers(theme);
+		document
+			.querySelectorAll<HTMLSelectElement>('starlight-theme-select select')
+			.forEach((select) => {
+				select.value = theme;
+			});
 		document.documentElement.dataset['theme'] = theme === 'auto' ? getPreferredColorScheme() : theme;
 		storeTheme(theme);
 	}

@@ -7,7 +7,7 @@ import { Image } from 'astro:assets';
 import vmdMotionImg from '../../../assets/content/utilities/vmd_motion.png';
 import eyeThroughHair1 from '../../../assets/content/utilities/eye-through-hair1.mp4';
 import eyeThroughHair2 from '../../../assets/content/utilities/eye-through-hair2.mp4';
-import hairShadowImg from '../../../assets/content/utilities/hair-shadow.png';
+import hairShadowVideo from '../../../assets/content/utilities/hair-shadow.mp4';
 
 ## Jideeh's Camera
 
@@ -73,8 +73,8 @@ Dành cho những ai cần thiết lập thủ công hoặc muốn hiểu từng
 
 ## Hair Shadows
 
-:::caution[Thử nghiệm]
-Tính năng này đang ở giai đoạn thử nghiệm và có thể tạo ra kết quả không mong muốn.
+:::caution
+Bóng chỉ hiển thị khi render — nó không xuất hiện trong viewport.
 
 **Không thể sử dụng Hair Shadows cùng lúc với See Eye Through.**
 :::
@@ -85,9 +85,11 @@ Thêm bóng đổ từ tóc của nhân vật lên khuôn mặt trong Blender 5.
 2. Trong **Gacha Setup → Utilities**, nhấp **Hair Shadows**.
 3. Mở **Compositor** và chọn nhóm **Hair Shadows** của nhân vật. Điều chỉnh **Offset X** và **Offset Y** để định vị bóng đổ, **Shadow Tint** cho màu sắc và **Strength** cho cường độ.
 
-<Image src={hairShadowImg} alt="Nhóm compositor Hair Shadows và hiệu ứng lên khuôn mặt nhân vật" loading="lazy" />
+<video loop muted playsinline controls preload="none" style="width: 100%; border-radius: var(--sl-border-radius-md, 8px); margin: 1rem 0;">
+  <source src={hairShadowVideo} type="video/mp4" />
+</video>
 
-Công cụ sẽ tự động bật compositor của viewport. Kiểm tra kết quả ở chế độ rendered shading hoặc trong ảnh kết xuất. Chạy lại công cụ trên cùng một nhân vật để cập nhật hiệu ứng hiện có.
+Công cụ sẽ tự động bật compositor của viewport. Kiểm tra kết quả trong ảnh render. Chạy lại công cụ trên cùng một nhân vật để cập nhật hiệu ứng hiện có.
 
 ---
 
