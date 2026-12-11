@@ -2062,6 +2062,22 @@ def rig_wuthering_waves_character(context=None):
         for bone in RigArmatureObj.data.edit_bones:
             if bone.name.startswith('ORG-'):
                 bone.use_deform = True
+        _adi_limb_pairs = {
+            "ORG-Bone_ADIarm001": "ORG-upper_arm",
+            "ORG-Bone_ADIarm002": "ORG-forearm",
+            "ORG-Bone_ADIleg001": "ORG-thigh",
+            "ORG-Bone_ADIleg002": "ORG-shin",
+        }
+        for _side in ("L", "R"):
+            for _child, _parent in _adi_limb_pairs.items():
+                _eb_child = (
+                    RigArmatureObj.data.edit_bones.get(f"{_child}_{_side}")
+                    or RigArmatureObj.data.edit_bones.get(f"{_child}.{_side}")
+                )
+                _eb_target = RigArmatureObj.data.edit_bones.get(f"{_parent}.{_side}")
+                if _eb_child is not None and _eb_target is not None:
+                    _eb_child.use_connect = False
+                    _eb_child.parent = _eb_target
         bpy.ops.object.mode_set(mode='OBJECT')
 
         # Mesh updates - only for meshes belonging to this character/armature
