@@ -1,7 +1,6 @@
 ---
 title: "Neverness to Everness (NTE) dans Blender — Démarrage rapide"
 description: "Configuration automatisée pour les modèles Neverness to Everness (NTE) dans Blender via UEFormat, toon shader et nœuds de compositeur anime."
-chibi: nte/nanally
 ---
 
 <div class="gacha-badge gacha-badge-4star">NEVERNESS TO EVERNESS</div>

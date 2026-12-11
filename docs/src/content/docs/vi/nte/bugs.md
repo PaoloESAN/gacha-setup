@@ -1,7 +1,6 @@
 ---
 title: "Neverness to Everness (NTE) trong Blender — Sửa lỗi Nhập mô hình & Rig"
 description: "Hướng dẫn khắc phục sự cố nhập mô hình và lỗi thiếu face rig cho Neverness to Everness (NTE) trong Blender."
-chibi: nte/edgar
 ---
 
 <div class="gacha-badge gacha-badge-cyan">GIẢI QUYẾT LỖI</div>

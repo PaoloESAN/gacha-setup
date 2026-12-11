@@ -1,7 +1,6 @@
 ---
 title: "Zenless Zone Zero (ZZZ) dans Blender — Contrôles physiques"
 description: "Configuration de la physique (poitrine, respiration, os dynamiques du torse) pour les personnages Zenless Zone Zero (ZZZ) dans Blender."
-chibi: zzz/yuzuha
 ---
 
 # Configuration des contrôles physiques ZZZ

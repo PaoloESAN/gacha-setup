@@ -1,7 +1,6 @@
 ---
 title: "Perbaikan Bug Rig & Shader Zenless Zone Zero (ZZZ) di Blender"
 description: "Panduan perbaikan bug dan solusi untuk masalah rig, driver fisika, dan toon shader Zenless Zone Zero (ZZZ) di Blender."
-chibi: zzz/jane
 ---
 
 <div class="gacha-badge gacha-badge-cyan">PEMECAHAN MASALAH</div>

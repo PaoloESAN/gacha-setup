@@ -1,7 +1,6 @@
 ---
 title: "Neverness to Everness (NTE) in Blender — Import & Rig Fehlerbehebung"
 description: "Lösungen für Probleme beim Modellimport und fehlendem Face Rig bei Neverness to Everness (NTE) in Blender."
-chibi: nte/edgar
 ---
 
 <div class="gacha-badge gacha-badge-cyan">FEHLERBEHEBUNG</div>

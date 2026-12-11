@@ -1,7 +1,6 @@
 ---
 title: "Zenless Zone Zero (ZZZ) trong Blender — Khắc phục lỗi Rig & Shader"
 description: "Hướng dẫn sửa lỗi rig, driver vật lý và toon shader phổ biến cho Zenless Zone Zero (ZZZ) trong Blender."
-chibi: zzz/jane
 ---
 
 <div class="gacha-badge gacha-badge-cyan">GIẢI QUYẾT LỖI</div>

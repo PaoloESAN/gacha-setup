@@ -1,6 +1,6 @@
 ---
 import type { ImageMetadata } from 'astro';
-import { Image } from 'astro:assets';
+import { Image, getImage } from 'astro:assets';
 import defaultLayla from '../assets/chibis/genshin/layla.webp';
 
 const globChibis = import.meta.glob<{ default: ImageMetadata }>('../assets/chibis/**/*.{png,jpg,jpeg,webp,svg}', { eager: true });
@@ -21,18 +21,20 @@ for (const path in globChibis) {
   }
 }
 
-const routeEntry = Astro.locals?.starlightRoute?.entry;
-const chibiName = (Astro.props?.chibi || routeEntry?.data?.chibi || '').toLowerCase().trim();
-
 let selectedImage: ImageMetadata;
 
-if (chibiName && CHIBI_MAP[chibiName]) {
-  selectedImage = CHIBI_MAP[chibiName];
-} else if (ALL_CHIBIS.length > 0) {
+if (ALL_CHIBIS.length > 0) {
   const randomIndex = Math.floor(Math.random() * ALL_CHIBIS.length);
   selectedImage = ALL_CHIBIS[randomIndex];
 } else {
   selectedImage = CHIBI_MAP['layla'] || defaultLayla;
+}
+
+// Random chibi on every load/navigation (handled client-side in Head.astro).
+const clientChibiUrls: string[] = [];
+for (const img of ALL_CHIBIS) {
+  const optimized = await getImage({ src: img, width: 300, format: 'webp', quality: 65 });
+  clientChibiUrls.push(optimized.src);
 }
 ---
 
@@ -47,6 +49,27 @@ if (chibiName && CHIBI_MAP[chibiName]) {
     quality={65}
     loading="eager"
   />
+  {/* Inline so the random pick runs while parsing (before first paint, no flicker).
+      sessionStorage only remembers the last index so the character never repeats. */}
+  <script define:vars={{ chibiUrls: clientChibiUrls }} data-astro-rerun>
+    (() => {
+      try {
+        const img = document.currentScript?.parentElement?.querySelector('.chibi-static-img');
+        if (!img || chibiUrls.length <= 1) return;
+        const prev = Number(sessionStorage.getItem('gacha-chibi-index') ?? '-1');
+        let next = prev;
+        while (next === prev || next < 0 || next >= chibiUrls.length) {
+          next = Math.floor(Math.random() * chibiUrls.length);
+        }
+        sessionStorage.setItem('gacha-chibi-index', String(next));
+        const target = chibiUrls[next];
+        if (target && img.src !== new URL(target, location.href).href) {
+          img.removeAttribute('srcset');
+          img.src = target;
+        }
+      } catch {}
+    })();
+  </script>
 </div>
 
 <style>

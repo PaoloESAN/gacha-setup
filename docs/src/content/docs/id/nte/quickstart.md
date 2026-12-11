@@ -1,7 +1,6 @@
 ---
 title: "Panduan Singkat Neverness to Everness (NTE) di Blender"
 description: "Panduan singkat penyiapan karakter Neverness to Everness (NTE) di Blender menggunakan pengimpor UEFormat, rigging, dan node compositor toon shader anime."
-chibi: nte/nanally
 ---
 
 <div class="gacha-badge gacha-badge-4star">NEVERNESS TO EVERNESS</div>

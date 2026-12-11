@@ -1,7 +1,6 @@
 ---
 title: "Controles de Físicas de Zenless Zone Zero (ZZZ) en Blender"
 description: "Cómo configurar las físicas de personajes de Zenless Zone Zero (ZZZ) en Blender: físicas de pecho, drivers de respiración y controles dinámicos de torso."
-chibi: zzz/yuzuha
 ---
 
 # Setup de Físicas en ZZZ

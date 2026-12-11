@@ -56,7 +56,7 @@ description: Agradecimientos, colaboradores y créditos de recursos.
 - **[vei](https://x.com/heikzs)** — SkillObjects · [X](https://x.com/heikzs)
 - **[Michael](https://www.youtube.com/watch?v=EN79SfbcvIE)** — [Instagram](https://www.instagram.com/raphaelgonemad/)
 - **Yolu**
-- **<button type="button" class="credits-name-button" data-omokazu-video aria-label="Reproducir el video de omokazu">omokazu</button>** — [TikTok](https://www.tiktok.com/@omodotkazu) · [X](https://x.com/omodotkazu)
+- **<button type="button" class="credits-name-button" data-omokazu-video aria-label="Reproducir el video de omokazu">omokazu</button>** — Revisora de Durin & Mitya · [TikTok](https://www.tiktok.com/@omodotkazu) · [X](https://x.com/omodotkazu)
 - **[Dimi sama](https://github.com/Dimi-Sama)** — [GitHub](https://github.com/Dimi-Sama)
 
 <div class="disclaimer-text">

@@ -1,7 +1,6 @@
 ---
 title: "Zenless Zone Zero (ZZZ) in Blender — Rig & Shader Fehlerbehebung"
 description: "Lösungen für häufige Probleme bei Rigs, Physik-Drivern und Toon-Shadern von Zenless Zone Zero (ZZZ) in Blender."
-chibi: zzz/jane
 ---
 
 <div class="gacha-badge gacha-badge-cyan">FEHLERBEHEBUNG</div>

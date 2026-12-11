@@ -1,7 +1,6 @@
 ---
 title: "Zenless Zone Zero (ZZZ) in Blender — Physik-Steuerungen"
 description: "So konfigurierst du Brustphysik, Atem-Driver und dynamische Torso-Bone-Steuerungen für Zenless Zone Zero (ZZZ)-Modelle in Blender."
-chibi: zzz/yuzuha
 ---
 
 # ZZZ Physik-Steuerungs-Setup

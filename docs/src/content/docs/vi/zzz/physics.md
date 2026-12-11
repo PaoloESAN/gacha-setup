@@ -1,7 +1,6 @@
 ---
 title: "Zenless Zone Zero (ZZZ) trong Blender — Điều khiển vật lý"
 description: "Cách cấu hình vật lý ngực, driver nhịp thở và điều khiển xương thân động cho nhân vật Zenless Zone Zero (ZZZ) trong Blender."
-chibi: zzz/yuzuha
 ---
 
 # Thiết lập điều khiển vật lý ZZZ
