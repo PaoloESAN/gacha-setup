@@ -22,6 +22,7 @@ Implements draw calls, popups, and operators that use the addon_updater.
 """
 
 import importlib
+import inspect
 import os
 import traceback
 
@@ -96,12 +97,12 @@ def make_annotations(cls):
         bl_props = {k: v for k, v in cls.__dict__.items()
                     if isinstance(v, bpy.props._PropertyDeferred)}
     if bl_props:
-        if '__annotations__' not in cls.__dict__:
-            setattr(cls, '__annotations__', {})
-        annotations = cls.__dict__['__annotations__']
+        # Python 3.14 no longer keeps annotations in cls.__dict__
+        annotations = dict(inspect.get_annotations(cls))
         for k, v in bl_props.items():
             annotations[k] = v
             delattr(cls, k)
+        cls.__annotations__ = annotations
     return cls
 
 
