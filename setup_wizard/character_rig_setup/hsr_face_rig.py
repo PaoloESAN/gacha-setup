@@ -1863,6 +1863,13 @@ def _find_hsr_face_mesh(armature=None):
             for k in obj.data.shape_keys.key_blocks.keys()
         )
 
+    def _rank_face_mesh(obj):
+        sk_count = sum(
+            1 for k in obj.data.shape_keys.key_blocks.keys()
+            if k.startswith(("Mouth_", "Brow_", "Eye_"))
+        )
+        return ("face" in obj.name.lower(), sk_count)
+
     if armature is not None:
         # Prefer meshes directly deformed by or parented to the target armature
         arm_meshes = []
@@ -1873,16 +1880,19 @@ def _find_hsr_face_mesh(armature=None):
             if has_mod or obj.parent == armature:
                 arm_meshes.append(obj)
         if arm_meshes:
-            return next((o for o in arm_meshes if "face" in o.name.lower()), arm_meshes[0])
+            return max(arm_meshes, key=_rank_face_mesh)
 
         arm_colls = set(armature.users_collection)
-        for obj in bpy.data.objects:
-            if _is_hsr_face(obj) and (arm_colls & set(obj.users_collection)):
-                return obj
+        coll_meshes = [
+            obj for obj in bpy.data.objects
+            if _is_hsr_face(obj) and (arm_colls & set(obj.users_collection))
+        ]
+        if coll_meshes:
+            return max(coll_meshes, key=_rank_face_mesh)
 
-    for obj in bpy.data.objects:
-        if _is_hsr_face(obj):
-            return obj
+    candidates = [obj for obj in bpy.data.objects if _is_hsr_face(obj)]
+    if candidates:
+        return max(candidates, key=_rank_face_mesh)
     return None
 
 
