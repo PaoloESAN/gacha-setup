@@ -418,6 +418,13 @@ def _collect_selected_face_rays(objs: List[bpy.types.Object]) -> List[Tuple[Vect
                     n = (nm @ p.normal)
                     if n.length > 1e-6:
                         rays.append((mw @ p.center, n.normalized()))
+    if len(rays) > 1:
+        avg_n = sum((n for _, n in rays), Vector())
+        if avg_n.length > 1e-6:
+            avg_n.normalize()
+            front_rays = [(pt, n) for pt, n in rays if n.dot(avg_n) > 0.5]
+            if front_rays:
+                rays = front_rays
     return rays
 
 
@@ -532,7 +539,7 @@ def _detect_occluding_hair_materials(
     seen: Set[Tuple[str, str]] = set()
     target_set = set(target_objs or [])
     target_armatures = {o.find_armature() for o in target_set if o.type == 'MESH' and o.find_armature()}
-    ignored_obj_keywords = ("hairshadow", "wgt", "colorwheel", "panel", "widget", "eyeglass", "glasses")
+    ignored_obj_keywords = ("hairshadow", "wgt", "colorwheel", "panel", "widget", "eyeglass", "glasses", "eyestar", "pupil", "brow", "mouth")
     hair_vg_keywords = ("hair", "hari", "pelo", "bang", "ahoge", "ponytail", "twintail")
 
     # Subsample rays if there are many selected faces to keep it fast
@@ -543,10 +550,10 @@ def _detect_occluding_hair_materials(
     eye_center = (sum((pt for pt, _ in rays), Vector()) / len(rays)) if rays else None
 
     def add_mat(obj: bpy.types.Object, mat: Optional[bpy.types.Material]):
-        if not mat or _is_eye_through_hair_material(mat):
+        if not mat or _is_eye_through_hair_material(mat) or _is_back_hair_dithered_material(mat):
             return
         m_low = mat.name.lower()
-        if any(k in m_low for k in ("eye transparent", "eyeglass", "glasses", "transp ol")):
+        if any(k in m_low for k in ("eye transparent", "eyeglass", "glasses", "transp ol", "face", "brow", "pupil", "eyestar", "mouth", "skin")):
             return
         key = (obj.name, mat.name)
         if key not in seen:
@@ -612,6 +619,117 @@ def _is_hair_shadow_dithered_material(mat: bpy.types.Material) -> bool:
     return bool(mat.get("csw_hair_shadow_dithered")) or "_hairshadowdithered" in mat.name.lower()
 
 
+def _is_back_hair_dithered_material(mat: bpy.types.Material) -> bool:
+    if not mat:
+        return False
+    return bool(mat.get("csw_eye_through_back_dithered")) or "_backdithered" in mat.name.lower()
+
+
+def _raycast_hit_polys(obj: bpy.types.Object, rays: List[Tuple[Vector, Vector]]) -> Set[int]:
+    """Return polygon indices of `obj` hit by forward rays from selected eye/eyebrow faces."""
+    if not obj or obj.type != 'MESH' or not obj.data or not obj.data.polygons or not rays:
+        return set()
+    if len(rays) > 256:
+        step = max(1, len(rays) // 256)
+        rays = rays[::step]
+    mw = obj.matrix_world
+    verts = [mw @ v.co for v in obj.data.vertices]
+    polys = [list(p.vertices) for p in obj.data.polygons]
+    try:
+        bvh = BVHTree.FromPolygons(verts, polys)
+    except Exception:
+        return set()
+    hit_polys: Set[int] = set()
+    for pt, n in rays:
+        loc, _norm, idx, _dist = bvh.ray_cast(pt + n * 0.001, n, 0.25)
+        if loc is not None and 0 <= idx < len(obj.data.polygons):
+            hit_polys.add(idx)
+    return hit_polys
+
+
+def _expand_hit_polys_to_islands(obj: bpy.types.Object, hit_polys: Set[int]) -> Set[int]:
+    """Expand `hit_polys` to full connected mesh islands (by shared vertices)."""
+    if not hit_polys or not obj or obj.type != 'MESH' or not obj.data:
+        return set(hit_polys)
+    polys = obj.data.polygons
+    vert_to_polys: dict = {}
+    for p in polys:
+        for vi in p.vertices:
+            vert_to_polys.setdefault(vi, []).append(p.index)
+    visited: Set[int] = set(hit_polys)
+    stack = list(hit_polys)
+    while stack:
+        pi = stack.pop()
+        for vi in polys[pi].vertices:
+            for npi in vert_to_polys.get(vi, ()):
+                if npi not in visited:
+                    visited.add(npi)
+                    stack.append(npi)
+    return visited
+
+
+def _replace_material_on_object_and_outlines(
+    obj: bpy.types.Object, old_mat: bpy.types.Material, new_mat: bpy.types.Material
+) -> None:
+    """Replace `old_mat` with `new_mat` on `obj` slots and its Outlines Geometry Nodes modifiers."""
+    if not obj or not old_mat or not new_mat or old_mat == new_mat:
+        return
+    for slot in obj.material_slots:
+        if slot.material == old_mat:
+            slot.material = new_mat
+    if not get_modifier_property or not set_modifier_property:
+        return
+    for mod in getattr(obj, "modifiers", []) or []:
+        if getattr(mod, "type", None) != 'NODES' or not getattr(mod, "node_group", None):
+            continue
+        ng = mod.node_group
+        if "outline" not in (mod.name or "").lower() and "outline" not in (ng.name or "").lower():
+            continue
+        for item in ng.interface.items_tree:
+            if item.item_type == 'SOCKET' and item.in_out == 'INPUT' and item.socket_type == 'NodeSocketMaterial':
+                if get_modifier_property(mod, item.identifier) == old_mat:
+                    set_modifier_property(mod, item.identifier, new_mat)
+
+
+def _get_or_clone_back_dithered_material(orig_mat: bpy.types.Material) -> bpy.types.Material:
+    """Clone `orig_mat` for back hair so it stays DITHERED while front hair becomes BLENDED."""
+    target_name = f"{orig_mat.name}_BackDithered"
+    mat = bpy.data.materials.get(target_name)
+    if mat is None:
+        mat = orig_mat.copy()
+        mat.name = target_name
+    mat["csw_eye_through_back_dithered"] = True
+    if hasattr(mat, "surface_render_method"):
+        mat.surface_render_method = 'DITHERED'
+    if hasattr(mat, "blend_method"):
+        try:
+            mat.blend_method = 'HASHED'
+        except Exception:
+            pass
+    if hasattr(mat, "use_transparency_overlap"):
+        mat.use_transparency_overlap = False
+    return mat
+
+
+def _get_or_clone_front_blended_material(orig_mat: bpy.types.Material) -> bpy.types.Material:
+    """Clone `orig_mat` for front bang islands inside a combined hair mesh."""
+    target_name = f"{orig_mat.name}_FrontBlended"
+    mat = bpy.data.materials.get(target_name)
+    if mat is None:
+        mat = orig_mat.copy()
+        mat.name = target_name
+    if hasattr(mat, "surface_render_method"):
+        mat.surface_render_method = 'BLENDED'
+    if hasattr(mat, "blend_method"):
+        try:
+            mat.blend_method = 'BLEND'
+        except Exception:
+            pass
+    if hasattr(mat, "use_transparency_overlap"):
+        mat.use_transparency_overlap = False
+    return mat
+
+
 def configure_hair_materials_blended(
     context: bpy.types.Context,
     target_objs: Optional[List[bpy.types.Object]] = None,
@@ -620,12 +738,10 @@ def configure_hair_materials_blended(
     """
     Finds hair objects and materials in the scene (including NTE 'mrim' material
     and ZZZ characters whose hair is inside a Body_* mesh)
-    and ensures they use 'BLENDED' (Eevee Next) / 'BLEND' (legacy Eevee) render method.
-    Disables use_transparency_overlap on hair mesh materials and HSR/ZZZ hair outlines.
-    Other games' outline settings are preserved.
-    Explicitly ignores eye-through-hair materials (_EyeThroughHair, _SeeThrough)
-    and Hair Shadows render-layer dithered copies (_HairShadowDithered) so they
-    remain DITHERED.
+    and ensures ONLY the front/occluding hair uses 'BLENDED' (Eevee Next) / 'BLEND' (legacy Eevee),
+    while back hair (and the face) stays 'DITHERED' so eyes do not show through from behind.
+    When front and back hair share the same material, clones the back hair material as
+    '<mat>_BackDithered' (or isolates front bang islands into '<mat>_FrontBlended' on combined meshes).
     """
     count = 0
     hair_keywords = ("hair", "pelo", "bangs", "mrim")
@@ -637,7 +753,7 @@ def configure_hair_materials_blended(
         nonlocal count
         if not mat or mat.name in processed_materials:
             return
-        if _is_eye_through_hair_material(mat) or _is_hair_shadow_dithered_material(mat):
+        if _is_eye_through_hair_material(mat) or _is_hair_shadow_dithered_material(mat) or _is_back_hair_dithered_material(mat):
             return
         processed_materials.add(mat.name)
 
@@ -661,39 +777,158 @@ def configure_hair_materials_blended(
         if modified:
             count += 1
 
-    # 1. Check all mesh objects with hair in their name
+    # 1. Gather candidate hair mesh objects & materials
+    candidate_hair_objs: List[bpy.types.Object] = []
+    outline_only_objs: List[bpy.types.Object] = []
     for o in context.scene.objects:
-        if o.type == 'MESH':
-            if o.get("csw_hair_shadow_proxy"):
-                continue
-            is_hair_obj = any(k in o.name.lower() for k in hair_keywords)
-            is_outline_obj = any(k in o.name.lower() for k in outline_keywords)
-            for slot in o.material_slots:
-                mat = slot.material
-                if not mat:
-                    continue
-                if _is_eye_through_hair_material(mat) or _is_hair_shadow_dithered_material(mat):
-                    continue
-                is_hair_mat = any(k in mat.name.lower() for k in hair_keywords)
-                if is_hair_obj or is_hair_mat:
-                    process_material(mat, is_hair_mesh_obj=is_hair_obj and not is_outline_obj, is_outline_obj=is_outline_obj)
-                    if not is_outline_obj:
-                        blended_hair_mats_by_obj.setdefault(o, set()).add(mat)
-
-    # 2. Check all materials in bpy.data.materials as fallback
-    for mat in bpy.data.materials:
-        if _is_eye_through_hair_material(mat) or _is_hair_shadow_dithered_material(mat):
+        if o.type != 'MESH' or o.get("csw_hair_shadow_proxy"):
             continue
-        if any(k in mat.name.lower() for k in hair_keywords):
-            process_material(mat, is_hair_mesh_obj=True, is_outline_obj=False)
+        if o.hide_viewport or o.hide_render:
+            continue
+        o_low = o.name.lower()
+        if "face" in o_low:
+            continue
+        is_hair_obj = any(k in o_low for k in hair_keywords) or "bang" in o_low
+        is_outline_obj = any(k in o_low for k in outline_keywords)
+        has_hair_mat = any(
+            s.material
+            and not _is_eye_through_hair_material(s.material)
+            and not _is_hair_shadow_dithered_material(s.material)
+            and not _is_back_hair_dithered_material(s.material)
+            and any(k in s.material.name.lower() for k in hair_keywords)
+            for s in o.material_slots
+        )
+        if is_hair_obj or has_hair_mat:
+            if is_outline_obj:
+                outline_only_objs.append(o)
+            else:
+                candidate_hair_objs.append(o)
 
-    # 3. Geometric & hair-bone detection for characters whose hair is inside Body_* meshes (e.g. ZZZ Rina/Belle/Wise/Vivian)
+    # Include ZZZ/Body_* occluding hair meshes detected via rays or hair vertex groups
+    detected_by_obj: dict = {}
     if target_objs or selected_eye_rays:
         for obj, mat in _detect_occluding_hair_materials(context, target_objs or [], selected_eye_rays or []):
-            process_material(mat, is_hair_mesh_obj=True, is_outline_obj=False)
-            blended_hair_mats_by_obj.setdefault(obj, set()).add(mat)
+            detected_by_obj.setdefault(obj, set()).add(mat)
+            if obj not in candidate_hair_objs:
+                candidate_hair_objs.append(obj)
 
-    # 4. Also set paired Geometry Nodes outline materials (e.g. ZZZ Body 2 Outlines, AKE Dots Stroke) to BLENDED
+    occluding_mats: Set[bpy.types.Material] = set()
+    non_occluding_objs: List[bpy.types.Object] = []
+
+    if selected_eye_rays:
+        eye_center = sum((pt for pt, _ in selected_eye_rays), Vector()) / len(selected_eye_rays)
+
+        for o in candidate_hair_objs:
+            o_low = o.name.lower()
+            hit_polys = _raycast_hit_polys(o, selected_eye_rays)
+
+            if not hit_polys:
+                # Back hair / non-occluding hair object: keep DITHERED!
+                non_occluding_objs.append(o)
+                continue
+
+            # Determine which materials on `o` are hair/occluding materials
+            obj_hair_mats: Set[bpy.types.Material] = set(detected_by_obj.get(o, ()))
+            for slot in o.material_slots:
+                mat = slot.material
+                if not mat or _is_eye_through_hair_material(mat) or _is_hair_shadow_dithered_material(mat) or _is_back_hair_dithered_material(mat):
+                    continue
+                if any(k in o_low for k in hair_keywords) or "bang" in o_low or any(k in mat.name.lower() for k in hair_keywords):
+                    obj_hair_mats.add(mat)
+
+            # If this is a combined hair mesh (not a dedicated Bang mesh) with both front hit islands
+            # and unhit back-hair islands behind the eyes, isolate ONLY the hit front islands as BLENDED.
+            island_polys = _expand_hit_polys_to_islands(o, hit_polys)
+            is_combined_hair = (
+                "bang" not in o_low
+                and 0 < len(island_polys) < len(o.data.polygons)
+                and any((o.matrix_world @ o.data.polygons[pi].center).y > eye_center.y + 0.03
+                        for pi in range(len(o.data.polygons)) if pi not in island_polys)
+            )
+            if is_combined_hair:
+                hit_slot_indices = {o.data.polygons[pi].material_index for pi in island_polys}
+                slot_remap = {}
+                for s_idx in hit_slot_indices:
+                    if 0 <= s_idx < len(o.material_slots):
+                        orig_mat = o.material_slots[s_idx].material
+                        if orig_mat in obj_hair_mats:
+                            blended_mat = _get_or_clone_front_blended_material(orig_mat)
+                            if blended_mat.name not in [s.material.name for s in o.material_slots if s.material]:
+                                o.data.materials.append(blended_mat)
+                                new_idx = len(o.material_slots) - 1
+                            else:
+                                new_idx = next(i for i, s in enumerate(o.material_slots) if s.material == blended_mat)
+                            slot_remap[s_idx] = new_idx
+                            occluding_mats.add(blended_mat)
+                            blended_hair_mats_by_obj.setdefault(o, set()).add(blended_mat)
+                            count += 1
+                if slot_remap:
+                    for pi in island_polys:
+                        p = o.data.polygons[pi]
+                        if p.material_index in slot_remap:
+                            p.material_index = slot_remap[p.material_index]
+                    o.data.update()
+            else:
+                for mat in obj_hair_mats:
+                    occluding_mats.add(mat)
+                    blended_hair_mats_by_obj.setdefault(o, set()).add(mat)
+
+        # Fallback: if no hair object was hit by eye rays at all, fall back to previous behavior
+        if not occluding_mats:
+            for o in candidate_hair_objs:
+                for slot in o.material_slots:
+                    mat = slot.material
+                    if mat and (any(k in o.name.lower() for k in hair_keywords) or any(k in mat.name.lower() for k in hair_keywords)):
+                        occluding_mats.add(mat)
+                        blended_hair_mats_by_obj.setdefault(o, set()).add(mat)
+            non_occluding_objs.clear()
+        else:
+            # Separate shared materials on non-occluding back hair so back hair stays DITHERED
+            for o in non_occluding_objs:
+                for slot in list(o.material_slots):
+                    mat = slot.material
+                    if not mat or _is_eye_through_hair_material(mat) or _is_hair_shadow_dithered_material(mat):
+                        continue
+                    if mat in occluding_mats:
+                        dithered_mat = _get_or_clone_back_dithered_material(mat)
+                        _replace_material_on_object_and_outlines(o, mat, dithered_mat)
+                    elif any(k in o.name.lower() for k in hair_keywords) or any(k in mat.name.lower() for k in hair_keywords):
+                        if hasattr(mat, "surface_render_method") and mat.surface_render_method != 'DITHERED':
+                            mat.surface_render_method = 'DITHERED'
+                        if hasattr(mat, "use_transparency_overlap") and mat.use_transparency_overlap:
+                            mat.use_transparency_overlap = False
+
+        for mat in occluding_mats:
+            process_material(mat, is_hair_mesh_obj=True, is_outline_obj=False)
+
+        for o in outline_only_objs:
+            for slot in o.material_slots:
+                if slot.material and (any(k in o.name.lower() for k in hair_keywords) or any(k in slot.material.name.lower() for k in hair_keywords)):
+                    process_material(slot.material, is_hair_mesh_obj=False, is_outline_obj=True)
+    else:
+        for o in candidate_hair_objs:
+            is_hair_obj = any(k in o.name.lower() for k in hair_keywords)
+            for slot in o.material_slots:
+                mat = slot.material
+                if not mat or _is_eye_through_hair_material(mat) or _is_hair_shadow_dithered_material(mat) or _is_back_hair_dithered_material(mat):
+                    continue
+                if is_hair_obj or any(k in mat.name.lower() for k in hair_keywords):
+                    process_material(mat, is_hair_mesh_obj=is_hair_obj, is_outline_obj=False)
+                    blended_hair_mats_by_obj.setdefault(o, set()).add(mat)
+
+        for o in outline_only_objs:
+            for slot in o.material_slots:
+                if slot.material:
+                    process_material(slot.material, is_hair_mesh_obj=False, is_outline_obj=True)
+
+        # 2. Check all materials in bpy.data.materials as fallback when no eye rays were provided
+        for mat in bpy.data.materials:
+            if _is_eye_through_hair_material(mat) or _is_hair_shadow_dithered_material(mat) or _is_back_hair_dithered_material(mat):
+                continue
+            if any(k in mat.name.lower() for k in hair_keywords):
+                process_material(mat, is_hair_mesh_obj=True, is_outline_obj=False)
+
+    # 3. Also set paired Geometry Nodes outline materials (e.g. ZZZ Body 2 Outlines, AKE Dots Stroke) to BLENDED
     hair_objs = set(blended_hair_mats_by_obj.keys())
     for obj, mats in blended_hair_mats_by_obj.items():
         for ol_mat, force_no_overlap in _collect_paired_outline_materials(obj, mats, hair_objs=hair_objs):
