@@ -2541,8 +2541,24 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
                         if slot.material.get("ww_no_outline"):
                             continue
                         mat_low = slot.material.name.lower()
+                        original_low = str(slot.material.get("ww_original_name", "")).lower()
+                        # Layered alpha cards must keep their own transparency.
+                        # An opaque/flipped outline hull covers their interior
+                        # and appears as large black patches on the clothing.
+                        if slot.material.get("ww_is_alpha_material") or any(
+                            k in mat_low or k in original_low
+                            for k in ["alpha", "touming", "transparency", "fur", "flur"]
+                        ):
+                            continue
                         if not any(ign in mat_low for ign in ["eye", "star", "highlight", "outline"]):
                             char_materials.append(slot.material)
+
+                # A color socket cannot be assigned the attribute's name directly.
+                # In Blender/Goo 4.1 that leaves Vertex Colors in VALUE mode and
+                # reports "Property type does not match input socket". Use the
+                # companion attribute fields through the cross-version helper.
+                set_modifier_property(mod, 'Input_3_use_attribute', True)
+                set_modifier_property(mod, 'Input_3_attribute_name', 'Col')
 
                 def _set_outline_input(socket_name, val):
                     if hasattr(active_ol_group, "interface") and hasattr(active_ol_group.interface, "items_tree"):
@@ -2585,7 +2601,6 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
                 outline_configs = {
                     'Rotate Normals **UNUSED**': 90,
                     'Use Base Geometry?': 1,
-                    'Vertex Colors': 'Col',
                     'Use Vertex Colors?': 1,
                     'Screen Space Switch': 0.0,
                     'Outline Thickness': float(getattr(bpy.context.scene, "ww_outline_thickness", 0.2)),
@@ -2610,10 +2625,15 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
                         base_p = part_mat_name[5:]
                         specific_ol_mat = bpy.data.materials.get(f"WW - Outlines {base_p}")
                     if not specific_ol_mat:
+                        # Match the longest complete part name. In particular,
+                        # Alpha02 must not fall back to Alpha's outline/texture.
+                        candidates = []
                         for m in bpy.data.materials:
-                            if m.name.startswith("WW - Outlines ") and any(p in m.name.lower() for p in part_mat_name.lower().split()):
-                                specific_ol_mat = m
-                                break
+                            if not m.name.startswith("WW - Outlines "):
+                                continue
+                            if part_mat_name.startswith(m.name.replace("WW - Outlines ", "WW - ")):
+                                candidates.append(m)
+                        specific_ol_mat = max(candidates, key=lambda m: len(m.name), default=None)
                     target_ol = specific_ol_mat or outline_mat
                     if target_ol:
                         _set_outline_input(f"Outline {idx} Material", target_ol)

@@ -759,6 +759,18 @@ class WutheringWavesMaterialImporterFacade(GameMaterialImporter):
             except Exception as e_ng:
                 print(f"Notice appending WuWa node groups: {e_ng}")
 
+            # The template ships with Rim Intensity 15. WuWa setup starts with
+            # it disabled unless the user later enables it in Character Settings.
+            global_properties = bpy.data.node_groups.get("Global Material Properties Main")
+            if global_properties:
+                output = global_properties.nodes.get("Global Properties") or next(
+                    (node for node in global_properties.nodes if node.type == 'GROUP_OUTPUT'), None)
+                if output and "Rim Intensity" in output.inputs:
+                    output.inputs["Rim Intensity"].default_value = 0.0
+                for item in global_properties.interface.items_tree:
+                    if item.item_type == 'SOCKET' and item.name == "Rim Intensity":
+                        item.default_value = 0.0
+
             # 3. Append Control Objects (Head Origin, Light Direction, Highlight Top/Bottom, etc.)
             try:
                 for obj_info in self.WUWA_CONTROL_OBJECTS:

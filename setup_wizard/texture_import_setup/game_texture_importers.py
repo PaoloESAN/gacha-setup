@@ -2730,6 +2730,11 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
                         id_img = create_outline_image_copy(
                             mat.node_tree.nodes["Face Diffuse"].image, 'Non-Color', '_outline_id')
 
+                if any(ign in base_part.lower() for ign in ["alpha", "touming", "transparency", "fur", "flur"]):
+                    # Masked cards have no solid inverted hull. In particular,
+                    # don't clone Alpha's opaque outline onto Alpha02.
+                    continue
+
                 outline_mat_name = f"WW - Outlines {base_part}{version} {char_name}" if version else f"WW - Outlines {base_part} {char_name}"
                 part_ol_mat = bpy.data.materials.get(outline_mat_name)
                 if not part_ol_mat:

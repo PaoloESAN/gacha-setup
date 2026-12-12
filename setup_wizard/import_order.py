@@ -163,6 +163,16 @@ def invoke_next_step_ui(
         return
 
     component_name = high_level_step_list[current_step_index + 1]
+    if component_name.startswith('IMPORTANT_PLACEHOLDER_VALUE_KEEP_INDEX_ABOVE_0_'):
+        # Advance a lower-level operator that was invoked directly (index -1)
+        # without trying to execute the list's index-zero sentinel.
+        invoke_next_step_ui(
+            high_level_step_name,
+            current_step_index + 1,
+            game_type=game_type,
+            file_directory=file_directory,
+        )
+        return
     print(f"[DEBUG] Next component to execute: '{component_name}' at index {current_step_index + 1}")
     operator_to_execute = ComponentFunctionFactory.create_component_function(component_name)
     print(f"[DEBUG] Executing operator: {operator_to_execute}")
