@@ -1131,10 +1131,28 @@ def rig_character(
     if "shoulder.R" in metarm.edit_bones:
         metarm.edit_bones["shoulder.R"].align_roll(Vector((0, 0, 1)))
 
-    # Fix hand bones being rotated 90 degrees sideways and arm deformation bones being wonky
-    if "Loli" in obj.name:
-        metarm.edit_bones["upper_arm.L"].tail.y += 0.003
-        metarm.edit_bones["upper_arm.R"].tail.y += 0.003
+    # Guarantee a clean backward (+Y) elbow bend on the metarig so Rigify's
+    # automatic arm IK/FK never tilts the bend plane sideways or flips the pole vector.
+    _meta_mw = metarig_obj.matrix_world
+    _meta_mw_inv = _meta_mw.inverted()
+    for side in [".L", ".R"]:
+        upper_eb = metarm.edit_bones.get("upper_arm" + side)
+        forearm_eb = metarm.edit_bones.get("forearm" + side)
+        hand_eb = metarm.edit_bones.get("hand" + side)
+        if upper_eb and forearm_eb and hand_eb:
+            _p_ua = _meta_mw @ upper_eb.head
+            _p_el = _meta_mw @ forearm_eb.head
+            _p_ha = _meta_mw @ hand_eb.head
+            _span = _p_ha - _p_ua
+            if _span.length > 1e-4:
+                _dir = _span.normalized()
+                _proj = _p_ua + _dir * (_p_el - _p_ua).dot(_dir)
+                _dy = (_p_el - _proj).y
+                _dxz = ((_p_el.x - _proj.x) ** 2 + (_p_el.z - _proj.z) ** 2) ** 0.5
+                if _dy < 0.010 or _dxz > max(_dy, 1e-4) * 0.1:
+                    _fixed_el = _meta_mw_inv @ Vector((_proj.x, max(_p_el.y, _proj.y + 0.010), _proj.z))
+                    upper_eb.tail = _fixed_el
+                    forearm_eb.head = _fixed_el
 
     ##########  DETACH PHYSICS BONES,
 
