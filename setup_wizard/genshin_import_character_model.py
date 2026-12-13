@@ -2412,9 +2412,18 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
                 object.hide_render = True
 
         if self.game_type == GameType.HONKAI_IMPACT_3RD.name:
-            from setup_wizard.utils.hi3_model_utils import hide_hi3_body_shadow_meshes
-            hide_hi3_body_shadow_meshes([obj for obj in bpy.context.scene.objects
-                                        if obj.name not in existing_objects])
+            from setup_wizard.utils.hi3_model_utils import (
+                hide_hi3_body_shadow_meshes,
+                align_hi3_skeleton_to_body,
+                ground_hi3_character_to_floor,
+            )
+            hi3_imported = [obj for obj in bpy.context.scene.objects
+                            if obj.name not in existing_objects]
+            hide_hi3_body_shadow_meshes(hi3_imported)
+            for imported in hi3_imported:
+                if imported.type == 'ARMATURE':
+                    align_hi3_skeleton_to_body(imported, hi3_imported)
+                    ground_hi3_character_to_floor(imported, hi3_imported)
 
         if self.game_type == GameType.ARKNIGHTS_ENDFIELD.name:
             handle_ake_post_import(bpy.context, [o for o in bpy.data.objects

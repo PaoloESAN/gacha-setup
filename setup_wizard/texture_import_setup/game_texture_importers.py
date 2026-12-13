@@ -3252,15 +3252,51 @@ class HonkaiImpact3rdTextureImporterFacade(GameTextureImporter):
                                     if fn.type == 'TEX_IMAGE':
                                         fn.image = fm_img
 
+            tex2_img = None
+            if (
+                diff_img
+                and jdata
+                and tex_envs.get("_MainTex2")
+                and str(jdata.get("renderType", "")).lower() != "transparent"
+                and "dualface" not in str(jdata.get("shader", "")).lower()
+            ):
+                tex2_img = resolve_tex_by_name(tex_envs.get("_MainTex2"), 'sRGB')
+
             # Assign to material nodes
             sh_node = mat.node_tree.nodes.get('Group.005') or mat.node_tree.nodes.get('Outlines')
             for node in mat.node_tree.nodes:
                 if node.type == 'TEX_IMAGE':
                     n_label = (node.label or node.name).lower()
                     n_name = node.name.lower()
+                    if n_name in ('hi3_maintex2',):
+                        continue
                     if n_name in ('image texture.001', 'outline_diffuse') or ('maintex' in n_label or 'diffuse' in n_label or 'color' in n_label) and 'lightmap' not in n_label and 'exp' not in n_label:
                         if diff_img:
                             node.image = diff_img
+                            if tex2_img and sh_node and '_MainTex' in sh_node.inputs and n_name != 'outline_diffuse':
+                                tex2_node = mat.node_tree.nodes.get('HI3_MainTex2')
+                                if tex2_node is None:
+                                    tex2_node = mat.node_tree.nodes.new('ShaderNodeTexImage')
+                                    tex2_node.name = 'HI3_MainTex2'
+                                    tex2_node.label = 'MainTex2 (Cloth Overlay)'
+                                    tex2_node.location = (node.location.x, node.location.y - 320)
+                                tex2_node.image = tex2_img
+                                mix_node = mat.node_tree.nodes.get('HI3_MainTex2_Blend')
+                                if mix_node is None:
+                                    mix_node = mat.node_tree.nodes.new('ShaderNodeMix')
+                                    mix_node.name = 'HI3_MainTex2_Blend'
+                                    mix_node.data_type = 'RGBA'
+                                    mix_node.blend_type = 'MIX'
+                                    mix_node.clamp_factor = True
+                                    mix_node.location = (node.location.x + 300, node.location.y - 120)
+                                links = mat.node_tree.links
+                                main_in = sh_node.inputs['_MainTex']
+                                for l in list(main_in.links):
+                                    links.remove(l)
+                                links.new(tex2_node.outputs['Alpha'], mix_node.inputs['Factor'])
+                                links.new(node.outputs['Color'], mix_node.inputs[6])
+                                links.new(tex2_node.outputs['Color'], mix_node.inputs[7])
+                                links.new(mix_node.outputs[2], main_in)
                         elif jdata:
                             # A JSON with no diffuse texture uses its solid _Color;
                             # do not borrow another part's texture (e.g. EyeShadow).
