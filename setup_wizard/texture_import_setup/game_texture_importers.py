@@ -3177,11 +3177,21 @@ class HonkaiImpact3rdTextureImporterFacade(GameTextureImporter):
                         break
             tex_envs = self._extract_json_tex_envs(jdata) if jdata else {}
 
-            # 1. Match Color/Diffuse (_MainTex / _DiffuseTex1)
+            # 1. Match Color/Diffuse (_MainTex / _EyeMainTex / _DiffuseTex1 / BaseColor role)
             diff_img = (
                 resolve_tex_by_name(tex_envs.get("_MainTex"), 'sRGB')
+                or resolve_tex_by_name(tex_envs.get("_EyeMainTex"), 'sRGB')
                 or resolve_tex_by_name(tex_envs.get("_DiffuseTex1"), 'sRGB')
+                or resolve_tex_by_name(tex_envs.get("_BaseMap"), 'sRGB')
             )
+            if not diff_img and jdata and isinstance(jdata.get("textures"), list):
+                for _t_entry in jdata["textures"]:
+                    if isinstance(_t_entry, dict) and not _t_entry.get("empty") and _t_entry.get("role") == "BaseColor":
+                        _t_slot = _t_entry.get("slot")
+                        if _t_slot and _t_slot in tex_envs:
+                            diff_img = resolve_tex_by_name(tex_envs.get(_t_slot), 'sRGB')
+                            if diff_img:
+                                break
             if not diff_img and not jdata:
                 orig_tex = mat.get('_original_fbx_texture')
                 if orig_tex:
