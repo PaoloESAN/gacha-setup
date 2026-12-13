@@ -1813,8 +1813,9 @@ class ZenlessZoneZeroGeometryNodesSetup(GameGeometryNodesSetup):
         super().__init__(blender_operator, context)
 
     def setup_geometry_nodes(self):
+        from setup_wizard.utils.zzz_kythera_lighting import is_kythera_vectors_group
         use_kythera_sun = (getattr(self.context.scene, 'zzz_shader_type', 'LEGACY') == 'KYTHERA'
-                           and any(group.get('zzz_kythera_vectors') for group in bpy.data.node_groups))
+                           and any(is_kythera_vectors_group(group) for group in bpy.data.node_groups))
         if use_kythera_sun:
             from setup_wizard.utils.zzz_kythera_lighting import setup_kythera_lighting
             setup_kythera_lighting(self.context)

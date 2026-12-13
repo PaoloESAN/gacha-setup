@@ -269,6 +269,10 @@ def get_shader_file_path(game_type: str, file_type: str = "main") -> str:
                                 pass
                         return [0]
                     kythera_blends.sort(key=extract_ver, reverse=True)
+                    if bpy.app.version < (5, 3, 0):
+                        compat_blends = [f for f in kythera_blends if extract_ver(f) <= [2, 0]]
+                        if compat_blends:
+                            kythera_blends = compat_blends
                     p_best = os.path.join(zzz_dir, kythera_blends[0])
                     if os.path.isfile(p_best):
                         return p_best

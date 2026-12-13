@@ -226,6 +226,8 @@ def _ensure_character_npr_lights(entry, context, rig=None):
     from setup_wizard.utilites import new_lights, npr_lights
     if not new_lights.supported():
         return
+    if rig is not None and new_lights.is_kythera_character(rig):
+        return
     scene = context.scene
     if scene is None:
         return

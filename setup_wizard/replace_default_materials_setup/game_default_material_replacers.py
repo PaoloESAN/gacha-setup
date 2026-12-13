@@ -2242,6 +2242,7 @@ class ZenlessZoneZeroDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                 m_low = mat.name.lower()
                 if ("face" in m_low or "cara" in m_low or "head" in m_low) and \
                    ("kythera" in m_low or "kyteraz" in m_low or "zzz" in m_low) and \
+                   "eye shadow" not in m_low and \
                    not mat.name.startswith("ZZZ MAT_") and not mat.name.startswith("ZZZ Shader") and not mat.name.endswith("Outlines"):
                     face_template = mat
                     break
@@ -2261,14 +2262,14 @@ class ZenlessZoneZeroDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                 m_low = mat.name.lower()
                 if ("kythera" in m_low or "kyteraz" in m_low) and \
                    ("face" not in m_low and "cara" not in m_low and "head" not in m_low) and \
-                   'highlight' not in m_low and \
+                   'highlight' not in m_low and 'eye shadow' not in m_low and \
                    not mat.name.startswith("ZZZ MAT_") and not mat.name.startswith("ZZZ Shader") and not mat.name.endswith("Outlines"):
                     shader_template = mat
                     break
 
             if not shader_template:
                 for mat in bpy.data.materials:
-                    if not mat.node_tree or 'highlight' in mat.name.lower() or mat.name.startswith("ZZZ MAT_") or mat.name.endswith("Outlines"):
+                    if not mat.node_tree or 'highlight' in mat.name.lower() or 'eye shadow' in mat.name.lower() or mat.name.startswith("ZZZ MAT_") or mat.name.endswith("Outlines"):
                         continue
                     if any(n.type == 'GROUP' and n.node_tree and "face" not in n.node_tree.name.lower() and ("kythera" in n.node_tree.name.lower() or "kyteraz" in n.node_tree.name.lower() or "zzz" in n.node_tree.name.lower()) for n in mat.node_tree.nodes):
                         shader_template = mat
