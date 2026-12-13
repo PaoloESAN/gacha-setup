@@ -6,7 +6,7 @@ from enum import Enum, auto
 
 from setup_wizard.domain.shader_node_names import JaredNyts_PunishingGrayRavenNodeNames, ShaderNodeNames, StellarToonShaderNodeNames, V2_GenshinShaderNodeNames, V3_GenshinShaderNodeNames, V4_PrimoToonShaderNodeNames, V1_HoYoToonShaderNodeNames
 from setup_wizard.domain.game_types import GameType
-from setup_wizard.domain.shader_material_names import JaredNytsPunishingGrayRavenShaderMaterialNames, Nya222HonkaiStarRailShaderMaterialNames, StellarToonShaderMaterialNames, V3_BonnyFestivityGenshinImpactMaterialNames, V2_FestivityGenshinImpactMaterialNames, V4_PrimoToonGenshinImpactMaterialNames, V1_HoYoToonGenshinImpactMaterialNames, ZenlessZoneZeroShaderMaterialNames, NevernessToEvernessShaderMaterialNames, WutheringWavesShaderMaterialNames, ArknightsEndfieldShaderMaterialNames, HonkaiImpact3rdShaderMaterialNames
+from setup_wizard.domain.shader_material_names import JaredNytsPunishingGrayRavenShaderMaterialNames, Nya222HonkaiStarRailShaderMaterialNames, StellarToonShaderMaterialNames, V3_BonnyFestivityGenshinImpactMaterialNames, V2_FestivityGenshinImpactMaterialNames, V4_PrimoToonGenshinImpactMaterialNames, V1_HoYoToonGenshinImpactMaterialNames, ZenlessZoneZeroShaderMaterialNames, NevernessToEvernessShaderMaterialNames, WutheringWavesShaderMaterialNames, ArknightsEndfieldShaderMaterialNames, HonkaiImpact3rdShaderMaterialNames, SilverPalaceShaderMaterialNames
 from setup_wizard.texture_import_setup.texture_node_names import GenshinImpactTextureNodeNames, JaredNytsPunishingGrayRavenTextureNodeNames, Nya222HonkaiStarRailTextureNodeNames, StellarToonTextureNodeNames, V1_GenshinImpactTextureNodeNames, V2_GenshinImpactTextureNodeNames, V3_GenshinImpactTextureNodeNames, V4_GenshinImpactTextureNodeNames, V1_HoYoToonGenshinImpactTextureNodeNames, ZenlessZoneZeroTextureNodeNames
 
 
@@ -51,6 +51,10 @@ class HonkaiNexusAnimaShaders(Enum):
     V1_HSR_COMPAT_SHADER = auto()
 
 
+class SilverPalaceShaders(Enum):
+    V1_SILVER_PALACE_SHADER = auto()
+
+
 class ShaderIdentifier:
     def __init__(self, material_name, shader_node_name, shader_label_name, material_prefix_after_rename, material_endswith_after_rename):
         self.material_name = material_name
@@ -80,6 +84,8 @@ class ShaderIdentifierServiceFactory:
             return HonkaiImpact3rdShaderIdentifierService()
         elif game_type == GameType.HONKAI_NEXUS_ANIMA.name:
             return HonkaiNexusAnimaShaderIdentifierService()
+        elif game_type == GameType.SILVER_PALACE.name:
+            return SilverPalaceShaderIdentifierService()
         else:
             raise Exception(f'Unexpected input GameType "{game_type}" for ShaderIdentifierServiceFactory')
 
@@ -158,6 +164,8 @@ class ShaderIdentifierService:
             return HonkaiImpact3rdShaderMaterialNames
         elif game_type == GameType.HONKAI_NEXUS_ANIMA.name:
             return Nya222HonkaiStarRailShaderMaterialNames
+        elif game_type == GameType.SILVER_PALACE.name:
+            return SilverPalaceShaderMaterialNames
         else:
             raise Exception(f'Unknown {GameType}: {game_type}')
 
@@ -189,6 +197,8 @@ class ShaderIdentifierService:
             return HonkaiImpact3rdShaderMaterialNames
         elif shader is HonkaiNexusAnimaShaders.V1_HSR_COMPAT_SHADER:
             return Nya222HonkaiStarRailShaderMaterialNames
+        elif shader is SilverPalaceShaders.V1_SILVER_PALACE_SHADER:
+            return SilverPalaceShaderMaterialNames
         else:
             raise Exception(f'Unknown Shader: {shader}')
 
@@ -455,8 +465,89 @@ class HonkaiNexusAnimaShaderIdentifierService(ShaderIdentifierService):
         for m in materials.values():
             if m and (m.name.startswith("HSR - ") or "hsr" in m.name.lower()):
                 return HonkaiNexusAnimaShaders.V1_HSR_COMPAT_SHADER
+
+
+class SilverPalaceShaderIdentifierService(ShaderIdentifierService):
+    V1_NAMES_OF_SP_MATERIALS = [
+        'SP - Body',
+        'SP - Face',
+        'SP - Hair',
+    ]
+    material_lists_to_search_through = {
+        SilverPalaceShaders.V1_SILVER_PALACE_SHADER: V1_NAMES_OF_SP_MATERIALS
+    }
+
+    def __init__(self):
+        super().__init__()
+
+    def identify_shader(self, materials, node_groups):
+        res = super().identify_shader(materials, node_groups)
+        if res is not None:
+            return res
+        for m in materials.values():
+            if m and m.name.startswith("SP - "):
+                return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
+        for ng in node_groups.values():
+            if ng and ng.name.startswith("SP - "):
+                return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
+        return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
+
         for ng in node_groups.values():
             if ng and ("star rail" in ng.name.lower() or "hsr" in ng.name.lower()):
                 return HonkaiNexusAnimaShaders.V1_HSR_COMPAT_SHADER
+
+
+class SilverPalaceShaderIdentifierService(ShaderIdentifierService):
+    V1_NAMES_OF_SP_MATERIALS = [
+        'SP - Body',
+        'SP - Face',
+        'SP - Hair',
+    ]
+    material_lists_to_search_through = {
+        SilverPalaceShaders.V1_SILVER_PALACE_SHADER: V1_NAMES_OF_SP_MATERIALS
+    }
+
+    def __init__(self):
+        super().__init__()
+
+    def identify_shader(self, materials, node_groups):
+        res = super().identify_shader(materials, node_groups)
+        if res is not None:
+            return res
+        for m in materials.values():
+            if m and m.name.startswith("SP - "):
+                return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
+        for ng in node_groups.values():
+            if ng and ng.name.startswith("SP - "):
+                return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
+        return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
+
         return HonkaiNexusAnimaShaders.V1_HSR_COMPAT_SHADER
+
+
+class SilverPalaceShaderIdentifierService(ShaderIdentifierService):
+    V1_NAMES_OF_SP_MATERIALS = [
+        'SP - Body',
+        'SP - Face',
+        'SP - Hair',
+    ]
+    material_lists_to_search_through = {
+        SilverPalaceShaders.V1_SILVER_PALACE_SHADER: V1_NAMES_OF_SP_MATERIALS
+    }
+
+    def __init__(self):
+        super().__init__()
+
+    def identify_shader(self, materials, node_groups):
+        res = super().identify_shader(materials, node_groups)
+        if res is not None:
+            return res
+        for m in materials.values():
+            if m and m.name.startswith("SP - "):
+                return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
+        for ng in node_groups.values():
+            if ng and ng.name.startswith("SP - "):
+                return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
+        return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
+
 

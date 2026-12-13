@@ -50,6 +50,10 @@ ARKNIGHTS_ENDFIELD_ROOT_FOLDER_FILE_PATH = 'arknights_endfield_folder_file_path'
 ARKNIGHTS_ENDFIELD_SHADER_FILE_PATH = 'arknights_endfield_shader_file_path'
 ARKNIGHTS_ENDFIELD_OUTLINES_FILE_PATH = 'arknights_endfield_outlines_file_path'
 
+SILVER_PALACE_ROOT_FOLDER_FILE_PATH = 'silver_palace_folder_file_path'
+SILVER_PALACE_SHADER_FILE_PATH = 'silver_palace_shader_file_path'
+SILVER_PALACE_OUTLINES_FILE_PATH = 'silver_palace_outlines_file_path'
+
 
 
 class NextStepInvoker:
@@ -133,6 +137,8 @@ def invoke_next_step_ui(
             game_type = GameType.HONKAI_STAR_RAIL.name
         elif 'punishing' in hl_low or 'pgr' in hl_low:
             game_type = GameType.PUNISHING_GRAY_RAVEN.name
+        elif 'silver_palace' in hl_low or hl_low.startswith('sp.'):
+            game_type = GameType.SILVER_PALACE.name
         elif hasattr(bpy.context, 'scene') and hasattr(bpy.context.scene, 'game_type_dropdown') and bpy.context.scene.game_type_dropdown:
             game_type = bpy.context.scene.game_type_dropdown
         else:
@@ -290,6 +296,11 @@ def get_shader_file_path(game_type: str, file_type: str = "main") -> str:
 
     elif game_type == GameType.WUTHERING_WAVES.name:
         p = os.path.join(shaders_dir, 'wuwa', 'Gustling Waters.blend')
+        if os.path.isfile(p):
+            return p
+
+    elif game_type == GameType.SILVER_PALACE.name:
+        p = os.path.join(shaders_dir, 'sp', 'Silver Palace Shader.blend')
         if os.path.isfile(p):
             return p
 
@@ -578,6 +589,12 @@ class ComponentFunctionFactory:
             return bpy.ops.arknights_endfield.setup_compositor_nodes
         elif component_name == 'ake_finish_setup':
             return bpy.ops.arknights_endfield.finish_setup
+        elif component_name == 'sp_setup_outlines':
+            return bpy.ops.silver_palace.set_up_outlines
+        elif component_name == 'sp_setup_head_driver':
+            return bpy.ops.silver_palace.setup_head_driver
+        elif component_name == 'sp_finish_setup':
+            return bpy.ops.silver_palace.finish_setup
         else:
             raise Exception(f'Unknown component name passed into {__name__}: {component_name}')
 

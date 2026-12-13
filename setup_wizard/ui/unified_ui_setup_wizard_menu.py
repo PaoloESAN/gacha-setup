@@ -169,6 +169,7 @@ class CSW_MT_GameSelectorMenu(bpy.types.Menu):
             (GameType.PUNISHING_GRAY_RAVEN.name, "Punishing Gray Raven"),
             (GameType.NEVERNESS_TO_EVERNESS.name, "Neverness to Everness"),
             (GameType.ARKNIGHTS_ENDFIELD.name, "Arknights: Endfield"),
+            (GameType.SILVER_PALACE.name, "Silver Palace"),
         ]
         for g_type, g_label in other_games:
             icon = "CHECKMARK" if current_game == g_type else "BLANK1"
@@ -197,6 +198,7 @@ class CSW_PT_Unified_Character_Setup_Wizard_UI_Layout(Panel):
             (GameType.NEVERNESS_TO_EVERNESS.name, 'Neverness to Everness', 'Neverness to Everness Setup'),
             (GameType.WUTHERING_WAVES.name, 'Wuthering Waves', 'Wuthering Waves Setup'),
             (GameType.ARKNIGHTS_ENDFIELD.name, 'Arknights: Endfield', 'Arknights: Endfield Setup'),
+            (GameType.SILVER_PALACE.name, 'Silver Palace', 'Silver Palace Setup'),
         ],
         name='Game',
         description='Setup for the selected game',
@@ -224,6 +226,7 @@ class CSW_PT_Unified_Character_Setup_Wizard_UI_Layout(Panel):
             GameType.NEVERNESS_TO_EVERNESS.name: "Neverness to Everness",
             GameType.WUTHERING_WAVES.name: "Wuthering Waves",
             GameType.ARKNIGHTS_ENDFIELD.name: "Arknights: Endfield",
+            GameType.SILVER_PALACE.name: "Silver Palace",
         }
         selected_game = getattr(context.scene, 'game_type_dropdown', GameType.GENSHIN_IMPACT.name)
         curr_label = game_display_names.get(selected_game, "Genshin Impact")
@@ -242,6 +245,7 @@ class CSW_PT_Unified_Character_Setup_Wizard_UI_Layout(Panel):
             GameType.NEVERNESS_TO_EVERNESS.name: ('neverness_to_everness.setup_wizard_ui', GameType.NEVERNESS_TO_EVERNESS.name, 'INVOKE_DEFAULT'),
             GameType.WUTHERING_WAVES.name: ('wuthering_waves.setup_wizard_ui', GameType.WUTHERING_WAVES.name, 'INVOKE_DEFAULT'),
             GameType.ARKNIGHTS_ENDFIELD.name: ('arknights_endfield.setup_wizard_ui', GameType.ARKNIGHTS_ENDFIELD.name, 'INVOKE_DEFAULT'),
+            GameType.SILVER_PALACE.name: ('silver_palace.setup_wizard_ui', GameType.SILVER_PALACE.name, 'INVOKE_DEFAULT'),
         }
 
         info = game_op_map.get(selected_game)

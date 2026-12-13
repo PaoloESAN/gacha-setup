@@ -317,3 +317,19 @@ class HonkaiImpact3rdShaderMaterialNames(ShaderMaterialNames):
     HAIR = 'ImpactToon - Hair'
     OUTLINES = 'ImpactToon - Outlines'
 
+
+class SilverPalaceShaderMaterialNames(ShaderMaterialNames):
+    MATERIAL_PREFIX = 'SP - '
+    MATERIAL_PREFIX_AFTER_RENAME = 'SP - '
+    BODY = 'SP - Body'
+    SKIN = 'SP - Skin'
+    FACE = 'SP - Face'
+    HAIR = 'SP - Hair'
+    EYE = 'SP - Eye'
+    CORNEA = 'SP - Cornea'
+    EYETRANS = 'SP - EyeTrans'
+    LASHSHADOW = 'SP - LashShadow'
+    TRANSLUCENT = 'SP - Translucent'
+    OUTLINES = 'SP - Outlines'
+
+

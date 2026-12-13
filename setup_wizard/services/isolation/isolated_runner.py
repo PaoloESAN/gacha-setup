@@ -21,6 +21,7 @@ GAME_TO_WIZARD = {
     "HONKAI_IMPACT_3RD": "honkai_impact_3rd.setup_wizard_ui",
     "HONKAI_NEXUS_ANIMA": "honkai_nexus_anima.setup_wizard_ui",
     "MILASTRA_WONDERLAND": "milastra_wonderland.setup_wizard_ui",
+    "SILVER_PALACE": "silver_palace.setup_wizard_ui",
 }
 
 

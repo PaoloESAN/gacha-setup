@@ -40,6 +40,8 @@ class GameMaterialImporterFactory:
             return HonkaiImpact3rdMaterialImporterFacade(blender_operator, context)
         elif game_type == GameType.HONKAI_NEXUS_ANIMA.name:
             return HonkaiNexusAnimaMaterialImporterFacade(blender_operator, context)
+        elif game_type == GameType.SILVER_PALACE.name:
+            return SilverPalaceMaterialImporterFacade(blender_operator, context)
         else:
             raise Exception(f'Unknown {GameType}: {game_type}')
 
@@ -1139,6 +1141,65 @@ class HonkaiNexusAnimaMaterialImporterFacade(GameMaterialImporter):
             file_path_to_cache=project_root_directory_file_path,
             high_level_step_name=self.blender_operator.high_level_step_name,
             game_type=self.blender_operator.game_type,
+        )
+
+
+class SilverPalaceMaterialImporterFacade(GameMaterialImporter):
+    SP_MATERIAL_NAMES = [
+        {'name': 'SP - Body'},
+        {'name': 'SP - Skin'},
+        {'name': 'SP - Face'},
+        {'name': 'SP - Hair'},
+        {'name': 'SP - Eye'},
+        {'name': 'SP - Cornea'},
+        {'name': 'SP - EyeTrans'},
+        {'name': 'SP - LashShadow'},
+        {'name': 'SP - Translucent'},
+        {'name': 'SP - Outlines'},
+    ]
+
+    def __init__(self, blender_operator: Operator, context: Context):
+        from setup_wizard.import_order import (
+            SILVER_PALACE_ROOT_FOLDER_FILE_PATH,
+            SILVER_PALACE_SHADER_FILE_PATH,
+            SILVER_PALACE_OUTLINES_FILE_PATH,
+        )
+        super().__init__(
+            blender_operator,
+            context,
+            SILVER_PALACE_SHADER_FILE_PATH,
+            SILVER_PALACE_ROOT_FOLDER_FILE_PATH,
+            'Silver Palace Shader.blend',
+            self.SP_MATERIAL_NAMES,
+        )
+        self.OUTLINES_FILE_PATH = SILVER_PALACE_OUTLINES_FILE_PATH
+
+    def import_materials(self):
+        target_blend_file = get_shader_file_path(GameType.SILVER_PALACE.name, 'main')
+        if not target_blend_file or not os.path.isfile(target_blend_file):
+            print(f"[ERROR] Could not locate bundled Silver Palace shader blend file: {target_blend_file}")
+            return {'FINISHED'}
+
+        mat_names = {entry['name'] for entry in self.SP_MATERIAL_NAMES}
+        with bpy.data.libraries.load(target_blend_file, link=False) as (data_from, data_to):
+            data_to.materials = [m for m in data_from.materials if m in mat_names and m not in bpy.data.materials]
+            data_to.node_groups = [ng for ng in data_from.node_groups if ng not in bpy.data.node_groups]
+
+        for m in bpy.data.materials:
+            if m.name in mat_names:
+                m.use_fake_user = True
+
+        cache_enabled = self.context.window_manager.cache_enabled
+        project_root_directory_file_path = getattr(self.blender_operator, 'file_directory', None) \
+            or get_cache(cache_enabled).get(self.game_shader_folder_path) \
+            or (os.path.dirname(self.blender_operator.filepath) if getattr(self.blender_operator, 'filepath', None) else None)
+
+        NextStepInvoker().invoke(
+            getattr(self.blender_operator, 'next_step_idx', None),
+            getattr(self.blender_operator, 'invoker_type', None),
+            file_path_to_cache=project_root_directory_file_path,
+            high_level_step_name=getattr(self.blender_operator, 'high_level_step_name', None),
+            game_type=GameType.SILVER_PALACE.name,
         )
 
 

@@ -798,6 +798,8 @@ class GameDefaultMaterialReplacerFactory:
             return HonkaiImpact3rdDefaultMaterialReplacer(blender_operator, context)
         elif game_type == GameType.HONKAI_NEXUS_ANIMA.name:
             return HonkaiNexusAnimaDefaultMaterialReplacer(blender_operator, context)
+        elif game_type == GameType.SILVER_PALACE.name:
+            return SilverPalaceDefaultMaterialReplacer(blender_operator, context)
         else:
             raise Exception(f'Unknown {GameType}: {game_type}')
 
@@ -4099,6 +4101,18 @@ class HonkaiNexusAnimaDefaultMaterialReplacer(HonkaiStarRailDefaultMaterialRepla
 
     def __init__(self, blender_operator, context):
         super().__init__(blender_operator, context, Nya222HonkaiStarRailShaderMaterialNames)
+
+
+class SilverPalaceDefaultMaterialReplacer(GameDefaultMaterialReplacer):
+    def __init__(self, blender_operator, context):
+        self.blender_operator = blender_operator
+        self.context = context
+
+    def replace_default_materials(self):
+        from setup_wizard.utils.sp_material_utils import replace_sp_materials
+        replace_sp_materials(self.context)
+        self.blender_operator.report({'INFO'}, 'Replaced default materials with Silver Palace shader materials.')
+
 
 
 

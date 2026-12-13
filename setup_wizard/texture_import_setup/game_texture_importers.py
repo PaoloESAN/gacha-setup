@@ -85,6 +85,8 @@ class GameTextureImporterFactory:
             return HonkaiImpact3rdTextureImporterFacade(blender_operator, context)
         elif game_type == GameType.HONKAI_NEXUS_ANIMA.name:
             return HonkaiNexusAnimaTextureImporterFacade(blender_operator, context)
+        elif game_type == GameType.SILVER_PALACE.name:
+            return SilverPalaceTextureImporterFacade(blender_operator, context)
         else:
             raise Exception(f'Unknown {GameType}: {game_type}')
 
@@ -3359,6 +3361,41 @@ class HonkaiNexusAnimaTextureImporterFacade(GameTextureImporter):
             high_level_step_name=self.blender_operator.high_level_step_name,
             game_type=GameType.HONKAI_NEXUS_ANIMA.name
         )
+
+
+class SilverPalaceTextureImporterFacade(GameTextureImporter):
+    def __init__(self, blender_operator, context):
+        self.blender_operator = blender_operator
+        self.context = context
+
+    def import_textures(self):
+        from setup_wizard.utils.sp_material_utils import import_sp_textures, resolve_sp_character_dir
+        cache_enabled = self.context.window_manager.cache_enabled
+        directory = resolve_sp_character_dir(self.context, getattr(self.blender_operator, 'file_directory', None))
+        if not directory or not os.path.isdir(directory):
+            bpy.ops.genshin.import_textures(
+                'INVOKE_DEFAULT',
+                next_step_idx=self.blender_operator.next_step_idx,
+                file_directory=self.blender_operator.file_directory,
+                invoker_type=self.blender_operator.invoker_type,
+                high_level_step_name=self.blender_operator.high_level_step_name,
+                game_type=GameType.SILVER_PALACE.name,
+            )
+            return {'FINISHED'}
+
+        count = import_sp_textures(self.context, directory=directory)
+        self.blender_operator.report({'INFO'}, f'Imported Silver Palace textures for {count} material(s)!')
+        if cache_enabled and directory:
+            cache_using_cache_key(get_cache(cache_enabled), CHARACTER_MODEL_FOLDER_FILE_PATH, directory)
+
+        NextStepInvoker().invoke(
+            self.blender_operator.next_step_idx,
+            self.blender_operator.invoker_type,
+            file_path_to_cache=directory,
+            high_level_step_name=self.blender_operator.high_level_step_name,
+            game_type=GameType.SILVER_PALACE.name,
+        )
+
 
 
 

@@ -23,6 +23,8 @@ from setup_wizard.import_order import (
     NEVERNESS_TO_EVERNESS_SHADER_FILE_PATH,
     WUTHERING_WAVES_ROOT_FOLDER_FILE_PATH,
     WUTHERING_WAVES_SHADER_FILE_PATH,
+    SILVER_PALACE_ROOT_FOLDER_FILE_PATH,
+    SILVER_PALACE_SHADER_FILE_PATH,
     NextStepInvoker,
     cache_using_cache_key,
     get_cache,
@@ -1985,6 +1987,41 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
             _package_nte_import_into_collection(
                 bpy.context, primary_uemodel, folder, existing_nte_objects)
             self.report({"INFO"}, f"Imported {len(uemodel_paths)} NTE .uemodel file(s) (primary: {filename})")
+            return
+
+        if self.game_type == GameType.SILVER_PALACE.name:
+            uemodel_paths = find_all_uemodel_files(character_model_file_path_or_directory, include_siblings=True)
+            if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
+                self.report({"ERROR"}, f"No .uemodel file found in: {character_model_file_path_or_directory}")
+                raise RuntimeError(f"No .uemodel file found in: {character_model_file_path_or_directory}")
+
+            # Prefer Body01 as primary so the main armature is the Body skeleton
+            uemodel_paths.sort(key=lambda p: (0 if "body" in os.path.basename(p).lower() else 1, os.path.basename(p).lower()))
+            primary_uemodel = uemodel_paths[0]
+            folder = (
+                character_model_file_path_or_directory
+                if os.path.isdir(character_model_file_path_or_directory)
+                else os.path.dirname(primary_uemodel)
+            )
+            filename = os.path.basename(primary_uemodel)
+            set_active_character_directory(folder)
+            cache_using_cache_key(get_cache(True), CHARACTER_MODEL_FOLDER_FILE_PATH, folder)
+            cache_using_cache_key(get_cache(True), SILVER_PALACE_ROOT_FOLDER_FILE_PATH, folder)
+            cache_using_cache_key(get_cache(True), SILVER_PALACE_SHADER_FILE_PATH, folder)
+            try:
+                bpy.context.scene["setup_wizard_imported_model_dir"] = folder
+                bpy.context.scene["setup_wizard_imported_uemodel_path"] = primary_uemodel
+            except Exception:
+                pass
+
+            existing_sp_objects = set(bpy.context.scene.objects)
+            for uemodel_path in uemodel_paths:
+                _import_wuwa_uemodel(bpy.context, uemodel_path)
+            new_sp_objects = [o for o in bpy.context.scene.objects if o not in existing_sp_objects]
+            _merge_nte_secondary_armatures(bpy.context, new_sp_objects)
+            _package_nte_import_into_collection(
+                bpy.context, primary_uemodel, folder, existing_sp_objects)
+            self.report({"INFO"}, f"Imported {len(uemodel_paths)} Silver Palace .uemodel file(s) (primary: {filename})")
             return
 
         if self.game_type == GameType.WUTHERING_WAVES.name:
