@@ -743,6 +743,8 @@ class V2_MaterialDataApplier(MaterialDataApplier):
             return
 
         _MainTexAlphaUse_value = int(_MainTexAlphaUse_value_raw)
+        if self.material and any(k in self.material.name.lower() for k in ('eye_eff', 'eyestar')) and _MainTexAlphaUse_value == 2:
+            _MainTexAlphaUse_value = 1
         equipment_opaque = False
         if self.material and self.material.get('_genshin_equipment'):
             mode = self.get_value_in_json_parser(self.material_data_parser, '_Mode')

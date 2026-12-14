@@ -1603,16 +1603,17 @@ class GenshinTextureImporter:
                         if p_img:
                             p_img.alpha_mode = 'CHANNEL_PACKED'
                             p_img.colorspace_settings.name = 'sRGB'
-                            if any(k in f_low for k in ['01', 'pupil1', 'pupil_1', 'pupil 1', 'pupila1', 'diffuse1', 'diffuse_1', 'diffuse 1']):
+                            after_pupil = f_low.split('pupil', 1)[-1]
+                            if any(k in after_pupil for k in ['01', '1']):
                                 pupil_imgs['01'] = p_img
                                 pupil_imgs['1'] = p_img
-                            elif any(k in f_low for k in ['02', 'pupil2', 'pupil_2', 'pupil 2', 'pupila2', 'diffuse2', 'diffuse_2', 'diffuse 2']):
+                            elif any(k in after_pupil for k in ['02', '2']):
                                 pupil_imgs['02'] = p_img
                                 pupil_imgs['2'] = p_img
-                            elif any(k in f_low for k in ['03', 'pupil3', 'pupil_3', 'pupil 3', 'pupila3', 'diffuse3', 'diffuse_3', 'diffuse 3']):
+                            elif any(k in after_pupil for k in ['03', '3']):
                                 pupil_imgs['03'] = p_img
                                 pupil_imgs['3'] = p_img
-                            elif any(k in f_low for k in ['04', 'pupil4', 'pupil_4', 'pupil 4', 'pupila4', 'diffuse4', 'diffuse_4', 'diffuse 4']):
+                            elif any(k in after_pupil for k in ['04', '4']):
                                 pupil_imgs['04'] = p_img
                                 pupil_imgs['4'] = p_img
                             else:

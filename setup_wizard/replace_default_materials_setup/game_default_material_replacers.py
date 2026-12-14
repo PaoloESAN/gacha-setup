@@ -919,6 +919,10 @@ class GenshinImpactDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                     mesh_body_part_name = material_name.removesuffix('_Mat')
                 elif material_name.endswith('Hand_Eff_Mat'):  # Asmoday
                     mesh_body_part_name = 'StarCloak'
+                elif material_name.endswith('Eye_Eff_Mat'):  # Asmoday eye effect overlay
+                    mesh_body_part_name = 'Eye_Eff'
+                elif material_name.endswith('Star_Mat'):  # Asmoday eye star overlay
+                    mesh_body_part_name = 'EyeStar'
 
                 is_numbered_pupil = any(
                     f'pupil{k}' in s.lower() or f'pupil_{k}' in s.lower() or f'pupil 0{k}' in s.lower() or f'pupila{k}' in s.lower() or f'pupila_{k}' in s.lower()
@@ -1186,6 +1190,21 @@ class GenshinImpactDefaultMaterialReplacer(GameDefaultMaterialReplacer):
         elif mesh_body_part_name and ('Screw' in mesh_body_part_name or 'Hat' in mesh_body_part_name):  # Aranaras
             new_material = self.create_body_material(self.material_names, f'{self.material_names.MATERIAL_PREFIX}{mesh_body_part_name}')
             if new_material:
+                material_name = new_material.name
+        elif mesh_body_part_name in ('Eye_Eff', 'EyeStar'):
+            new_material = self.create_body_material(self.material_names, f'{self.material_names.MATERIAL_PREFIX}{mesh_body_part_name}')
+            if new_material:
+                if hasattr(new_material, 'blend_method'):
+                    new_material.blend_method = 'HASHED'
+                if hasattr(new_material, 'shadow_method'):
+                    new_material.shadow_method = 'NONE'
+                if new_material.use_nodes and new_material.node_tree:
+                    for node in new_material.node_tree.nodes:
+                        if node.type == 'GROUP':
+                            for sock_name, val in (("Use Alpha", 1.0), ("0 = Emission, 1 = Transparency", 1.0)):
+                                sock = node.inputs.get(sock_name)
+                                if sock is not None:
+                                    sock.default_value = val
                 material_name = new_material.name
         elif mesh_body_part_name and 'Others' in mesh_body_part_name:  # NPCs, Frem Penguins
             new_material = self.create_body_material(self.material_names, f'{self.material_names.MATERIAL_PREFIX}{mesh_body_part_name}')
