@@ -1027,6 +1027,15 @@ def execute_eye_through_hair(context: bpy.types.Context) -> Tuple[bool, str]:
     if not target_objs:
         return False, "No mesh objects found in selection or active context."
 
+    from setup_wizard.genshin_animate_mode import pause_genshin_animate_mode
+    with pause_genshin_animate_mode(context, target_objs):
+        return _execute_eye_through_hair_impl(context, target_objs)
+
+
+def _execute_eye_through_hair_impl(
+    context: bpy.types.Context, target_objs: List[bpy.types.Object]
+) -> Tuple[bool, str]:
+
     # Step 1: Ensure AOVs
     view_layer = context.view_layer
     ensure_aov_passes(view_layer)

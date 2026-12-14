@@ -857,4 +857,41 @@ class GI_OT_ToggleAnimateMode(Operator):
         return {'FINISHED'}
 
 
+from contextlib import contextmanager
+
+
+@contextmanager
+def pause_genshin_animate_mode(context, target_objs=None):
+    """Temporarily exit Genshin Animate Mode so material-modifying tools operate
+    on the full-quality materials, then re-enable Animate Mode on exit."""
+    reactivate_arms = []
+    try:
+        from setup_wizard.ui.character_settings_utils import resolve_settings_armature
+
+        candidate_arms = []
+        resolved_arm = resolve_settings_armature(context)
+        if resolved_arm is not None:
+            candidate_arms.append(resolved_arm)
+        for obj in target_objs or ():
+            arm_obj = obj.find_armature() if hasattr(obj, "find_armature") else None
+            if arm_obj is not None and arm_obj not in candidate_arms:
+                candidate_arms.append(arm_obj)
+
+        for arm_obj in candidate_arms:
+            if is_genshin_animate_mode(arm_obj, context):
+                if set_genshin_animate_mode(False, arm=arm_obj, context=context):
+                    reactivate_arms.append(arm_obj)
+    except Exception:
+        pass
+
+    try:
+        yield
+    finally:
+        for arm_obj in reactivate_arms:
+            try:
+                set_genshin_animate_mode(True, arm=arm_obj, context=context)
+            except Exception:
+                pass
+
+
 register, unregister = bpy.utils.register_classes_factory([GI_OT_ToggleAnimateMode])

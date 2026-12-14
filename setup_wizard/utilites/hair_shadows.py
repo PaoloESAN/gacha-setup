@@ -450,6 +450,12 @@ def execute_hair_shadows(context):
         return False, 'Select a character mesh or its armature.'
     if any(o.mode != 'OBJECT' for o in meshes):
         return False, 'Switch to Object Mode before applying Hair Shadows.'
+    from setup_wizard.genshin_animate_mode import pause_genshin_animate_mode
+    with pause_genshin_animate_mode(context, meshes):
+        return _execute_hair_shadows_impl(context, owner, meshes)
+
+
+def _execute_hair_shadows_impl(context, owner, meshes):
     masks = {o: character_masks(o) for o in meshes}
     face_count = sum(sum(face) for face, hair in masks.values())
     hair_count = sum(sum(hair) for face, hair in masks.values())
