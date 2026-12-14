@@ -743,6 +743,15 @@ class ZZZ_OT_FinishSetup(Operator, BasicSetupUIOperator, CustomOperatorPropertie
             setup_zzz_bloom(context.scene)
         except Exception:
             pass
+        try:
+            from setup_wizard.character_custom_setups import run_character_setup_stage
+            run_character_setup_stage(
+                "finish_setup",
+                context=context,
+                game_type=GameType.ZENLESS_ZONE_ZERO.name,
+            )
+        except Exception as exc_cs:
+            print(f"[ZZZ FINISH] Notice in character custom setup (finish_setup): {exc_cs}")
         return result
 
 

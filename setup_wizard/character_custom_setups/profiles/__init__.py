@@ -16,4 +16,5 @@ from setup_wizard.character_custom_setups.profiles import (  # noqa: F401
     hsr_sparkle,
     wuwa_denia,
     wuwa_galbrena,
+    zzz_miyabi,
 )
