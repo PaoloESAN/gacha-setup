@@ -60,6 +60,16 @@ def rig_character(
 
     bpy.ops.object.mode_set(mode='EDIT')
 
+    # Normalize newer Bone_EyeBoneA01/A02_L/R naming to +EyeBone L/R A01/A02
+    for src_name, dst_name in (
+        ("Bone_EyeBoneA01_L", "+EyeBone L A01"),
+        ("Bone_EyeBoneA02_L", "+EyeBone L A02"),
+        ("Bone_EyeBoneA01_R", "+EyeBone R A01"),
+        ("Bone_EyeBoneA02_R", "+EyeBone R A02"),
+    ):
+        if src_name in temp_armature.edit_bones and dst_name not in temp_armature.edit_bones:
+            temp_armature.edit_bones[src_name].name = dst_name
+
     # Correct eye bone alignment if A01 center deviates from pupil A02 center (e.g. wm.fbx_import offset)
     eye_l1 = temp_armature.edit_bones.get("+EyeBone L A01") or temp_armature.edit_bones.get("+EyeBoneA01.L")
     eye_r1 = temp_armature.edit_bones.get("+EyeBone R A01") or temp_armature.edit_bones.get("+EyeBoneA01.R")

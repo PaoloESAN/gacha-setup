@@ -267,10 +267,10 @@ def align_eye_bones(armature):
         bpy.ops.object.mode_set(mode='EDIT')
         eb = armature.data.edit_bones
 
-        eye_l1 = eb.get("+EyeBone L A01") or eb.get("+EyeBoneA01.L")
-        eye_r1 = eb.get("+EyeBone R A01") or eb.get("+EyeBoneA01.R")
-        eye_l2 = eb.get("+EyeBone L A02") or eb.get("+EyeBoneA02.L")
-        eye_r2 = eb.get("+EyeBone R A02") or eb.get("+EyeBoneA02.R")
+        eye_l1 = eb.get("+EyeBone L A01") or eb.get("+EyeBoneA01.L") or eb.get("Bone_EyeBoneA01_L")
+        eye_r1 = eb.get("+EyeBone R A01") or eb.get("+EyeBoneA01.R") or eb.get("Bone_EyeBoneA01_R")
+        eye_l2 = eb.get("+EyeBone L A02") or eb.get("+EyeBoneA02.L") or eb.get("Bone_EyeBoneA02_L")
+        eye_r2 = eb.get("+EyeBone R A02") or eb.get("+EyeBoneA02.R") or eb.get("Bone_EyeBoneA02_R")
 
         if eye_l2 and eye_r2:
             # Snap A02 heads to the actual pupil mesh centers. The pupil
