@@ -486,11 +486,15 @@ def _collect_paired_outline_materials(
 
         matched_multi_slot = False
         for s_name, s_id in sockets_by_name.items():
-            if s_name.lower().endswith("outline"):
+            s_low = s_name.lower()
+            if s_low.endswith("outline") or s_low.startswith("outline material"):
                 continue
             val = get_modifier_property(mod, s_id)
             if val in hair_mats:
                 ol_id = sockets_by_name.get(f"{s_name} Outline")
+                if not ol_id and s_low.startswith("source material"):
+                    suffix = s_name[len("Source Material"):]
+                    ol_id = sockets_by_name.get(f"Outline Material{suffix}")
                 if ol_id:
                     matched_multi_slot = True
                     ol_mat = get_modifier_property(mod, ol_id)
@@ -769,7 +773,8 @@ def configure_hair_materials_blended(
 
         is_hsr_outline = is_outline and mat.name.lower().startswith(('stellartoon', 'hsr -'))
         is_zzz_outline = is_outline and mat.name.lower().startswith('zzz ')
-        if not is_outline or is_hsr_outline or is_zzz_outline or force_no_overlap:
+        is_sp_outline = is_outline and mat.name.lower().startswith('sp - outlines')
+        if not is_outline or is_hsr_outline or is_zzz_outline or is_sp_outline or force_no_overlap:
             if hasattr(mat, "use_transparency_overlap") and mat.use_transparency_overlap:
                 mat.use_transparency_overlap = False
                 modified = True
@@ -836,52 +841,86 @@ def configure_hair_materials_blended(
                 if any(k in o_low for k in hair_keywords) or "bang" in o_low or any(k in mat.name.lower() for k in hair_keywords):
                     obj_hair_mats.add(mat)
 
-            # If this is a combined hair mesh (not a dedicated Bang mesh) with both front hit islands
-            # and unhit back-hair islands behind the eyes, isolate ONLY the hit front islands as BLENDED.
+            # Isolate ONLY hit front islands into '<mat>_FrontBlended' when a single material
+            # covers both front bangs and substantial back hair behind the eyes.
+            # If a material is predominantly in front (e.g. a dedicated bangs material like SP Hair01_A02),
+            # keep the whole material in BLENDED instead of splitting only the few directly hit strands.
             island_polys = _expand_hit_polys_to_islands(o, hit_polys)
-            is_combined_hair = (
-                "bang" not in o_low
-                and 0 < len(island_polys) < len(o.data.polygons)
-                and any((o.matrix_world @ o.data.polygons[pi].center).y > eye_center.y + 0.03
-                        for pi in range(len(o.data.polygons)) if pi not in island_polys)
-            )
-            if is_combined_hair:
-                hit_slot_indices = {o.data.polygons[pi].material_index for pi in island_polys}
-                slot_remap = {}
-                for s_idx in hit_slot_indices:
-                    if 0 <= s_idx < len(o.material_slots):
-                        orig_mat = o.material_slots[s_idx].material
-                        if orig_mat in obj_hair_mats:
-                            blended_mat = _get_or_clone_front_blended_material(orig_mat)
-                            if blended_mat.name not in [s.material.name for s in o.material_slots if s.material]:
-                                o.data.materials.append(blended_mat)
-                                new_idx = len(o.material_slots) - 1
-                            else:
-                                new_idx = next(i for i, s in enumerate(o.material_slots) if s.material == blended_mat)
-                            slot_remap[s_idx] = new_idx
-                            occluding_mats.add(blended_mat)
-                            blended_hair_mats_by_obj.setdefault(o, set()).add(blended_mat)
-                            count += 1
-                if slot_remap:
-                    for pi in island_polys:
-                        p = o.data.polygons[pi]
-                        if p.material_index in slot_remap:
-                            p.material_index = slot_remap[p.material_index]
-                    o.data.update()
-            else:
-                for mat in obj_hair_mats:
-                    occluding_mats.add(mat)
-                    blended_hair_mats_by_obj.setdefault(o, set()).add(mat)
+            hit_slot_indices = {o.data.polygons[pi].material_index for pi in island_polys}
+            slot_remap = {}
+            for s_idx in hit_slot_indices:
+                if not (0 <= s_idx < len(o.material_slots)):
+                    continue
+                orig_mat = o.material_slots[s_idx].material
+                if orig_mat not in obj_hair_mats:
+                    continue
+                mat_polys = [p for p in o.data.polygons if p.material_index == s_idx]
+                unhit_back_count = sum(
+                    1 for p in mat_polys
+                    if p.index not in island_polys
+                    and (o.matrix_world @ p.center).y > eye_center.y + 0.03
+                )
+                is_combined_mat = (
+                    "bang" not in o_low
+                    and "bang" not in orig_mat.name.lower()
+                    and mat_polys
+                    and (unhit_back_count / len(mat_polys)) > 0.35
+                )
+                if is_combined_mat:
+                    blended_mat = _get_or_clone_front_blended_material(orig_mat)
+                    if blended_mat.name not in [s.material.name for s in o.material_slots if s.material]:
+                        o.data.materials.append(blended_mat)
+                        new_idx = len(o.material_slots) - 1
+                    else:
+                        new_idx = next(i for i, s in enumerate(o.material_slots) if s.material == blended_mat)
+                    slot_remap[s_idx] = new_idx
+                    occluding_mats.add(blended_mat)
+                    blended_hair_mats_by_obj.setdefault(o, set()).add(blended_mat)
+                    count += 1
+                else:
+                    occluding_mats.add(orig_mat)
+                    blended_hair_mats_by_obj.setdefault(o, set()).add(orig_mat)
 
-        # Fallback: if no hair object was hit by eye rays at all, fall back to previous behavior
+            if slot_remap:
+                for pi in island_polys:
+                    p = o.data.polygons[pi]
+                    if p.material_index in slot_remap:
+                        p.material_index = slot_remap[p.material_index]
+                o.data.update()
+
+        # Fallback: if no hair object was hit by eye rays at all, first prefer dedicated
+        # front-hair materials (predominantly in front of eye_center.y), otherwise fall back to all hair materials.
         if not occluding_mats:
+            front_mats_found = False
             for o in candidate_hair_objs:
-                for slot in o.material_slots:
+                o_low = o.name.lower()
+                for s_idx, slot in enumerate(o.material_slots):
                     mat = slot.material
-                    if mat and (any(k in o.name.lower() for k in hair_keywords) or any(k in mat.name.lower() for k in hair_keywords)):
+                    if not mat or not (any(k in o_low for k in hair_keywords) or "bang" in o_low or any(k in mat.name.lower() for k in hair_keywords)):
+                        continue
+                    mat_polys = [p for p in o.data.polygons if p.material_index == s_idx]
+                    if not mat_polys:
+                        continue
+                    back_count = sum(1 for p in mat_polys if (o.matrix_world @ p.center).y > eye_center.y + 0.03)
+                    has_front = any((o.matrix_world @ p.center).y < eye_center.y for p in mat_polys)
+                    if has_front and (back_count / len(mat_polys)) <= 0.35:
                         occluding_mats.add(mat)
                         blended_hair_mats_by_obj.setdefault(o, set()).add(mat)
-            non_occluding_objs.clear()
+                        front_mats_found = True
+
+            if front_mats_found:
+                non_occluding_objs = [
+                    o for o in candidate_hair_objs
+                    if any(s.material and s.material not in occluding_mats for s in o.material_slots)
+                ]
+            else:
+                for o in candidate_hair_objs:
+                    for slot in o.material_slots:
+                        mat = slot.material
+                        if mat and (any(k in o.name.lower() for k in hair_keywords) or any(k in mat.name.lower() for k in hair_keywords)):
+                            occluding_mats.add(mat)
+                            blended_hair_mats_by_obj.setdefault(o, set()).add(mat)
+                non_occluding_objs.clear()
         else:
             # Separate shared materials on non-occluding back hair so back hair stays DITHERED
             for o in non_occluding_objs:

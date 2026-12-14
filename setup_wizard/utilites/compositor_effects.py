@@ -180,7 +180,7 @@ def eye_group():
     socket(tree, 'Image', 'NodeSocketColor')
     socket(tree, 'Eye Color', 'NodeSocketColor')
     socket(tree, 'Eye Mask', 'NodeSocketColor')
-    socket(tree, 'Opacity', default=.5, minimum=0, maximum=1)
+    socket(tree, 'Opacity', default=0.2, minimum=0, maximum=1)
     socket(tree, 'Image', 'NodeSocketColor', output=True)
     inp, out = tree.nodes.new('NodeGroupInput'), tree.nodes.new('NodeGroupOutput')
     factor = math_node(tree, 'MULTIPLY', inp.outputs['Eye Mask'], inp.outputs['Opacity'])
