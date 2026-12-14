@@ -1036,14 +1036,14 @@ def rig_character(
             if metarm.edit_bones.get("breast.R"):
                 metarm.edit_bones.remove(metarm.edit_bones["breast.R"])
 
-        # Fixes the finger rolls
+        # Set primary rotation axis ('Z' on .L, '-Z' on .R)
         bpy.ops.object.mode_set(mode="OBJECT")
         metapose = metarig_obj.pose
         for fname in ["thumb", "f_index", "f_middle", "f_ring", "f_pinky"]:
-            for side in [".L", ".R"]:
+            for side, axis in ((".L", "Z"), (".R", "-Z")):
                 b = metapose.bones.get(f"{fname}.01{side}")
                 if b and hasattr(b, "rigify_parameters"):
-                    b.rigify_parameters.primary_rotation_axis = "X"
+                    b.rigify_parameters.primary_rotation_axis = axis
 
     ## This part corrects metarm finger rolls
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -1095,7 +1095,20 @@ def rig_character(
         if not index_plane_normal:
             continue
 
-        # 2. Align f_index, f_middle, f_ring, f_pinky directly to index_plane_normal
+        # 2. Align f_index, f_middle, f_ring, f_pinky so local +Z is the knuckle hinge axis
+        # (pointing from index toward pinky so 'Z' on .L and '-Z' on .R curl into palm)
+        f_idx_01 = metarm.edit_bones.get(f"f_index.01{side}")
+        f_pnk_01 = metarm.edit_bones.get(f"f_pinky.01{side}")
+        knuckle_vec = None
+        if f_idx_01 and f_pnk_01:
+            kv = f_pnk_01.head - f_idx_01.head
+            if kv.length > 0.0001:
+                knuckle_vec = kv.normalized()
+
+        hinge_target = index_plane_normal
+        if knuckle_vec and hinge_target.dot(knuckle_vec) < 0:
+            hinge_target = -hinge_target
+
         for fname in ["f_index", "f_middle", "f_ring", "f_pinky"]:
             chain = []
             for idx in ["01", "02", "03"]:
@@ -1107,10 +1120,7 @@ def rig_character(
                 continue
 
             for b_meta in chain:
-                dir_b = (b_meta.tail - b_meta.head).normalized()
-                z_target = index_plane_normal.cross(dir_b)
-                if z_target.length > 0.0001:
-                    b_meta.align_roll(z_target)
+                b_meta.align_roll(hinge_target)
 
                 orig_b = (
                     armature.edit_bones.get(b_meta.name)
@@ -1120,11 +1130,20 @@ def rig_character(
                 if orig_b:
                     orig_b.roll = b_meta.roll
 
-    for bone in metarm.edit_bones:
-        if "thumb" in bone.name:
-            orig_b = armature.edit_bones.get(bone.name) or armature.edit_bones.get("DEF-" + bone.name)
-            if orig_b:
-                bone.roll = orig_b.roll
+        # 3. Align thumb rolls so 'Z' on .L and '-Z' on .R curl into palm
+        sign = 1.0 if side == ".L" else -1.0
+        thumb_curl_vec = Vector((sign * 0.855, 0.362, -0.373)).normalized()
+        for idx in ["01", "02", "03"]:
+            t_meta = metarm.edit_bones.get(f"thumb.{idx}{side}")
+            if t_meta:
+                t_meta.align_roll(thumb_curl_vec)
+                orig_b = (
+                    armature.edit_bones.get(t_meta.name)
+                    or armature.edit_bones.get("DEF-" + t_meta.name)
+                    or armature.edit_bones.get(t_meta.name.replace(".0", "0"))
+                )
+                if orig_b:
+                    orig_b.roll = t_meta.roll
 
     if "shoulder.L" in metarm.edit_bones:
         metarm.edit_bones["shoulder.L"].align_roll(Vector((0, 0, 1)))
