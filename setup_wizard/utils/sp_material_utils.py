@@ -209,6 +209,93 @@ def _first_tex(texs, keys):
     return None
 
 
+def _make_iridescent_veil_material(mat, color_tex_path, mask_tex_path):
+    """Build a sheer iridescent translucent veil shader for UE5 FX cloth slots (e.g. Gratia Equip01_C)."""
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (620, 0)
+
+    tr = nt.nodes.new("ShaderNodeBsdfTransparent")
+    tr.location = (220, -140)
+    em = nt.nodes.new("ShaderNodeEmission")
+    em.location = (220, 120)
+    em.inputs["Strength"].default_value = 1.05
+
+    lw = nt.nodes.new("ShaderNodeLayerWeight")
+    lw.location = (-420, 200)
+    lw.inputs["Blend"].default_value = 0.35
+
+    # Soft pearl-ice base blended with iridescent ColorTex2 (T_FX_Color_255) on grazing angles
+    col_mix = nt.nodes.new("ShaderNodeMix")
+    col_mix.data_type = "RGBA"
+    col_mix.location = (-20, 160)
+    col_mix.inputs["A"].default_value = (0.80, 0.89, 1.0, 1.0)
+    col_mix.inputs["B"].default_value = (0.86, 0.92, 1.0, 1.0)
+
+    irid_fac = nt.nodes.new("ShaderNodeMath")
+    irid_fac.operation = "MULTIPLY_ADD"
+    irid_fac.use_clamp = True
+    irid_fac.location = (-200, 240)
+    irid_fac.inputs[1].default_value = 0.55
+    irid_fac.inputs[2].default_value = 0.25
+    nt.links.new(lw.outputs["Facing"], irid_fac.inputs[0])
+    nt.links.new(irid_fac.outputs["Value"], col_mix.inputs["Factor"])
+
+    if color_tex_path and os.path.isfile(color_tex_path):
+        tc = nt.nodes.new("ShaderNodeTexImage")
+        tc.name = "SP_ColorTex2"
+        tc.location = (-440, -20)
+        tc.image = _load_image(color_tex_path, colorspace="sRGB")
+        # Lift iridescent texture toward soft pastel pearl so dark noise bands never turn muddy
+        lift = nt.nodes.new("ShaderNodeMix")
+        lift.data_type = "RGBA"
+        lift.location = (-200, 20)
+        lift.inputs["Factor"].default_value = 0.45
+        lift.inputs["A"].default_value = (0.85, 0.92, 1.0, 1.0)
+        nt.links.new(tc.outputs["Color"], lift.inputs["B"])
+        nt.links.new(lift.outputs["Result"], col_mix.inputs["B"])
+
+    nt.links.new(col_mix.outputs["Result"], em.inputs["Color"])
+
+    # Sheer opacity driven by MergeTex2.G (4-panel veil mask) + Fresnel edge glow
+    op_fres = nt.nodes.new("ShaderNodeMath")
+    op_fres.operation = "MULTIPLY_ADD"
+    op_fres.use_clamp = True
+    op_fres.location = (-40, -180)
+    op_fres.inputs[1].default_value = 0.42
+    op_fres.inputs[2].default_value = 0.36
+    nt.links.new(lw.outputs["Facing"], op_fres.inputs[0])
+
+    op_out = op_fres.outputs["Value"]
+    if mask_tex_path and os.path.isfile(mask_tex_path):
+        tm = nt.nodes.new("ShaderNodeTexImage")
+        tm.name = "SP_MergeTex2"
+        tm.location = (-440, -280)
+        tm.image = _load_image(mask_tex_path, colorspace="Non-Color")
+        sep = nt.nodes.new("ShaderNodeSeparateColor")
+        sep.location = (-200, -280)
+        nt.links.new(tm.outputs["Color"], sep.inputs["Color"])
+        op_mul = nt.nodes.new("ShaderNodeMath")
+        op_mul.operation = "MULTIPLY"
+        op_mul.use_clamp = True
+        op_mul.location = (120, -220)
+        nt.links.new(sep.outputs["Green"], op_mul.inputs[0])
+        nt.links.new(op_fres.outputs["Value"], op_mul.inputs[1])
+        op_out = op_mul.outputs["Value"]
+
+    mix_sh = nt.nodes.new("ShaderNodeMixShader")
+    mix_sh.location = (420, 0)
+    nt.links.new(op_out, mix_sh.inputs["Fac"])
+    nt.links.new(tr.outputs["BSDF"], mix_sh.inputs[1])
+    nt.links.new(em.outputs["Emission"], mix_sh.inputs[2])
+    nt.links.new(mix_sh.outputs["Shader"], out.inputs["Surface"])
+
+    _set_blend_compat(mat, "BLEND", shadow_mode="NONE", two_sided=True)
+    mat["_sp_cast_outline"] = False
+
+
 def _apply_single_sp_material(mat, orig_name, mat_data, tex_index):
     if mat.get("_sp_is_null"):
         return
@@ -222,32 +309,58 @@ def _apply_single_sp_material(mat, orig_name, mat_data, tex_index):
     clip_val = mat_data.get("opacity_clip", 0.3333) if mat_data else 0.3333
     bm = mat_data.get("blend_mode", "BLEND_Masked") if mat_data else "BLEND_Masked"
 
-    # BaseMap
-    base_path = _first_tex(texs, ("BaseMap", "PM_Diffuse")) or find_sp_fallback_texture(tex_index, orig_name, "_d")
+    # Special case: UE5 translucent FX veil/cape materials (no BaseMap, uses ColorTex2 + MergeTex2 like Gratia Equip01_C)
+    has_explicit_base = bool(_first_tex(texs, ("BaseMap", "PM_Diffuse")))
+    if not has_explicit_base and bm == "BLEND_Translucent" and _first_tex(texs, ("ColorTex2", "MergeTex2")):
+        _make_iridescent_veil_material(
+            mat,
+            _first_tex(texs, ("ColorTex2", "MergeTex1")),
+            _first_tex(texs, ("MergeTex2",)),
+        )
+        return
+
+    # BaseMap (do not fall back to another slot's _d texture if JSON has explicit FX/Central textures)
+    has_fx_tex = bool(_first_tex(texs, ("Central Tex", "ColorTex2", "MergeTex1", "MergeTex2")))
+    base_path = _first_tex(texs, ("BaseMap", "PM_Diffuse")) or (
+        None if has_fx_tex else find_sp_fallback_texture(tex_index, orig_name, "_d")
+    )
     has_base = _assign_tex_node(mat, "SP_BaseMap", base_path, colorspace="sRGB", unlink_if_missing=True)
 
     if template in ("SP - Body", "SP - Translucent"):
         mra_path = _first_tex(texs, ("MRA Map", "PM_SpecularMasks")) or find_sp_fallback_texture(tex_index, orig_name, "_mra")
         norm_path = _first_tex(texs, ("NormalMap", "PM_Normals")) or find_sp_fallback_texture(tex_index, orig_name, "_n")
+        detail_norm_path = _first_tex(texs, ("Detail NormalMap", "DetailNormalMap"))
         aniso_path = _first_tex(texs, ("Anisotropy Mask",)) or find_sp_fallback_texture(tex_index, orig_name, "_anisomasksp")
         em_path = _first_tex(texs, ("EmissiveMap", "PM_Emissive", "EmissiveFlow Map"))
 
         has_mra = _assign_tex_node(mat, "SP_MRA", mra_path, colorspace="Non-Color")
         has_norm = _assign_tex_node(mat, "SP_NormalMap", norm_path, colorspace="Non-Color")
+        has_detail_norm = _assign_tex_node(mat, "SP_DetailNormalMap", detail_norm_path, colorspace="Non-Color")
         has_aniso = _assign_tex_node(mat, "SP_AnisoMask", aniso_path, colorspace="Non-Color")
         has_em = _assign_tex_node(mat, "SP_EmissiveMap", em_path, colorspace="sRGB")
 
         if not has_norm:
             _set_input(sh_node, "Normal Strength", 0.0)
+        if has_detail_norm:
+            _set_input(sh_node, "Detail Normal Strength", 0.65)
+            dn_map = mat.node_tree.nodes.get("SP_DetailNormalMapping") if mat.node_tree else None
+            if dn_map is not None:
+                tile = scalars.get("Detail Normal Tiling", scalars.get("DetailNormalTiling", 12.0))
+                dn_map.inputs["Scale"].default_value = (tile, tile, 1.0)
+        else:
+            _set_input(sh_node, "Detail Normal Strength", 0.0)
         if not has_aniso:
             _set_input(sh_node, "Aniso Intensity", 0.0)
         if has_em:
             _set_input(sh_node, "Emission Strength", 1.2)
 
-        # Gem / no-BaseMap materials (e.g. Red Rose Body01_D01/D02 ruby gems)
+        # Gem / crystal / no-BaseMap materials (e.g. Red Rose ruby gems, Munin Body01_C / Equip01_B)
         if not has_base:
+            central_path = _first_tex(texs, ("Central Tex",))
+            if central_path:
+                has_base = _assign_tex_node(mat, "SP_BaseMap", central_path, colorspace="sRGB", unlink_if_missing=True)
             gem_col = colors.get("Center Color Tint") or colors.get("Base Color") or colors.get("BaseMap Color")
-            if gem_col:
+            if gem_col and not has_base:
                 # Boost very dark gem tint slightly so it reads as deep ruby instead of pure black
                 r, g, b, a = gem_col
                 if max(r, g, b) < 0.08:
@@ -304,15 +417,17 @@ def _apply_single_sp_material(mat, orig_name, mat_data, tex_index):
             _set_input(sh_node, "SDF DividingLine Color", colors["SDF DividingLine Color"])
         if "Substance Color" in colors:
             _set_input(sh_node, "Substance Color", colors["Substance Color"])
-        if "SDF Shadow Smooth Hard" in scalars:
-            _set_input(sh_node, "SDF Smooth", max(0.02, min(0.3, scalars["SDF Shadow Smooth Hard"])))
-        if "Dynamiclly SSS Strength" in scalars:
-            _set_input(sh_node, "SSS Strength", max(0.0, min(0.7, scalars["Dynamiclly SSS Strength"] * 0.65)))
-        if "Lip Specular Light Strength" in scalars:
-            _set_input(sh_node, "Lip Specular Strength", scalars["Lip Specular Light Strength"])
         _set_blend_compat(mat, "CLIP", shadow_mode="CLIP", clip_threshold=clip_val, two_sided=two_sided)
 
     elif template == "SP - Hair":
+        # UE5 Silver Palace hair BaseMap packs OpacityBrow in Alpha (e.g. Ashley bangs A=0.26..0.60);
+        # CHANNEL_PACKED prevents Blender from premultiplying RGB by Alpha (which turned bangs dark grey!).
+        base_node = mat.node_tree.nodes.get("SP_BaseMap") if mat.node_tree else None
+        if base_node and base_node.image:
+            try:
+                base_node.image.alpha_mode = "CHANNEL_PACKED"
+            except Exception:
+                pass
         norm_path = _first_tex(texs, ("NormalMap", "PM_Normals")) or find_sp_fallback_texture(tex_index, orig_name, "_n")
         aniso_path = _first_tex(texs, ("SpecularMask", "PM_SpecularMasks")) or find_sp_fallback_texture(tex_index, orig_name, "_anisomaskps")
         prom_path = _first_tex(texs, ("PromotionMask",)) or find_sp_fallback_texture(tex_index, orig_name, "_prommask")

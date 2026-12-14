@@ -204,8 +204,8 @@ def setup_sp_head_driver(context, arm=None):
         light_dir.empty_display_type = "SINGLE_ARROW"
         light_dir.empty_display_size = 3.8
         light_dir.location = (0.0, 0.0, 0.0)
-        # Exact WuWa rest orientation (-90 deg X, +13 deg Z) so arrow lies at feet pointing backward (+Y)
-        light_dir.rotation_euler = (-math.pi / 2.0, 0.0, 0.227)
+        # Straight back (+Y) rest orientation (-90 deg X, 0 deg Z) so arrow lies straight behind feet
+        light_dir.rotation_euler = (-math.pi / 2.0, 0.0, 0.0)
         col.objects.link(light_dir)
     elif light_dir.name not in col.objects:
         col.objects.link(light_dir)
@@ -247,6 +247,13 @@ def setup_sp_head_driver(context, arm=None):
     except Exception as exc:
         print(f"[SP HEAD DRIVER] Light Direction bone notice: {exc}")
 
+    # Clean any stale Z-axis finger curl drivers injected when LightingPanel is joined into the rig!
+    try:
+        from setup_wizard.character_rig_setup.sp_rig_script import _fix_sp_finger_curl_drivers
+        _fix_sp_finger_curl_drivers(context)
+    except Exception as exc:
+        print(f"[SP HEAD DRIVER] Finger driver cleanup notice: {exc}")
+
     print(f"[SP HEAD DRIVER] Wired SP Light Vectors GN & Light Direction bone on '{arm.name}'.")
     return True
 
@@ -272,6 +279,83 @@ def _set_gn_input(mod, node_group, socket_name, value):
             except Exception:
                 pass
             return
+
+
+def _create_sp_eye_outline_mask(face_mesh):
+    """Create 'SP_OutlineMask' float attribute on Face mesh (0.0 around eyes/lashes like HSR/ZZZ, 1.0 elsewhere)."""
+    if face_mesh is None or face_mesh.type != "MESH" or not face_mesh.data:
+        return
+    me = face_mesh.data
+    n_verts = len(me.vertices)
+    if n_verts == 0:
+        return
+
+    mask = [1.0] * n_verts
+
+    # 1. Mark all vertices belonging to Eye / Pupil / Cornea / LashShadow / EyeTrans slots as 0.0
+    eye_slots = set()
+    for idx, slot in enumerate(face_mesh.material_slots):
+        m = slot.material
+        if not m:
+            continue
+        low = (m.name + " " + str(m.get("_original_material_name", ""))).lower()
+        tpl = str(m.get("_sp_template", ""))
+        if tpl in ("SP - Eye", "SP - Cornea", "SP - EyeTrans", "SP - LashShadow") or any(
+            kw in low for kw in ("eye", "pupil", "iris", "cornea", "lashshadow")
+        ):
+            eye_slots.add(idx)
+
+    eye_vert_indices = set()
+    for poly in me.polygons:
+        if poly.material_index in eye_slots:
+            for vi in poly.vertices:
+                eye_vert_indices.add(vi)
+                mask[vi] = 0.0
+
+    # 2. Also collect vertices skinned to eyeBall_l / eyeBall_r / eye_L / eye_R bones (ZZZ KDTree clearance)
+    from mathutils.kdtree import KDTree
+    eye_vgroups = {
+        vg.index for vg in face_mesh.vertex_groups
+        if any(kw in vg.name.lower() for kw in ("eyeball", "eye_l", "eye_r", "pupil", "iris"))
+        and not any(kw in vg.name.lower() for kw in ("brow", "lid", "lash", "shadow", "track", "ctrl"))
+    }
+    eye_clusters = []
+    for vg_idx in eye_vgroups:
+        pts = []
+        for v in me.vertices:
+            for g in v.groups:
+                if g.group == vg_idx and g.weight > 0.1:
+                    pts.append(v.co.copy())
+                    mask[v.index] = 0.0
+                    break
+        if pts:
+            eye_clusters.append((pts, 0.42))
+
+    if not eye_clusters and eye_vert_indices:
+        pts = [me.vertices[vi].co.copy() for vi in eye_vert_indices]
+        if pts:
+            eye_clusters.append((pts, 0.07))
+
+    for pts, clearance in eye_clusters:
+        span = max(max(p[i] for p in pts) - min(p[i] for p in pts) for i in range(3))
+        if span <= 1e-5:
+            continue
+        kd = KDTree(len(pts))
+        for i, p in enumerate(pts):
+            kd.insert(p, i)
+        kd.balance()
+        radius = span * clearance
+        for v in me.vertices:
+            if mask[v.index] > 0.0 and kd.find(v.co)[2] <= radius:
+                mask[v.index] = 0.0
+
+    attr = me.attributes.get("SP_OutlineMask")
+    if attr is not None:
+        me.attributes.remove(attr)
+    attr = me.attributes.new(name="SP_OutlineMask", type="FLOAT", domain="POINT")
+    attr.data.foreach_set("value", mask)
+    masked_count = sum(1 for x in mask if x < 0.5)
+    print(f"[SP OUTLINES] Built Eye Outline Mask 'SP_OutlineMask' on '{face_mesh.name}' ({masked_count}/{n_verts} eye verts masked).")
 
 
 def setup_sp_outlines(context, arm=None):
@@ -312,26 +396,43 @@ def setup_sp_outlines(context, arm=None):
             continue
 
         is_face = "face" in mesh.name.lower()
-        out_mat_name = f"SP - Outlines - {mesh.name}"
-        out_mat = bpy.data.materials.get(out_mat_name)
-        if out_mat is None:
-            out_mat = outline_tpl.copy()
-            out_mat.name = out_mat_name
-            out_mat.use_fake_user = True
-            src_mat = cast_mats[0]
-            if src_mat.use_nodes and src_mat.node_tree:
-                src_tex = src_mat.node_tree.nodes.get("SP_BaseMap")
-                dst_tex = out_mat.node_tree.nodes.get("SP_BaseMap")
-                if src_tex and dst_tex and src_tex.image:
-                    dst_tex.image = src_tex.image
+        if is_face:
+            _create_sp_eye_outline_mask(mesh)
+
+        def _get_or_make_outline_mat(src_mat, suffix):
+            om_name = f"SP - Outlines - {suffix}"
+            om = bpy.data.materials.get(om_name)
+            if om is None:
+                om = outline_tpl.copy()
+                om.name = om_name
+                om.use_fake_user = True
+                if src_mat and src_mat.use_nodes and src_mat.node_tree:
+                    src_tex = src_mat.node_tree.nodes.get("SP_BaseMap")
+                    dst_tex = om.node_tree.nodes.get("SP_BaseMap")
+                    if src_tex and dst_tex and src_tex.image:
+                        dst_tex.image = src_tex.image
+            return om
+
+        out_mat = _get_or_make_outline_mat(cast_mats[0], mesh.name)
 
         if gn_outlines is not None:
             mod = mesh.modifiers.new(name="SP Outlines", type="NODES")
             mod.node_group = gn_outlines
-            _set_gn_input(mod, gn_outlines, "Outline Thickness", 0.0005 if is_face else 0.0010)
+            _set_gn_input(mod, gn_outlines, "Outline Thickness", 0.0005)
             _set_gn_input(mod, gn_outlines, "Outline Material", out_mat)
             for idx, ex_mat in enumerate(exclude_mats[:5], start=1):
                 _set_gn_input(mod, gn_outlines, f"Exclude Material {idx}", ex_mat)
+            # Map each unique casting material to its OWN outline material carrying its exact BaseMap alpha!
+            # Fixes black outline triangles showing through alpha-clipped burned dress holes / lace!
+            seen_cast = []
+            for cm in cast_mats:
+                if cm not in seen_cast:
+                    seen_cast.append(cm)
+            if len(seen_cast) > 1:
+                for idx, cm in enumerate(seen_cast[:5], start=1):
+                    slot_om = _get_or_make_outline_mat(cm, cm.name.replace("SP - ", ""))
+                    _set_gn_input(mod, gn_outlines, f"Source Material {idx}", cm)
+                    _set_gn_input(mod, gn_outlines, f"Outline Material {idx}", slot_om)
             mod.show_viewport = True
             mod.show_render = True
         else:
@@ -346,6 +447,21 @@ def setup_sp_outlines(context, arm=None):
         added += 1
 
     print(f"[SP OUTLINES] Added Geometry Nodes SP Outlines modifier to {added} mesh(es).")
+
+    # Hide alternate variant meshes (e.g. Munin Hair02 hatless variant, State01_* combat body) when primary mesh exists
+    # so they stay rigged and toggleable in the Outliner without clipping through hats or z-fighting on import!
+    scene_meshes = [o for o in context.scene.objects if o.type == "MESH"]
+    mesh_names_low = [o.name.lower() for o in scene_meshes]
+    has_hair01 = any("hair01" in n for n in mesh_names_low)
+    has_hat01 = any("hat01" in n for n in mesh_names_low)
+    has_body01 = any("body01" in n and "state01" not in n for n in mesh_names_low)
+    for o in scene_meshes:
+        low = o.name.lower()
+        if (has_hair01 and has_hat01 and "hair02" in low) or (has_body01 and "state01_" in low):
+            o.hide_viewport = True
+            o.hide_render = True
+            print(f"[SP VARIANTS] Auto-hid alternate variant mesh '{o.name}' (toggleable in Outliner).")
+
     return added
 
 

@@ -178,9 +178,20 @@ def _get_gn_outline_thickness(mod):
         for item in ng.interface.items_tree:
             if getattr(item, "item_type", "") == "SOCKET" and getattr(item, "in_out", "") == "INPUT" and item.name == "Outline Thickness":
                 ident = getattr(item, "identifier", "")
-                if ident and ident in mod:
+                if not ident:
+                    break
+                if hasattr(mod, "properties") and hasattr(mod.properties, "inputs"):
+                    sock = getattr(mod.properties.inputs, ident, None)
+                    if sock is not None and hasattr(sock, "value"):
+                        try:
+                            return float(sock.value)
+                        except Exception:
+                            pass
+                try:
                     return float(mod[ident])
-    return 0.0020
+                except Exception:
+                    pass
+    return 0.0005
 
 
 def _set_gn_outline_thickness(mod, value):
@@ -210,26 +221,21 @@ def _set_gn_outline_thickness(mod, value):
 
 
 def _get_outline_thickness(self):
-    for mesh in _iter_rig_meshes(self):
-        if "face" in mesh.name.lower():
-            continue
-        mod = mesh.modifiers.get("SP Outlines")
-        if mod:
-            return _get_gn_outline_thickness(mod)
+    """Display friendly 0.50..2.00 scale in UI (maps 1:1 to 0.0005..0.0020m in Geometry Nodes)."""
     for mesh in _iter_rig_meshes(self):
         mod = mesh.modifiers.get("SP Outlines")
         if mod:
-            return _get_gn_outline_thickness(mod)
-    return 0.0010
+            return _get_gn_outline_thickness(mod) * 1000.0
+    return 0.5
 
 
 def _set_outline_thickness(self, value):
-    v = max(0.0, float(value))
+    """Convert UI 0.50..2.00 scale to 0.0005..0.0020m on all SP Outlines modifiers."""
+    v = max(0.0, float(value)) * 0.001
     for mesh in _iter_rig_meshes(self):
         mod = mesh.modifiers.get("SP Outlines")
         if mod:
-            scale = 0.50 if "face" in mesh.name.lower() else 1.0
-            _set_gn_outline_thickness(mod, v * scale)
+            _set_gn_outline_thickness(mod, v)
             mesh.update_tag()
     _redraw_view3d()
 
@@ -435,10 +441,13 @@ def register():
     )
     bpy.types.Object.sp_outline_thickness = FloatProperty(
         name="Outline Thickness",
+        description="Outline thickness (0.5 = 0.0005m, 1.0 = 0.001m, 2.0 = 0.002m)",
         min=0.0,
-        soft_max=0.01,
-        precision=5,
-        step=0.01,
+        max=2.0,
+        soft_min=0.0,
+        soft_max=2.0,
+        precision=2,
+        step=5,
         get=_get_outline_thickness,
         set=_set_outline_thickness,
     )
