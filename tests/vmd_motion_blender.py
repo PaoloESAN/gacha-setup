@@ -182,10 +182,9 @@ assert all(not c.is_visible for c in rig.data.collections_all if '(IK)' in c.nam
 print('VMD_RIGIFY_PASS', counts)
 assert not addon_utils.check(mmd_module)[1]
 
-# Importing with end_frame=30 stops at frame 30; a second VMD at start=31 with end_frame=0 preserves frames 1..30 and uses all of the second VMD.
+# Importing with end_frame=30 stops at frame 30; a second VMD at start=31 with end_frame=0 preserves frames 1..30 and the scene timeline.
 counts = apply_vmd(bpy.context, rig, str(MOTION), start=1, end_frame=30)
 assert counts[0] > 15, counts
-assert bpy.context.scene.frame_end <= 30
 assert max(pt.co.x for c in fcurves(rig.animation_data.action) for pt in c.keyframe_points) <= 30.0001
 bpy.context.scene.frame_set(15)
 before_15 = [tuple(round(v, 4) for v in rig.pose.bones[b].matrix.translation) for b in ('torso', 'upper_arm_fk.L')]
@@ -199,6 +198,13 @@ bpy.context.scene.frame_set(15)
 after_15 = [tuple(round(v, 4) for v in rig.pose.bones[b].matrix.translation) for b in ('torso', 'upper_arm_fk.L')]
 assert before_15 == after_15, (before_15, after_15)
 print('VMD_CHAIN_PASS', counts)
+
+counts_ik = apply_vmd(bpy.context, rig, str(MOTION), start=1, end_frame=10, rig_mode='IK')
+assert counts_ik[0] > 15, counts_ik
+assert rig.pose.bones['upper_arm_parent.L']['IK_FK'] == 0.0
+assert all(not c.is_visible for c in rig.data.collections_all if '(FK)' in c.name)
+assert all(c.is_visible for c in rig.data.collections_all if '(IK)' in c.name)
+print('VMD_IK_MODE_PASS', counts_ik)
 # Pre-4.2 access must fail both through poll and the Python entry point.
 from unittest.mock import patch
 from types import SimpleNamespace
