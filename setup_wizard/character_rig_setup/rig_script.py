@@ -270,6 +270,18 @@ def rig_character(
     from setup_wizard.utils.genshin_arm_bind import align_genshin_arm_roots
     align_genshin_arm_roots(head_bone_arm_target)
 
+    bpy.ops.object.mode_set(mode="EDIT")
+    # Normalize newer Bone_EyeBoneA01/A02_L/R naming (e.g. Asmoday) to +EyeBone L/R A01/A02
+    for src_name, dst_name in (
+        ("Bone_EyeBoneA01_L", "+EyeBone L A01"),
+        ("Bone_EyeBoneA02_L", "+EyeBone L A02"),
+        ("Bone_EyeBoneA01_R", "+EyeBone R A01"),
+        ("Bone_EyeBoneA02_R", "+EyeBone R A02"),
+    ):
+        if src_name in temp_armature.edit_bones and dst_name not in temp_armature.edit_bones:
+            temp_armature.edit_bones[src_name].name = dst_name
+    bpy.ops.object.mode_set(mode="OBJECT")
+
     # Reuse import-time calibration instead of flattening the fitted sclera
     # pivots back to the iris height just before generating the rig.
     from setup_wizard.genshin_import_character_model import align_eye_bones
@@ -1658,8 +1670,10 @@ def rig_character(
     if target_rig and target_rig.animation_data:
         for oDrv in target_rig.animation_data.drivers:
             if "_drv" in oDrv.data_path and "rotation_euler" in oDrv.data_path:
-                oDrv.array_index = 0
-                oDrv.driver.expression = "-((1-sy)*pi)"
+                if ".R" in oDrv.data_path:
+                    oDrv.driver.expression = "-((1-sy)*pi)"
+                else:
+                    oDrv.driver.expression = "((1-sy)*pi)"
             for variable in oDrv.driver.variables:
                 for target in variable.targets:
                     if ".03" in oDrv.data_path and target.data_path[-7:] == "scale.y":
@@ -1700,7 +1714,8 @@ def rig_character(
                     for oDrv in target_rig.animation_data.drivers:
                         dp = oDrv.data_path
                         if "_drv" in dp and "rotation_euler" in dp and side in dp and any(g in dp for g in FINGER_DIGITS):
-                            oDrv.driver.expression = "((1-sy)*pi)"
+                            expr = oDrv.driver.expression.strip()
+                            oDrv.driver.expression = expr[1:] if expr.startswith("-") else f"-{expr}"
     except Exception as ex_finger_polarity:
         print(f"[RIG] finger polarity check notice: {ex_finger_polarity}")
 
