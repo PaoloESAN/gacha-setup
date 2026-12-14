@@ -114,7 +114,11 @@ def is_eye_specular(material):
         names.extend(n.node_tree.name for n in material.node_tree.nodes
                      if n.type == 'GROUP' and n.node_tree)
     compact = ''.join(c for c in ' '.join(names).lower() if c.isalnum())
-    return 'eyespecular' in compact
+    return (
+        'eyespecular' in compact
+        or 'spcorneashader' in compact
+        or 'speyetransshader' in compact
+    )
 
 
 def is_eye_shadow(material):
@@ -123,7 +127,7 @@ def is_eye_shadow(material):
         names.extend(n.node_tree.name for n in material.node_tree.nodes
                      if n.type == 'GROUP' and n.node_tree)
     compact = ''.join(c for c in ' '.join(names).lower() if c.isalnum())
-    return 'eyeshadow' in compact
+    return 'eyeshadow' in compact or 'lashshadow' in compact
 
 
 def is_kythera_character(owner):

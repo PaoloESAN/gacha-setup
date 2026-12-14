@@ -287,7 +287,7 @@ class SP_OT_ResetCharacterSettings(Operator):
             if out:
                 defaults = {
                     "Use Fresnel": 0.0,
-                    "Fresnel Strength": 0.0,
+                    "Fresnel Strength": 0.35,
                     "Rim Intensity": 0.0,
                     "Shadow Smoothness": 0.045,
                     "Specular Intensity": 1.0,
@@ -302,7 +302,7 @@ class SP_OT_ResetCharacterSettings(Operator):
                         sock.default_value = v
         context.scene.sp_lighting_preset = "0"
         context.scene.sp_enable_outlines = True
-        arm.sp_outline_thickness = 0.0010
+        arm.sp_outline_thickness = 0.5
         return {"FINISHED"}
 
 
@@ -371,17 +371,16 @@ def draw_sp_character_settings(layout, context):
         box_rim = layout.box()
         box_rim.label(text="Rim Light", icon="LIGHT_SUN")
         col_rim = box_rim.column(align=True)
-        _draw_sockets(col_rim, out, ("Rim Intensity",))
+        col_rim.prop(tree, "sp_rim_intensity", text="Rim Intensity", slider=True)
         if not is_lp_mode:
             _draw_sockets(col_rim, out, ("Rim Lit", "Rim Shadow"))
 
         box_fresnel = layout.box()
         box_fresnel.label(text="Fresnel", icon="SHADING_RENDERED")
-        use_fres_sock = out.inputs.get("Use Fresnel")
-        if use_fres_sock and not use_fres_sock.is_linked:
-            box_fresnel.prop(use_fres_sock, "default_value", text="Use Fresnel", slider=True)
-            if use_fres_sock.default_value > 0.5:
-                _draw_sockets(box_fresnel.column(align=True), out, ("Fresnel Strength",))
+        box_fresnel.prop(tree, "sp_use_fresnel", text="Use Fresnel")
+        if getattr(tree, "sp_use_fresnel", False):
+            col_fres = box_fresnel.column(align=True)
+            col_fres.prop(tree, "sp_fresnel_strength", text="Fresnel Strength", slider=True)
 
         box_ol = layout.box()
         box_ol.label(text="Outlines", icon="STROKE")
@@ -415,6 +414,47 @@ class SP_PT_CharacterSettings(Panel):
         if draw_character_settings_tabs(layout, context):
             return
         draw_sp_character_settings(layout, context)
+
+
+def _get_sp_socket_float(tree, name, default=0.0):
+    out = _get_gmp_output(tree)
+    sock = out.inputs.get(name) if out else None
+    if sock is not None and hasattr(sock, "default_value"):
+        return float(sock.default_value)
+    return float(default)
+
+
+def _set_sp_socket_float(tree, name, value):
+    out = _get_gmp_output(tree)
+    sock = out.inputs.get(name) if out else None
+    if sock is not None and not sock.is_linked and hasattr(sock, "default_value"):
+        sock.default_value = float(value)
+        tree.update_tag()
+        _redraw_view3d()
+
+
+def _get_sp_rim_intensity(self):
+    return _get_sp_socket_float(self, "Rim Intensity", 0.0)
+
+
+def _set_sp_rim_intensity(self, value):
+    _set_sp_socket_float(self, "Rim Intensity", value)
+
+
+def _get_sp_use_fresnel(self):
+    return _get_sp_socket_float(self, "Use Fresnel", 0.0) > 0.5
+
+
+def _set_sp_use_fresnel(self, value):
+    _set_sp_socket_float(self, "Use Fresnel", 1.0 if value else 0.0)
+
+
+def _get_sp_fresnel_strength(self):
+    return _get_sp_socket_float(self, "Fresnel Strength", 0.35)
+
+
+def _set_sp_fresnel_strength(self, value):
+    _set_sp_socket_float(self, "Fresnel Strength", value)
 
 
 def register():
@@ -451,6 +491,36 @@ def register():
         get=_get_outline_thickness,
         set=_set_outline_thickness,
     )
+    bpy.types.ShaderNodeTree.sp_rim_intensity = FloatProperty(
+        name="Rim Intensity",
+        description="Rim light intensity",
+        min=0.0,
+        max=2.0,
+        soft_min=0.0,
+        soft_max=1.5,
+        precision=2,
+        step=5,
+        get=_get_sp_rim_intensity,
+        set=_set_sp_rim_intensity,
+    )
+    bpy.types.ShaderNodeTree.sp_use_fresnel = BoolProperty(
+        name="Use Fresnel",
+        description="Enable Fresnel silhouette glow",
+        get=_get_sp_use_fresnel,
+        set=_set_sp_use_fresnel,
+    )
+    bpy.types.ShaderNodeTree.sp_fresnel_strength = FloatProperty(
+        name="Fresnel Strength",
+        description="Fresnel silhouette glow strength",
+        min=0.0,
+        max=2.0,
+        soft_min=0.0,
+        soft_max=1.5,
+        precision=2,
+        step=5,
+        get=_get_sp_fresnel_strength,
+        set=_set_sp_fresnel_strength,
+    )
 
 
 def unregister():
@@ -459,3 +529,6 @@ def unregister():
             delattr(bpy.types.Scene, attr)
     if hasattr(bpy.types.Object, "sp_outline_thickness"):
         delattr(bpy.types.Object, "sp_outline_thickness")
+    for attr in ("sp_rim_intensity", "sp_use_fresnel", "sp_fresnel_strength"):
+        if hasattr(bpy.types.ShaderNodeTree, attr):
+            delattr(bpy.types.ShaderNodeTree, attr)
