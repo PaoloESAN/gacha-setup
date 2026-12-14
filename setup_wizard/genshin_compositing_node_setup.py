@@ -261,10 +261,14 @@ class HYV_OT_CustomCompositeNodeSetup(Operator, ImportHelper, CustomOperatorProp
         self.logs += f'Created {node_type} node tree\n'
 
     def connect_starting_nodes(self, scene):
-        render_layers_node = find_builtin_node(get_node_tree(scene), 'CompositorNodeRLayers')
+        tree = get_node_tree(scene)
+        render_layers_node = find_builtin_node(tree, 'CompositorNodeRLayers')
+        if not render_layers_node:
+            render_layers_node = tree.nodes.new(type='CompositorNodeRLayers')
+            render_layers_node.name = NAME_OF_COMPOSITOR_INPUT_NODE
         render_layers_output = render_layers_node.outputs.get(NAME_OF_IMAGE_IO)
 
-        composite_wrapper_node = get_node_tree(scene).nodes.get(NAME_OF_COMPOSITE_NODE)
+        composite_wrapper_node = tree.nodes.get(NAME_OF_COMPOSITE_NODE)
         composite_wrapper_node_input = composite_wrapper_node.inputs.get(NAME_OF_IMAGE_IO)
         composite_wrapper_node_output = None
 
@@ -273,11 +277,26 @@ class HYV_OT_CustomCompositeNodeSetup(Operator, ImportHelper, CustomOperatorProp
             if composite_wrapper_node_output:
                 break
 
-        composite_node = find_builtin_node(get_node_tree(scene), get_output_node_type())
+        composite_node = find_builtin_node(tree, get_output_node_type())
+        if not composite_node:
+            if hasattr(tree, 'interface') and not any(
+                s.item_type == 'SOCKET' and s.in_out == 'OUTPUT' and s.name == NAME_OF_IMAGE_IO
+                for s in tree.interface.items_tree
+            ):
+                tree.interface.new_socket(name=NAME_OF_IMAGE_IO, in_out='OUTPUT', socket_type='NodeSocketColor')
+            composite_node = tree.nodes.new(type=get_output_node_type())
+            composite_node.name = get_output_node_name()
         composite_node_input = composite_node.inputs.get(NAME_OF_IMAGE_IO) or next(
             (s for s in composite_node.inputs if s.type == 'RGBA'), None)
+        if not composite_node_input and hasattr(tree, 'interface'):
+            tree.interface.new_socket(name=NAME_OF_IMAGE_IO, in_out='OUTPUT', socket_type='NodeSocketColor')
+            composite_node_input = composite_node.inputs.get(NAME_OF_IMAGE_IO) or next(
+                (s for s in composite_node.inputs if s.type == 'RGBA'), None)
 
-        viewer_node = find_builtin_node(get_node_tree(scene), NAME_OF_VIEWER_NODE_TYPE)
+        viewer_node = find_builtin_node(tree, NAME_OF_VIEWER_NODE_TYPE)
+        if not viewer_node:
+            viewer_node = tree.nodes.new(type=NAME_OF_VIEWER_NODE_TYPE)
+            viewer_node.name = NAME_OF_VIEWER_NODE
         viewer_node_input = viewer_node.inputs.get(NAME_OF_IMAGE_IO)
 
         def depends_on_wrapper(node, visited=None):
