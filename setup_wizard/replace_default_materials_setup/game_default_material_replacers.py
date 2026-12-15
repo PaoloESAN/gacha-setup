@@ -1201,10 +1201,15 @@ class GenshinImpactDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                 if new_material.use_nodes and new_material.node_tree:
                     for node in new_material.node_tree.nodes:
                         if node.type == 'GROUP':
-                            for sock_name, val in (("Use Alpha", 1.0), ("0 = Emission, 1 = Transparency", 1.0)):
+                            for sock_name, val in (
+                                ("Use Alpha", 1.0),
+                                ("0 = Emission, 1 = Transparency", 1.0),
+                                ("Toggle Alpha", True),
+                                ("Emit / Transparency", 1.0),
+                            ):
                                 sock = node.inputs.get(sock_name)
                                 if sock is not None:
-                                    sock.default_value = val
+                                    sock.default_value = bool(val) if sock.type == 'BOOLEAN' else val
                 material_name = new_material.name
         elif mesh_body_part_name and 'Others' in mesh_body_part_name:  # NPCs, Frem Penguins
             new_material = self.create_body_material(self.material_names, f'{self.material_names.MATERIAL_PREFIX}{mesh_body_part_name}')

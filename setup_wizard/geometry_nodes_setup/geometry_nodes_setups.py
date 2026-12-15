@@ -1158,11 +1158,17 @@ class V4_GenshinImpactGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
         VFX_SHADER_INPUT_NAME = self.shader_node_names.VFX_SHADER_INPUT
 
         vfx_shader_node = material.node_tree.nodes.get(VFX_SHADER_NODE_NAME)
+        if not vfx_shader_node:
+            return
+        star_cloak_input = vfx_shader_node.inputs.get(self.shader_node_names.STAR_CLOAK_TYPE)
+        if not star_cloak_input:
+            return
         for starcloak_type in starcloak_types:
-            if vfx_shader_node.inputs.get(self.shader_node_names.STAR_CLOAK_TYPE).default_value == starcloak_type.value:
+            if star_cloak_input.default_value == starcloak_type.value:
                 self.__connect_main_shader_to_vfx_shader(material, MAIN_SHADER_NODE_NAME, MAIN_SHADER_OUTPUT_NAME, VFX_SHADER_NODE_NAME, VFX_SHADER_INPUT_NAME)
                 vfx_main_shader = material.node_tree.nodes.get(MAIN_SHADER_NODE_NAME)
-                vfx_main_shader.mute = False
+                if vfx_main_shader:
+                    vfx_main_shader.mute = False
 
     def __connect_main_shader_to_vfx_shader(self, 
                                             material, 
@@ -1171,12 +1177,48 @@ class V4_GenshinImpactGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
                                             vfx_shader_node_name, 
                                             vfx_shader_input_name
                                             ):
-        main_shader_node = material.node_tree.nodes.get(main_shader_node_name)
-        vfx_shader_node = material.node_tree.nodes.get(vfx_shader_node_name)
+        nt = material.node_tree
+        main_shader_node = nt.nodes.get(main_shader_node_name)
+        vfx_shader_node = nt.nodes.get(vfx_shader_node_name)
+        if not vfx_shader_node:
+            return
 
-        output = main_shader_node.outputs.get(main_shader_output_name)
+        if not main_shader_node:
+            body_mat = bpy.data.materials.get(self.material_names.BODY)
+            body_template = body_mat.node_tree.nodes.get(self.shader_node_names.BODY_SHADER) if body_mat and body_mat.node_tree else None
+            body_ng = getattr(body_template, 'node_tree', None) or bpy.data.node_groups.get('HoYoverse - GI Body')
+            if not body_ng:
+                return
+            main_shader_node = nt.nodes.new('ShaderNodeGroup')
+            main_shader_node.name = main_shader_node_name
+            main_shader_node.node_tree = body_ng
+            main_shader_node.location = (vfx_shader_node.location.x - 350, vfx_shader_node.location.y - 250)
+
+            gp = nt.nodes.get('Global Properties')
+            if gp:
+                for out_s in gp.outputs:
+                    if out_s.name in main_shader_node.inputs:
+                        nt.links.new(out_s, main_shader_node.inputs[out_s.name])
+                    elif out_s.name == 'Sharp Lit Colour' and 'Sharp Light Colour' in main_shader_node.inputs:
+                        nt.links.new(out_s, main_shader_node.inputs['Sharp Light Colour'])
+                    elif out_s.name == 'Soft Lit Colour' and 'Soft Light Colour' in main_shader_node.inputs:
+                        nt.links.new(out_s, main_shader_node.inputs['Soft Light Colour'])
+
+            uv_lerp = nt.nodes.get('UV Lerp')
+            if uv_lerp and 'UV' in main_shader_node.inputs:
+                nt.links.new(uv_lerp.outputs[0], main_shader_node.inputs['UV'])
+
+            diffuse = nt.nodes.get('Glass_Diffuse') or nt.nodes.get('Main_Diffuse')
+            if diffuse:
+                if 'Diffuse Color' in main_shader_node.inputs:
+                    nt.links.new(diffuse.outputs['Color'], main_shader_node.inputs['Diffuse Color'])
+                if 'Diffuse Alpha' in main_shader_node.inputs:
+                    nt.links.new(diffuse.outputs['Alpha'], main_shader_node.inputs['Diffuse Alpha'])
+
+        output = main_shader_node.outputs.get(main_shader_output_name) or (main_shader_node.outputs[0] if main_shader_node.outputs else None)
         input = vfx_shader_node.inputs.get(vfx_shader_input_name)
-        material.node_tree.links.new(output, input)
+        if output and input:
+            nt.links.new(output, input)
 
 def configure_hsr_hair_transparency():
     """
