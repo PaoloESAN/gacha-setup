@@ -1419,7 +1419,7 @@ def register(bl_info):
     # update. If a pattern file is not found in new update, no action is taken
     # NOTE: This does NOT delete anything proactively, rather only defines what
     # is allowed to be overwritten during an update execution.
-    updater.overwrite_patterns = ["*.png", "*.jpg", "*.blend", "*.json", "README.md", "LICENSE*"]
+    updater.overwrite_patterns = ["*.png", "*.jpg", "*.blend", "*.json", "*.zip", "*.fbx", "*.txt", "*.md", "LICENSE*"]
 
     # Patterns for files to actively remove prior to running update.
     # Useful if wanting to remove old code due to changes in filenames
