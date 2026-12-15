@@ -9,6 +9,7 @@ Adding a new character-specific setup:
 from setup_wizard.character_custom_setups.profiles import (  # noqa: F401
     genshin_danica,
     genshin_durin,
+    genshin_ennaios,
     genshin_linnea,
     genshin_mitya,
     genshin_nicole,
