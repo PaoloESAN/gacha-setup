@@ -920,7 +920,7 @@ class GenshinImpactDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                 elif material_name.endswith('Hand_Eff_Mat'):  # Asmoday
                     mesh_body_part_name = 'StarCloak'
                 elif material_name.endswith('Eye_Eff_Mat'):  # Asmoday eye effect overlay
-                    mesh_body_part_name = 'Eye_Eff'
+                    mesh_body_part_name = 'New Pupil'
                 elif material_name.endswith('Star_Mat'):  # Asmoday eye star overlay
                     mesh_body_part_name = 'EyeStar'
 

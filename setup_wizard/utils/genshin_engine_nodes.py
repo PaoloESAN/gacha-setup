@@ -83,7 +83,12 @@ def _configure_eye_depth(materials):
             mix = eye_depth_tree.nodes['Mix']
             strength = eye_depth_tree.nodes['Math.001']
             eye_depth_tree.links.new(group_input.outputs['Intensity'], strength.inputs[1])
-            eye_depth_tree.links.new(_socket(mix.outputs, 'Result_Color'), native_depth.inputs['Shader'])
+            if bpy.app.version >= (4, 2, 0):
+                # EEVEE Next (Goo 4.2+) evaluates ShaderToRGB inside Goo Eye Depth to black;
+                # pass the shader directly into SetDepth instead.
+                eye_depth_tree.links.new(group_input.outputs['Shader'], native_depth.inputs['Shader'])
+            else:
+                eye_depth_tree.links.new(_socket(mix.outputs, 'Result_Color'), native_depth.inputs['Shader'])
             eye_depth_tree['_gacha_goo_eye_intensity_v2'] = True
         return eye_depth_tree
 
@@ -117,7 +122,19 @@ def _configure_eye_depth(materials):
             link = links[0]
         else:
             link = output.inputs['Surface'].links[0]
-        source_socket, target_socket = link.from_socket, link.to_socket
+        orig_source_socket = link.from_socket
+        source_socket, target_socket = orig_source_socket, link.to_socket
+        if 'highlight' not in name and bpy.app.version >= (4, 2, 0):
+            pup_group = next(
+                (n for n in tree.nodes if n.type == 'GROUP' and n.node_tree and 'pupil' in n.node_tree.name.lower()),
+                None,
+            )
+            if pup_group and pup_group.outputs:
+                em = tree.nodes.get('Goo Pupil Emission') or tree.nodes.new('ShaderNodeEmission')
+                em.name = 'Goo Pupil Emission'
+                em.inputs['Strength'].default_value = 1.0
+                tree.links.new(pup_group.outputs[0], em.inputs['Color'])
+                source_socket = em.outputs['Emission']
         depth = tree.nodes.new('ShaderNodeGroup')
         depth.node_tree = eye_depth()
         depth.name = 'Goo Eye Set Depth'
@@ -130,7 +147,7 @@ def _configure_eye_depth(materials):
         tree['gacha_goo_links'] = json.dumps({
             'native': [signature(source_socket, depth.inputs['Shader']),
                        signature(depth.outputs['Shader'], target_socket)],
-            'portable': [signature(source_socket, target_socket)],
+            'portable': [signature(orig_source_socket, target_socket)],
         })
 
 
