@@ -287,8 +287,10 @@ class SP_OT_ResetCharacterSettings(Operator):
             if out:
                 defaults = {
                     "Use Fresnel": 0.0,
+                    "Fresnel Color": (1.0, 1.0, 1.0, 1.0),
                     "Fresnel Strength": 0.35,
                     "Rim Intensity": 0.0,
+                    "Rim Color": (1.0, 1.0, 1.0, 1.0),
                     "Shadow Smoothness": 0.045,
                     "Specular Intensity": 1.0,
                     "Saturation": 1.05,
@@ -371,6 +373,7 @@ def draw_sp_character_settings(layout, context):
         box_rim = layout.box()
         box_rim.label(text="Rim Light", icon="LIGHT_SUN")
         col_rim = box_rim.column(align=True)
+        _draw_sockets(col_rim, out, ("Rim Color",))
         col_rim.prop(tree, "sp_rim_intensity", text="Rim Intensity", slider=True)
         if not is_lp_mode:
             _draw_sockets(col_rim, out, ("Rim Lit", "Rim Shadow"))
@@ -380,6 +383,7 @@ def draw_sp_character_settings(layout, context):
         box_fresnel.prop(tree, "sp_use_fresnel", text="Use Fresnel")
         if getattr(tree, "sp_use_fresnel", False):
             col_fres = box_fresnel.column(align=True)
+            _draw_sockets(col_fres, out, ("Fresnel Color",))
             col_fres.prop(tree, "sp_fresnel_strength", text="Fresnel Strength", slider=True)
 
         box_ol = layout.box()
