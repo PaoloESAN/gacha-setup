@@ -75,6 +75,12 @@ description: Agradecimientos, colaboradores y créditos de recursos.
 - **stalomeow** — HNA Shader
 - **[Llama](https://github.com/OctavoPE)** — Rig · [GitHub](https://github.com/OctavoPE) · [X](https://x.com/Llama3D)
 
+### Silver Palace (SP)
+
+- **Zutomi** — Shader
+- **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)** — Detalles del shader · [X](https://x.com/Gladius_Tyrfing)
+- **[Llama](https://github.com/OctavoPE)** — Rig · [GitHub](https://github.com/OctavoPE) · [X](https://x.com/Llama3D)
+
 ### Otros
 
 - **[Llama](https://github.com/OctavoPE)** · [GitHub](https://github.com/OctavoPE) · [X](https://x.com/Llama3D)

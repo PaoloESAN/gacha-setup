@@ -27,6 +27,10 @@ import lightDir2Img from '../../../assets/content/overview/light-dir2.png';
 
 # Ajustes del Personaje (Character Settings)
 
+:::note
+No se pueden poner keyframes directamente en los controles de este panel. Para animarlos, abre los materiales en el **Shader Editor** y agrega los keyframes en **Global Properties** o directamente en las entradas del nodo de shader correspondiente.
+:::
+
 El panel **Character Settings** se encuentra en la pestaña **Item** de la barra lateral del 3D Viewport (panel `N`) cuando seleccionas la armadura o una malla del personaje. En la parte superior muestra el nombre del personaje activo y permite alternar entre las pestañas **Character** y **Rig Layers**. La pestaña **Character** te permite ajustar en tiempo real la iluminación del shader, Lights+, los contornos anime, sombras y físicas sin tener que abrir árboles de nodos.
 
 <Image src={characterSettingsImg} alt="Panel Character Settings en la pestaña Item" loading="eager" />

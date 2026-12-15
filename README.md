@@ -23,7 +23,7 @@
 * **Honkai Impact 3rd (HI3)**
 * **Honkai: Nexus Anima (HNA)**
 * **Miliastra Wonderland**
-* **Silver Palace** *(Soon)*
+* **Silver Palace**
 
 ---
 
