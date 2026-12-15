@@ -129,6 +129,7 @@ def is_image_missing_or_invalid(img):
 def _reload_image(img, filepath=None, log_errors=False):
     """Reload a FILE/SEQUENCE image, resetting stale UV_TEST/generated state first."""
     orig_source = getattr(img, 'source', 'FILE')
+    orig_filepath = getattr(img, 'filepath', '')
     alpha_mode = getattr(img, 'alpha_mode', None)
     colorspace = getattr(getattr(img, 'colorspace_settings', None), 'name', '')
     if orig_source in ('FILE', 'SEQUENCE') and getattr(img, 'type', 'IMAGE') != 'IMAGE':
@@ -144,8 +145,9 @@ def _reload_image(img, filepath=None, log_errors=False):
                 img.colorspace_settings.name = colorspace
             except Exception:
                 pass
-    if filepath is not None:
-        img.filepath = filepath
+    target_filepath = orig_filepath if filepath is None else filepath
+    if target_filepath:
+        img.filepath = target_filepath
     try:
         img.reload()
     except Exception as ex:
