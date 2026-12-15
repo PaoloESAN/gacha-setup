@@ -31,9 +31,50 @@ def _apply_local_y_twist_constraint(pose_bone, rig, target_name, constraint_name
     constraint.influence = influence
 
 
-def setup_forearm_twist_chain(rig, side_specs, constraint_prefix='Wrist Twist'):
+def _apply_swing_twist_y_driver(pose_bone, rig, target_name, influence=1.0, legacy_constraint_names=()):
+    """Drive pose_bone local Y rotation via quaternion SWING_TWIST_Y from target_name.
+
+    Uses a native SUM driver + GENERATOR modifier (no Python expression) so it has
+    zero Euler gimbal flip up to +-180 deg even under combined X/Z wrist bends and
+    works when Blender opens files with Python scripts disabled.
+    """
+    for cname in legacy_constraint_names:
+        old_c = pose_bone.constraints.get(cname)
+        if old_c is not None:
+            pose_bone.constraints.remove(old_c)
+
+    pose_bone.rotation_mode = 'XYZ'
+    pose_bone.rotation_euler = (0.0, 0.0, 0.0)
+    try:
+        pose_bone.driver_remove('rotation_euler', 1)
+    except Exception:
+        pass
+
+    fc = pose_bone.driver_add('rotation_euler', 1)
+    drv = fc.driver
+    drv.type = 'SUM'
+    var = drv.variables.new()
+    var.name = 'twist_y'
+    var.type = 'TRANSFORMS'
+    tgt = var.targets[0]
+    tgt.id = rig
+    tgt.bone_target = target_name
+    tgt.transform_type = 'ROT_Y'
+    tgt.rotation_mode = 'SWING_TWIST_Y'
+    tgt.transform_space = 'LOCAL_SPACE'
+
+    for m in list(fc.modifiers):
+        fc.modifiers.remove(m)
+    if abs(influence - 1.0) > 1e-6:
+        mod = fc.modifiers.new('GENERATOR')
+        mod.mode = 'POLYNOMIAL'
+        mod.poly_order = 1
+        mod.coefficients = (0.0, float(influence))
+
+
+def setup_forearm_twist_chain(rig, side_specs, constraint_prefix='Wrist Twist', use_org_parent=False):
     """Align forearm/wrist twist bone +Y axes along the forearm, reparent under DEF/ORG-forearm,
-    and copy local Y twist from ORG-hand.{side} with progressive influence.
+    and drive local Y via SWING_TWIST_Y from ORG-hand.{side} with progressive influence.
 
     `side_specs`: callable(side: 'L'|'R') -> iterable of (candidate_bone_names, influence).
     """
@@ -56,7 +97,10 @@ def setup_forearm_twist_chain(rig, side_specs, constraint_prefix='Wrist Twist'):
     bpy.ops.object.mode_set(mode='EDIT')
     eb = rig.data.edit_bones
     for side in ('L', 'R'):
-        ref_eb = eb.get(f'DEF-forearm.{side}') or eb.get(f'ORG-forearm.{side}')
+        if use_org_parent:
+            ref_eb = eb.get(f'ORG-forearm.{side}') or eb.get(f'DEF-forearm.{side}')
+        else:
+            ref_eb = eb.get(f'DEF-forearm.{side}') or eb.get(f'ORG-forearm.{side}')
         if ref_eb is None or ref_eb.length <= 1e-6:
             continue
         forearm_dir = (ref_eb.tail - ref_eb.head).normalized()
@@ -83,7 +127,13 @@ def setup_forearm_twist_chain(rig, side_specs, constraint_prefix='Wrist Twist'):
             if pb is None:
                 continue
             cname = f'{constraint_prefix} {idx}' if len(items) > 1 else constraint_prefix
-            _apply_local_y_twist_constraint(pb, rig, hand.name, cname, influence)
+            _apply_swing_twist_y_driver(
+                pb,
+                rig,
+                hand.name,
+                influence=influence,
+                legacy_constraint_names=(cname, constraint_prefix),
+            )
             configured += 1
 
     try:
@@ -96,6 +146,19 @@ def setup_forearm_twist_chain(rig, side_specs, constraint_prefix='Wrist Twist'):
         pass
 
     return configured
+
+
+def setup_sp_wrist_twist(rig):
+    """Connect Silver Palace wrist_correctiveRoot and lowerarm_twist_01 to ORG-hand SWING_TWIST_Y."""
+    return setup_forearm_twist_chain(
+        rig,
+        lambda side: (
+            ((f'wrist_correctiveRoot_{side.lower()}', f'wrist_correctiveRoot.{side}', f'wrist_correctiveRoot_{side}'), 1.0),
+            ((f'lowerarm_twist_01_{side.lower()}', f'lowerarm_twist_01.{side}', f'lowerarm_twist_01_{side}'), 0.5),
+        ),
+        constraint_prefix='Silver Palace Wrist Twist',
+        use_org_parent=True,
+    )
 
 
 def setup_nte_wrist_twist(rig):
