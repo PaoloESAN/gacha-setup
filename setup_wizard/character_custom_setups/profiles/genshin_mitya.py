@@ -26,8 +26,8 @@ from setup_wizard.domain.game_types import GameType
 MITYA_PROFILE_ID = "genshin_mitya"
 
 _FACE_EYE_ISLAND_POLY_COUNT = 357
-_UV_DU = 0.2345
-_UV_DV = -0.3233
+_UV_DU = 0.2315
+_UV_DV = -0.3263
 
 
 def _collect_mitya_meshes(ctx: CharacterSetupContext) -> List[object]:
@@ -65,7 +65,7 @@ def fix_mitya_face_uvs(meshes: List[object]) -> int:
         if not obj or obj.type != "MESH" or not obj.data:
             continue
         name_low = obj.name.lower()
-        if not (name_low == "face" or name_low.startswith("face.")):
+        if not (name_low == "face" or name_low.startswith(("face.", "face_eye"))):
             continue
         me = obj.data
         uv0 = me.uv_layers.get("UV0")

@@ -578,6 +578,94 @@ class MaterialDataApplier(ABC):
         hex_color = "#{:02X}{:02X}{:02X}".format(to_byte(r), to_byte(g), to_byte(b))
         return hex_color
 
+    def apply_highlight_color_from_pupil_json(self):
+        """Apply _HighlightColor and _PackedHighlightRampTex from Pupil JSON to Highlight Multiply nodes."""
+        if not self.material or 'pupil' not in self.material.name.lower():
+            return
+        hc = self.get_value_in_json_parser(self.material_data_parser, '_HighlightColor')
+        if isinstance(hc, dict) and all(k in hc for k in ('r', 'g', 'b')):
+            center_color = (float(hc['r']), float(hc['g']), float(hc['b']), float(hc.get('a', 1.0)))
+        elif isinstance(hc, (list, tuple)) and len(hc) >= 3:
+            center_color = (float(hc[0]), float(hc[1]), float(hc[2]), float(hc[3]) if len(hc) >= 4 else 1.0)
+        else:
+            center_color = None
+
+        edge_color = self._sample_highlight_ramp_edge_color() or center_color
+        if center_color is None and edge_color is None:
+            return
+
+        for mat in bpy.data.materials:
+            if not mat.name.lower().endswith('highlight') or not mat.use_nodes or not mat.node_tree:
+                continue
+            for node in mat.node_tree.nodes:
+                if node.type == 'MIX' and getattr(node, 'data_type', None) == 'RGBA' and getattr(node, 'blend_type', None) == 'MULTIPLY':
+                    target_color = edge_color if node.name == 'Mix.001' else (center_color or edge_color)
+                    if target_color is None:
+                        continue
+                    for inp in node.inputs:
+                        if inp.name == 'B' and inp.type == 'RGBA' and not inp.is_linked:
+                            inp.default_value = target_color
+
+    def _sample_highlight_ramp_edge_color(self):
+        """Return the most saturated color from the top row of _PackedHighlightRampTex in linear RGB."""
+        use_ramp = self.get_value_in_json_parser(self.material_data_parser, '_UseHighlightRamp')
+        if not use_ramp:
+            return None
+        ramp_tex = self.get_value_in_json_parser(self.material_data_parser, '_PackedHighlightRampTex')
+        if isinstance(ramp_tex, dict):
+            tex_name = (ramp_tex.get('m_Texture') or {}).get('Name', '')
+        elif isinstance(ramp_tex, str):
+            tex_name = ramp_tex
+        else:
+            tex_name = ''
+        if not tex_name:
+            return None
+
+        img = next(
+            (i for i in bpy.data.images if i.name.rsplit('.', 1)[0].lower() == tex_name.lower()),
+            None,
+        )
+        loaded_temp = False
+        if img is None:
+            import os
+            from setup_wizard.import_order import get_active_character_directory
+            char_dir = get_active_character_directory()
+            if char_dir and os.path.isdir(char_dir):
+                for root, _, files in os.walk(char_dir):
+                    for fn in files:
+                        if fn.rsplit('.', 1)[0].lower() == tex_name.lower() and fn.lower().endswith(('.png', '.tga', '.dds')):
+                            img = bpy.data.images.load(os.path.join(root, fn))
+                            loaded_temp = True
+                            break
+                    if img is not None:
+                        break
+        if img is None or not img.size[0] or not img.size[1]:
+            return None
+
+        try:
+            w, h = img.size[0], img.size[1]
+            px = img.pixels[:]
+            y = max(0, h - 2)
+            best_sat = 0.05
+            best_rgb = None
+            for x in range(w):
+                idx = (y * w + x) * 4
+                r, g, b = px[idx], px[idx + 1], px[idx + 2]
+                sat = max(r, g, b) - min(r, g, b)
+                if sat > best_sat:
+                    best_sat = sat
+                    best_rgb = (r, g, b)
+            if best_rgb is None:
+                return None
+
+            def srgb_to_lin(c):
+                return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+            return (srgb_to_lin(best_rgb[0]), srgb_to_lin(best_rgb[1]), srgb_to_lin(best_rgb[2]), 1.0)
+        finally:
+            if loaded_temp:
+                bpy.data.images.remove(img)
+
 
 class V1_MaterialDataApplier(MaterialDataApplier):
     local_material_mapping = {
@@ -703,6 +791,7 @@ class V2_MaterialDataApplier(MaterialDataApplier):
         super().__init__(material_data_parser, outline_material_group, self.outlines_node_tree_node_name)
 
     def set_up_mesh_material_data(self):
+        self.apply_highlight_color_from_pupil_json()
         base_material_shader_node_tree_inputs = self.material.node_tree.nodes[self.shader_node_tree_node_name].inputs
         outline_material_shader_node_tree_inputs = self.outline_material.node_tree.nodes[self.shader_node_tree_node_name].inputs
 
@@ -743,6 +832,8 @@ class V2_MaterialDataApplier(MaterialDataApplier):
             return
 
         _MainTexAlphaUse_value = int(_MainTexAlphaUse_value_raw)
+        if self.material and any(k in self.material.name.lower() for k in ('eye_eff', 'eyestar')) and _MainTexAlphaUse_value == 2:
+            _MainTexAlphaUse_value = 1
         equipment_opaque = False
         if self.material and self.material.get('_genshin_equipment'):
             mode = self.get_value_in_json_parser(self.material_data_parser, '_Mode')
@@ -875,6 +966,7 @@ class V3_MaterialDataApplier(V2_MaterialDataApplier):
             self.body_shader_node_tree_node_name
 
     def set_up_mesh_material_data(self):
+        self.apply_highlight_color_from_pupil_json()
         base_material_shader_node_tree_inputs = self.material.node_tree.nodes[self.shader_node_tree_node_name].inputs
         outline_material_shader_node_tree_inputs = self.outline_material.node_tree.nodes[self.outlines_node_tree_node_name].inputs
 
@@ -1050,6 +1142,7 @@ class V4_MaterialDataApplier(V3_MaterialDataApplier):
             toggle_eye_lit = inputs_node.inputs.get('Toggle Eye Lit')
             if toggle_eye_lit:
                 toggle_eye_lit.default_value = True
+            self.apply_highlight_color_from_pupil_json()
 
         # Disable Toggle Normal Map if there is no Normal Map texture
         if not self.has_normal_map(self.material_data_parser):
@@ -1443,6 +1536,9 @@ class V1_HoYoToonMaterialDataApplier(V3_MaterialDataApplier):
         if self.material.name.endswith('Face') and self.is_not_using_eye_stencil():
             use_eye_stencil_input = inputs_node.inputs.get(self.shader_node_input_names.TOGGLE_STENCIL)
             self.set_use_eye_stencil(use_eye_stencil_input, False)
+
+        if 'Pupil' in self.material.name:
+            self.apply_highlight_color_from_pupil_json()
 
         # Disable Toggle Normal Map if there is no Normal Map texture and the material data is incorrect
         if not self.has_normal_map(self.material_data_parser):

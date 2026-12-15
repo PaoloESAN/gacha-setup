@@ -43,6 +43,8 @@ class MaterialDefaultValueSetterFactory:
             return HonkaiImpact3rdMaterialDefaultValueSetter()
         elif game_type == GameType.HONKAI_NEXUS_ANIMA.name:
             return HonkaiNexusAnimaMaterialDefaultValueSetter()
+        elif game_type == GameType.SILVER_PALACE.name:
+            return SilverPalaceMaterialDefaultValueSetter()
         else:
             raise Exception(f'Unknown {GameType}: {game_type}')
 
@@ -311,6 +313,14 @@ class NevernessToEvernessMaterialDefaultValueSetter(MaterialDefaultValueSetter):
 
 
 class WutheringWavesMaterialDefaultValueSetter(MaterialDefaultValueSetter):
+    def __init__(self) -> None:
+        return
+
+    def set_default_values(self):
+        return
+
+
+class SilverPalaceMaterialDefaultValueSetter(MaterialDefaultValueSetter):
     def __init__(self) -> None:
         return
 

@@ -149,11 +149,13 @@ def import_morphs(context, rig, motion, start, action_name):
     return imported
 
 
-def apply_vmd(context, rig, filepath, scale=.08, start=1, facial=True, face_only=False):
+def apply_vmd(context, rig, filepath, scale=.08, start=1, facial=True, face_only=False, end_frame=0, rig_mode='FK'):
     if bpy.app.version < (4, 2, 0):
         raise RuntimeError('VMD Motion requires Blender 4.2 or newer.')
+    if end_frame and end_frame < start:
+        raise ValueError('End Frame must be 0 or >= Start Frame.')
     with temporary_addon('mmd_tools'):
-        return _apply_vmd(context, rig, filepath, scale, start, facial, face_only)
+        return _apply_vmd(context, rig, filepath, scale, start, facial, face_only, end_frame, rig_mode)
 
 
 def merge_groove(rig, importer, torso, start, frames):
@@ -225,7 +227,264 @@ def merge_groove(rig, importer, torso, start, frames):
             bpy.data.actions.remove(temporary)
 
 
-def _apply_vmd(context, rig, filepath, scale, start, facial, face_only=False):
+def _slot_curves(action, slot):
+    if not action:
+        return []
+    if getattr(action, 'is_action_layered', False):
+        return [curve for layer in action.layers for strip in layer.strips
+                for bag in strip.channelbags if slot and bag.slot_handle == slot.handle
+                for curve in bag.fcurves]
+    return list(action.fcurves)
+
+
+def _ensure_fcurve(data, data_path, array_index, existing):
+    key = (data_path, array_index)
+    if key in existing:
+        return existing[key]
+    action = data.action
+    if getattr(action, 'is_action_layered', False):
+        slot = data.action_slot
+        layer = action.layers[0] if action.layers else action.layers.new('Layer')
+        strip = layer.strips[0] if layer.strips else layer.strips.new(type='KEYFRAME')
+        bag = strip.channelbag(slot, ensure=True)
+        curve = bag.fcurves.new(data_path, index=array_index)
+    else:
+        curve = action.fcurves.new(data_path, index=array_index)
+    existing[key] = curve
+    return curve
+
+
+def _snapshot_points(curve, predicate):
+    return [
+        (p.co.x, p.co.y, p.handle_left.x, p.handle_left.y,
+         p.handle_right.x, p.handle_right.y,
+         p.handle_left_type, p.handle_right_type, p.interpolation)
+        for p in curve.keyframe_points if predicate(p)
+    ]
+
+
+def preserve_earlier_keyframes(data, previous, previous_slot, start):
+    """Copy keyframes before `start` from `previous` into `data.action` so motions can be chained."""
+    from .facial_transfer import action_curves
+
+    if not previous:
+        return False
+    prev_curves = [(c, _snapshot_points(c, lambda p: p.co.x < start))
+                   for c in _slot_curves(previous, previous_slot)]
+    prev_curves = [(c, pts) for c, pts in prev_curves if pts]
+    if not prev_curves:
+        return False
+
+    existing = {(c.data_path, c.array_index): c for c in action_curves(data)}
+    for prev_curve, earlier in prev_curves:
+        target = _ensure_fcurve(data, prev_curve.data_path, prev_curve.array_index, existing)
+        later = _snapshot_points(target, lambda p: p.co.x >= start)
+        is_ik_switch = prev_curve.data_path.endswith(('["IK_FK"]', '["FK_IK"]'))
+        if is_ik_switch and later:
+            earlier = [(*pts[:8], 'CONSTANT') for pts in earlier]
+        combined = sorted(earlier + later, key=lambda item: item[0])
+        target.keyframe_points.clear()
+        target.keyframe_points.add(len(combined))
+        target.keyframe_points.foreach_set('co', [v for item in combined for v in item[:2]])
+        for point, item in zip(target.keyframe_points, combined):
+            point.handle_left_type = item[6]
+            point.handle_right_type = item[7]
+            point.handle_left = item[2:4]
+            point.handle_right = item[4:6]
+            point.interpolation = item[8]
+        target.update()
+    return True
+
+
+def update_fk_ik_collections(rig, rig_mode='FK'):
+    """Show FK (+ Fingers Detail) or IK (+ Fingers) bone collections depending on `rig_mode`."""
+    show_fk = rig_mode != 'IK'
+    collections = getattr(rig.data, 'collections_all', None) or getattr(rig.data, 'collections', ())
+    for collection in collections:
+        if collection.name == 'Fingers (Detail)':
+            collection.is_visible = show_fk
+        elif collection.name == 'Fingers':
+            collection.is_visible = not show_fk
+        elif re.search(r'\bFK\b', collection.name):
+            collection.is_visible = show_fk
+        elif re.search(r'\bIK\b', collection.name):
+            collection.is_visible = not show_fk
+
+
+def _clamp_bone_motion(bone_animation, max_vmd_frame):
+    """Clamp `bone_animation` in-place to `0..max_vmd_frame` before VMDImporter processes it."""
+    from mathutils import Quaternion, Vector
+
+    for name, frames in list(bone_animation.items()):
+        ordered = sorted(frames, key=lambda f: f.frame_number)
+        kept = [f for f in ordered if f.frame_number <= max_vmd_frame]
+        later = next((f for f in ordered if f.frame_number > max_vmd_frame), None)
+        if later is not None and (not kept or kept[-1].frame_number < max_vmd_frame):
+            prev = kept[-1] if kept else later
+            span = later.frame_number - prev.frame_number
+            t = (max_vmd_frame - prev.frame_number) / span if span > 0 else 0.0
+            sample = type(prev)()
+            sample.frame_number = max_vmd_frame
+            sample.location = list(Vector(prev.location).lerp(Vector(later.location), t))
+            q0 = Quaternion((prev.rotation[3], prev.rotation[0], prev.rotation[1], prev.rotation[2]))
+            q1 = Quaternion((later.rotation[3], later.rotation[0], later.rotation[1], later.rotation[2]))
+            q = q0.slerp(q1, t)
+            sample.rotation = [q.x, q.y, q.z, q.w]
+            sample.interp = list(prev.interp)
+            kept.append(sample)
+        bone_animation[name] = kept
+
+
+def _batch_correct_ik_twist(view_layer, items):
+    """Match Rigify's limb IK twist angles in parallel with one view_layer update per step."""
+    import math
+
+    tol = math.pi / 180.0
+    states = []
+    for mch_ik, ctrl_ik, target_matrix in items:
+        axis = target_matrix.to_3x3().col[1].normalized()
+        if ctrl_ik.rotation_mode in {'QUATERNION', 'AXIS_ANGLE'}:
+            ctrl_ik.rotation_mode = 'ZXY'
+        start_angle = ctrl_ik.rotation_euler[1]
+        states.append([mch_ik, ctrl_ik, axis, start_angle - math.pi, start_angle + math.pi, 0.0, 0.0])
+
+    while any(s[4] - s[3] > tol for s in states):
+        for s in states:
+            left, right = s[3], s[4]
+            s[5] = left + (right - left) / 3.0
+            s[1].rotation_euler[1] = s[5]
+        view_layer.update()
+        d1 = [-(s[0].vector.normalized().dot(s[2])) for s in states]
+        for s in states:
+            left, right = s[3], s[4]
+            s[6] = right - (right - left) / 3.0
+            s[1].rotation_euler[1] = s[6]
+        view_layer.update()
+        for s, v1 in zip(states, d1):
+            v2 = -(s[0].vector.normalized().dot(s[2]))
+            if v1 > v2:
+                s[3] = s[5]
+            else:
+                s[4] = s[6]
+
+    for s in states:
+        s[1].rotation_euler[1] = (s[3] + s[4]) * 0.5
+    view_layer.update()
+
+
+def _keyframe_pose_bone(pb, frame, *, loc=True, rot=True):
+    if loc:
+        pb.keyframe_insert(data_path='location', frame=frame)
+    if rot:
+        prop = ('rotation_quaternion' if pb.rotation_mode == 'QUATERNION'
+                else 'rotation_axis_angle' if pb.rotation_mode == 'AXIS_ANGLE'
+                else 'rotation_euler')
+        pb.keyframe_insert(data_path=prop, frame=frame)
+
+
+def convert_fk_to_ik(context, rig, start, end, mapping):
+    """Bake Rigify FK limb motion onto IK controls over `start..end` and switch `IK_FK` to 0."""
+    limbs = []
+    for side, jp in (('L', '左'), ('R', '右')):
+        arm_parent = rig.pose.bones.get(f'upper_arm_parent.{side}')
+        if arm_parent and 'IK_FK' in arm_parent and all(
+                n in rig.pose.bones for n in (f'upper_arm_fk.{side}', f'hand_fk.{side}',
+                                              f'upper_arm_ik.{side}', f'hand_ik.{side}')):
+            limbs.append(('arm', side, arm_parent,
+                          rig.pose.bones[f'upper_arm_fk.{side}'], rig.pose.bones[f'hand_fk.{side}'], None,
+                          rig.pose.bones[f'upper_arm_ik.{side}'], rig.pose.bones[f'hand_ik.{side}'], None,
+                          rig.pose.bones.get(f'MCH-upper_arm_ik.{side}') or rig.pose.bones[f'upper_arm_ik.{side}']))
+        leg_parent = rig.pose.bones.get(f'thigh_parent.{side}')
+        has_vmd_leg_ik = any(n in mapping for n in (jp+'足ＩＫ', jp+'足IK'))
+        if not has_vmd_leg_ik and leg_parent and 'IK_FK' in leg_parent and all(
+                n in rig.pose.bones for n in (f'thigh_fk.{side}', f'foot_fk.{side}',
+                                              f'thigh_ik.{side}', f'foot_ik.{side}')):
+            limbs.append(('leg', side, leg_parent,
+                          rig.pose.bones[f'thigh_fk.{side}'], rig.pose.bones[f'foot_fk.{side}'],
+                          rig.pose.bones.get(f'toe_fk.{side}'),
+                          rig.pose.bones[f'thigh_ik.{side}'], rig.pose.bones[f'foot_ik.{side}'],
+                          rig.pose.bones.get(f'toe_ik.{side}'),
+                          rig.pose.bones.get(f'MCH-thigh_ik.{side}') or rig.pose.bones[f'thigh_ik.{side}']))
+    if not limbs:
+        return
+
+    # Hide meshes during depsgraph updates so heavy modifiers do not re-evaluate on every frame.
+    hidden = [(o, o.hide_viewport) for o in context.scene.objects if o.type == 'MESH' and not o.hide_viewport]
+    for obj, _ in hidden:
+        obj.hide_viewport = True
+    try:
+        snapshots = {frame: [] for frame in range(int(start), int(end) + 1)}
+        for _, _, parent, *_ in limbs:
+            parent['IK_FK'] = 1.0
+        for frame in snapshots:
+            context.scene.frame_set(frame)
+            for entry in limbs:
+                _, _, _, base_fk, end_fk, toe_fk, base_ik, end_ik, toe_ik, _ = entry
+                end_delta = end_fk.bone.matrix_local.inverted() @ end_ik.bone.matrix_local
+                toe_mat = (toe_fk.matrix @ (toe_fk.bone.matrix_local.inverted() @ toe_ik.bone.matrix_local)
+                           if toe_fk and toe_ik else None)
+                snapshots[frame].append((base_fk.matrix.copy(), end_fk.matrix @ end_delta, toe_mat))
+
+        for _, _, parent, *_ in limbs:
+            parent['IK_FK'] = 0.0
+            parent.keyframe_insert(data_path='["IK_FK"]', frame=start)
+
+        for frame, mats in snapshots.items():
+            context.scene.frame_set(frame)
+            twist_items = []
+            for entry, (base_fk_mat, end_ik_mat, toe_ik_mat) in zip(limbs, mats):
+                _, _, _, _, _, _, base_ik, end_ik, toe_ik, mch_ik = entry
+                end_ik.matrix = end_ik_mat
+                _keyframe_pose_bone(end_ik, frame, loc=True, rot=True)
+                if toe_ik and toe_ik_mat is not None:
+                    toe_ik.matrix = toe_ik_mat
+                    _keyframe_pose_bone(toe_ik, frame, loc=False, rot=True)
+                twist_items.append((mch_ik, base_ik, base_fk_mat))
+            context.view_layer.update()
+            _batch_correct_ik_twist(context.view_layer, twist_items)
+            for _, base_ik, _ in twist_items:
+                _keyframe_pose_bone(base_ik, frame, loc=False, rot=True)
+    finally:
+        for obj, state in hidden:
+            obj.hide_viewport = state
+
+
+def _trim_action_after(data, end_frame):
+    """Remove keyframes after `end_frame`, sampling at `end_frame` if needed."""
+    from .facial_transfer import action_curves
+
+    for curve in action_curves(data):
+        later = [p for p in curve.keyframe_points if p.co.x > end_frame]
+        if not later:
+            continue
+        has_end = any(abs(p.co.x - end_frame) < 1e-4 for p in curve.keyframe_points)
+        end_value = None if has_end else curve.evaluate(end_frame)
+        for point in reversed(later):
+            curve.keyframe_points.remove(point, fast=True)
+        if end_value is not None:
+            curve.keyframe_points.insert(end_frame, end_value, options={'FAST'})
+        curve.update()
+
+
+def _clamp_morph_motion(shape_key_animation, max_vmd_frame):
+    """Return a copy of `shape_key_animation` clamped to `0..max_vmd_frame`."""
+    from types import SimpleNamespace
+    from .facial_transfer import curve_points, sample
+
+    clamped = {}
+    for name, frames in shape_key_animation.items():
+        points = curve_points(frames)
+        if not points:
+            continue
+        kept = [SimpleNamespace(frame_number=n, weight=w) for n, w in points if n <= max_vmd_frame]
+        if any(n > max_vmd_frame for n, _ in points) and not any(f.frame_number == max_vmd_frame for f in kept):
+            kept.append(SimpleNamespace(frame_number=max_vmd_frame, weight=sample(points, max_vmd_frame)))
+        if kept:
+            clamped[name] = kept
+    return clamped
+
+
+def _apply_vmd(context, rig, filepath, scale, start, facial, face_only=False, end_frame=0, rig_mode='FK'):
     vmd, importer_module = mmd_modules()
     motion = vmd.File()
     motion.load(filepath=filepath)
@@ -242,20 +501,24 @@ def _apply_vmd(context, rig, filepath, scale, start, facial, face_only=False):
         data.action = None
     old_frame, old_subframe = context.scene.frame_current, context.scene.frame_subframe
     context.scene.frame_set(start)
+    preserved = False
     try:
         if mapping:
             importer = importer_module.VMDImporter(
                 filepath, scale=scale, bone_mapper=lambda _: mapping, frame_margin=0,
                 convert_mmd_camera=False, convert_mmd_light=False,
             )
+            if end_frame:
+                _clamp_bone_motion(importer._VMDImporter__vmdFile.boneAnimation, end_frame - start)
             importer.assign(rig, action_name=action_name)
-            if 'グルーブ' in motion.boneAnimation and 'グルーブ' not in mapping and 'センター' in mapping:
+            groove_frames = importer._VMDImporter__vmdFile.boneAnimation
+            if 'グルーブ' in groove_frames and 'グルーブ' not in mapping and 'センター' in mapping:
                 body_mapping = mapping
                 torso = mapping['センター']
                 mapping = {'グルーブ': torso}
                 try:
                     merge_groove(rig, importer, torso, start,
-                                 [f for name in ('センター', 'グルーブ') for f in motion.boneAnimation.get(name, [])])
+                                 [f for name in ('センター', 'グルーブ') for f in groove_frames.get(name, [])])
                 finally:
                     mapping = body_mapping
                 mapping['グルーブ'] = torso
@@ -278,7 +541,21 @@ def _apply_vmd(context, rig, filepath, scale, start, facial, face_only=False):
                         for b in mapping.values()):
                     control['FK_IK'] = 0.0
                     control.keyframe_insert(data_path='["FK_IK"]', frame=start)
-        imported_morphs = import_morphs(context, rig, motion.shapeKeyAnimation, start, action_name) if facial else set()
+        bone_anim = importer._VMDImporter__vmdFile.boneAnimation if mapping else {}
+        body_end = start + max((f.frame_number for values in bone_anim.values() for f in values), default=0)
+        if end_frame:
+            body_end = min(body_end, end_frame)
+        if mapping:
+            if rig_mode == 'IK':
+                convert_fk_to_ik(context, rig, start, body_end, mapping)
+            if end_frame:
+                _trim_action_after(data, end_frame)
+            preserved = preserve_earlier_keyframes(data, previous, previous_slot, start)
+            update_fk_ik_collections(rig, rig_mode)
+        morph_motion = motion.shapeKeyAnimation
+        if facial and end_frame and morph_motion:
+            morph_motion = _clamp_morph_motion(morph_motion, end_frame - start)
+        imported_morphs = import_morphs(context, rig, morph_motion, start, action_name) if facial else set()
         if not mapping and not imported_morphs:
             raise RuntimeError('No compatible VMD bones or facial morphs found for this character.')
     except Exception:
@@ -290,17 +567,16 @@ def _apply_vmd(context, rig, filepath, scale, start, facial, face_only=False):
         context.scene.frame_set(old_frame, subframe=old_subframe)
     if previous:
         previous.use_fake_user = True
-    frames = [f.frame_number for animation in (motion.boneAnimation if mapping else {}, motion.shapeKeyAnimation if facial else {})
+    frames = [f.frame_number for animation in (bone_anim if mapping else {}, morph_motion if facial else {})
               for values in animation.values() for f in values]
     end = start+max(frames, default=0)
+    if end_frame:
+        end = min(end, end_frame)
+    context.scene.frame_start = min(context.scene.frame_start, start)
+    context.scene.frame_end = max(context.scene.frame_end, end)
     if mapping:
-        context.scene.frame_start = start
-        context.scene.frame_end = end
         context.scene.render.fps = 30
         context.scene.render.fps_base = 1
-    else:
-        context.scene.frame_start = min(context.scene.frame_start, start)
-        context.scene.frame_end = max(context.scene.frame_end, end)
     context.scene.frame_set(start)
     skipped = set() if face_only else set(motion.boneAnimation)-set(mapping)
     if mapping:
@@ -319,6 +595,14 @@ class CSW_OT_ApplyVMD(bpy.types.Operator, ImportHelper):
     scale: bpy.props.FloatProperty(name='Motion Scale', default=.08, min=.00001,
                                   description='Translation scale from MMD units to character units')
     start_frame: bpy.props.IntProperty(name='Start Frame', default=1, min=0)
+    end_frame: bpy.props.IntProperty(name='End Frame', default=0, min=0,
+                                     description='Last scene frame to import (0 uses the entire VMD)')
+    rig_mode: bpy.props.EnumProperty(
+        name='Rig Mode',
+        items=[('FK', 'FK', 'Use FK controls and show FK bone collections'),
+               ('IK', 'IK', 'Convert limb motion to IK controls and show IK bone collections')],
+        default='FK',
+    )
     facial: bpy.props.BoolProperty(name='Matching Facial Morphs', default=True,
                                   description='Transfer matching expressions to shape keys and supported facial rig controls')
     face_only: bpy.props.BoolProperty(name='Facial Only (Preserve Body)', default=False,
@@ -338,6 +622,10 @@ class CSW_OT_ApplyVMD(bpy.types.Operator, ImportHelper):
         options.prop(self, 'scale')
         options.prop(self, 'facial')
         self.layout.prop(self, 'start_frame')
+        self.layout.prop(self, 'end_frame')
+        mode = self.layout.row(align=True)
+        mode.enabled = not self.face_only
+        mode.prop(self, 'rig_mode', expand=True)
 
     def invoke(self, context, event):
         self.target_name = selected_armature(context).name
@@ -355,9 +643,12 @@ class CSW_OT_ApplyVMD(bpy.types.Operator, ImportHelper):
         if not Path(self.filepath).is_file() or Path(self.filepath).suffix.lower() != '.vmd':
             self.report({'ERROR'}, 'Choose an existing .vmd file.')
             return {'CANCELLED'}
+        if self.end_frame and self.end_frame < self.start_frame:
+            self.report({'ERROR'}, 'End Frame must be 0 or greater than or equal to Start Frame.')
+            return {'CANCELLED'}
         try:
             bones, morphs, skipped = apply_vmd(context, rig, self.filepath, self.scale, self.start_frame,
-                                             self.facial, self.face_only)
+                                             self.facial, self.face_only, self.end_frame, self.rig_mode)
         except Exception as exc:
             self.report({'ERROR'}, f'VMD import failed: {exc}')
             return {'CANCELLED'}

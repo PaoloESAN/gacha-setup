@@ -333,10 +333,27 @@ class WW_OT_FinishSetup(Operator, BasicSetupUIOperator, CustomOperatorProperties
     bl_label = "Wuthering Waves: Finish Setup (UI)"
 
     def execute(self, context):
-        result = BasicSetupUIOperator.execute(self, context)
+        # Gustling Waters is an EEVEE shader: Shader to RGB is not supported by
+        # Cycles and makes its face/material output black. Set it before invoking
+        # the remaining steps, not after, so saved results use the right engine.
+        context.scene.render.engine = 'BLENDER_EEVEE'
         context.scene.display_settings.display_device = 'sRGB'
         context.scene.view_settings.view_transform = 'Standard'
         context.scene.render.fps = 60
+        result = BasicSetupUIOperator.execute(self, context)
+
+        # Gustling Waters' template defaults Rim Intensity to 15. Keep the
+        # completed setup's global rim-light contribution disabled by default.
+        for node_group in bpy.data.node_groups:
+            if not node_group.name.startswith("Global Material Properties Main"):
+                continue
+            output = node_group.nodes.get("Global Properties") or next(
+                (node for node in node_group.nodes if node.type == 'GROUP_OUTPUT'), None)
+            if output and "Rim Intensity" in output.inputs:
+                output.inputs["Rim Intensity"].default_value = 0.0
+            for item in node_group.interface.items_tree:
+                if item.item_type == 'SOCKET' and item.name == "Rim Intensity":
+                    item.default_value = 0.0
 
         if hasattr(context.scene, "eevee"):
             if hasattr(context.scene.eevee, "use_ssr"):
@@ -726,6 +743,15 @@ class ZZZ_OT_FinishSetup(Operator, BasicSetupUIOperator, CustomOperatorPropertie
             setup_zzz_bloom(context.scene)
         except Exception:
             pass
+        try:
+            from setup_wizard.character_custom_setups import run_character_setup_stage
+            run_character_setup_stage(
+                "finish_setup",
+                context=context,
+                game_type=GameType.ZENLESS_ZONE_ZERO.name,
+            )
+        except Exception as exc_cs:
+            print(f"[ZZZ FINISH] Notice in character custom setup (finish_setup): {exc_cs}")
         return result
 
 

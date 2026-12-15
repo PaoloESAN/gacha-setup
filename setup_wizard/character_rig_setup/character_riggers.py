@@ -65,6 +65,8 @@ class CharacterRiggerFactory:
             return HonkaiImpact3rdCharacterRigger(blender_operator, context)
         elif game_type == GameType.HONKAI_NEXUS_ANIMA.name:
             return HonkaiNexusAnimaCharacterRigger(blender_operator, context)
+        elif game_type == GameType.SILVER_PALACE.name:
+            return SilverPalaceCharacterRigger(blender_operator, context)
         else:
             raise Exception(f'Unexpected input GameType "{game_type}" for CharacterRiggerFactory')
 
@@ -2001,6 +2003,109 @@ class ArknightsEndfieldCharacterRigger(CharacterRigger):
             pass
 
         self.blender_operator.report({'INFO'}, 'Successfully rigged Arknights: Endfield character')
+
+
+class SilverPalaceCharacterRigger(CharacterRigger):
+    def __init__(self, blender_operator, context):
+        self.blender_operator = blender_operator
+        self.context = context
+
+    def rig_character(self):
+        from setup_wizard.character_rig_setup.sp_rig_script import rig_character as sp_rig_character
+        from setup_wizard.character_rig_setup.sp_face_rig import create_sp_face_rig
+        from setup_wizard.character_rig_setup.rig_ui_utils import find_target_armature
+
+        armature = _get_character_armature(self.context)
+        if armature:
+            self.context.view_layer.objects.active = armature
+            armature.select_set(True)
+
+        cache_enabled = self.context.window_manager.cache_enabled
+        cached = get_cache(cache_enabled).get(GENSHIN_RIGIFY_BONE_SHAPES_FILE_PATH)
+        op_path = getattr(self.blender_operator, 'filepath', '')
+        filepath = cached if (cached and os.path.isfile(cached)) else (op_path if (op_path and os.path.isfile(op_path)) else None)
+        if not filepath or not os.path.isfile(filepath):
+            filepath = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'RootShape.blend')
+
+        props = self.context.scene.character_rigger_props
+
+        if armature:
+            sp_rig_character(
+                filepath,
+                not props.allow_arm_ik_stretch,
+                not props.allow_leg_ik_stretch,
+                props.use_arm_ik_poles,
+                props.use_leg_ik_poles,
+                props.add_children_of_constraints,
+                props.use_head_tracker,
+            )
+
+        active_rig = find_target_armature(self.context, armature) or armature
+        if active_rig and active_rig.type == 'ARMATURE':
+            active_rig["gacha_game"] = GameType.SILVER_PALACE.name
+            if active_rig.data:
+                active_rig.data["gacha_game"] = GameType.SILVER_PALACE.name
+            try:
+                create_sp_face_rig(armature=active_rig)
+            except Exception as exc:
+                print(f"[SP RIG] Face panel notice: {exc}")
+
+            # Attach 3D Lighting Panel & connect to Global Material Properties (same as NTE/HSR/ZZZ)
+            try:
+                from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                    import_nte_lighting_panel,
+                    attach_nte_lighting_panel_to_rig,
+                    connect_nte_lighting_panel,
+                    disconnect_nte_lighting_panel,
+                    set_lighting_panel_visibility,
+                )
+                from setup_wizard.ui.character_settings_utils import (
+                    get_character_materials,
+                    ensure_character_node_trees_isolated,
+                )
+                if import_nte_lighting_panel():
+                    attached = attach_nte_lighting_panel_to_rig(self.context, active_rig)
+                    if attached:
+                        _, sp_mats = get_character_materials(self.context, active_rig)
+                        if sp_mats:
+                            ensure_character_node_trees_isolated(active_rig, sp_mats)
+                        ctrl_type = getattr(self.context.scene, "sp_lighting_control_type", "PANEL")
+                        if ctrl_type not in ("PANEL", "THIS_PANEL"):
+                            ctrl_type = "PANEL"
+                        active_rig["sp_lighting_control_type"] = ctrl_type
+                        if ctrl_type == "PANEL":
+                            connect_nte_lighting_panel(target_materials=sp_mats or None)
+                            set_lighting_panel_visibility(active_rig, True)
+                        else:
+                            disconnect_nte_lighting_panel(target_materials=sp_mats or None)
+                            set_lighting_panel_visibility(active_rig, False)
+            except Exception as exc:
+                print(f"[SP RIG] Lighting Panel notice: {exc}")
+
+            if getattr(props, "enable_hair_clothes_physics", False) or getattr(props, "enable_hair_dress_physics", False):
+                try:
+                    from setup_wizard.character_rig_setup.rig_ui_utils import apply_hair_and_clothes_physics
+                    apply_hair_and_clothes_physics(active_rig, self.context)
+                except Exception as exc:
+                    print(f"[SP RIG] Physics notice: {exc}")
+
+            try:
+                from setup_wizard.character_rig_setup.wgts_isolation import isolate_wgts_for_character
+                from setup_wizard.ui.character_settings_utils import resolve_character_name
+                _cn = resolve_character_name(active_rig, getattr(active_rig, "name", "").replace("Rig", ""))
+                isolate_wgts_for_character(active_rig, _cn)
+            except Exception as exc:
+                print(f"[SP RIG] WGTS isolation notice: {exc}")
+
+        try:
+            if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+                bpy.ops.object.mode_set(mode='OBJECT')
+            bpy.ops.object.select_all(action='DESELECT')
+        except Exception:
+            pass
+
+        self.blender_operator.report({'INFO'}, 'Successfully rigged Silver Palace character')
+
 
 
 

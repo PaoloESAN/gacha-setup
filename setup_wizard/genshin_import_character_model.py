@@ -23,6 +23,8 @@ from setup_wizard.import_order import (
     NEVERNESS_TO_EVERNESS_SHADER_FILE_PATH,
     WUTHERING_WAVES_ROOT_FOLDER_FILE_PATH,
     WUTHERING_WAVES_SHADER_FILE_PATH,
+    SILVER_PALACE_ROOT_FOLDER_FILE_PATH,
+    SILVER_PALACE_SHADER_FILE_PATH,
     NextStepInvoker,
     cache_using_cache_key,
     get_cache,
@@ -265,10 +267,10 @@ def align_eye_bones(armature):
         bpy.ops.object.mode_set(mode='EDIT')
         eb = armature.data.edit_bones
 
-        eye_l1 = eb.get("+EyeBone L A01") or eb.get("+EyeBoneA01.L")
-        eye_r1 = eb.get("+EyeBone R A01") or eb.get("+EyeBoneA01.R")
-        eye_l2 = eb.get("+EyeBone L A02") or eb.get("+EyeBoneA02.L")
-        eye_r2 = eb.get("+EyeBone R A02") or eb.get("+EyeBoneA02.R")
+        eye_l1 = eb.get("+EyeBone L A01") or eb.get("+EyeBoneA01.L") or eb.get("Bone_EyeBoneA01_L")
+        eye_r1 = eb.get("+EyeBone R A01") or eb.get("+EyeBoneA01.R") or eb.get("Bone_EyeBoneA01_R")
+        eye_l2 = eb.get("+EyeBone L A02") or eb.get("+EyeBoneA02.L") or eb.get("Bone_EyeBoneA02_L")
+        eye_r2 = eb.get("+EyeBone R A02") or eb.get("+EyeBoneA02.R") or eb.get("Bone_EyeBoneA02_R")
 
         if eye_l2 and eye_r2:
             # Snap A02 heads to the actual pupil mesh centers. The pupil
@@ -618,22 +620,30 @@ class HNA_OT_SetUpCharacter(Operator, BasicSetupUIOperator):
     bl_label = "Honkai: Nexus Anima: Set Up Character (UI)"
 
 
-def find_all_uemodel_files(directory_or_file):
+def find_all_uemodel_files(directory_or_file, include_siblings=False):
     """
-    Finds all .uemodel files in the given directory (sorted largest first),
-    or returns [file] when given a single .uemodel file path.
+    Finds all .uemodel / .ueformat files in the given directory (sorted largest first),
+    or returns [file] when given a single .uemodel / .ueformat file path (unless
+    ``include_siblings=True``, in which case it scans the parent directory).
     """
     if not directory_or_file:
         return []
 
+    exts = (".uemodel", ".ueformat")
+
     if os.path.isfile(directory_or_file):
         if os.path.basename(directory_or_file).startswith("._"):
             real_cand = os.path.join(os.path.dirname(directory_or_file), os.path.basename(directory_or_file)[2:])
-            if os.path.isfile(real_cand) and real_cand.lower().endswith(".uemodel"):
-                return [real_cand]
-        elif directory_or_file.lower().endswith(".uemodel"):
-            return [directory_or_file]
-        directory_or_file = os.path.dirname(directory_or_file)
+            if os.path.isfile(real_cand) and real_cand.lower().endswith(exts):
+                if not include_siblings:
+                    return [real_cand]
+                directory_or_file = os.path.dirname(real_cand)
+        elif directory_or_file.lower().endswith(exts):
+            if not include_siblings:
+                return [directory_or_file]
+            directory_or_file = os.path.dirname(directory_or_file)
+        else:
+            directory_or_file = os.path.dirname(directory_or_file)
 
     if not os.path.isdir(directory_or_file):
         return []
@@ -645,7 +655,7 @@ def find_all_uemodel_files(directory_or_file):
         for file_name in files:
             if file_name.startswith("._") or file_name.startswith("."):
                 continue
-            if file_name.lower().endswith(".uemodel"):
+            if file_name.lower().endswith(exts):
                 full_path = os.path.join(root, file_name)
                 try:
                     size = os.path.getsize(full_path)
@@ -1067,7 +1077,7 @@ class NTE_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
                 self.report({"ERROR"}, f"Failed to extract archive: {e_ext}")
                 return {"CANCELLED"}
 
-        uemodel_paths = find_all_uemodel_files(self.filepath)
+        uemodel_paths = find_all_uemodel_files(self.filepath, include_siblings=True)
         if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
             self.report({"ERROR"}, f"No .uemodel file found in: {self.filepath}")
             return {"CANCELLED"}
@@ -1945,7 +1955,7 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
                     character_model_file_path_or_directory = real_f
 
         if self.game_type == GameType.NEVERNESS_TO_EVERNESS.name:
-            uemodel_paths = find_all_uemodel_files(character_model_file_path_or_directory)
+            uemodel_paths = find_all_uemodel_files(character_model_file_path_or_directory, include_siblings=True)
             if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
                 self.report({"ERROR"}, f"No .uemodel file found in: {character_model_file_path_or_directory}")
                 raise RuntimeError(f"No .uemodel file found in: {character_model_file_path_or_directory}")
@@ -1977,6 +1987,41 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
             _package_nte_import_into_collection(
                 bpy.context, primary_uemodel, folder, existing_nte_objects)
             self.report({"INFO"}, f"Imported {len(uemodel_paths)} NTE .uemodel file(s) (primary: {filename})")
+            return
+
+        if self.game_type == GameType.SILVER_PALACE.name:
+            uemodel_paths = find_all_uemodel_files(character_model_file_path_or_directory, include_siblings=True)
+            if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
+                self.report({"ERROR"}, f"No .uemodel file found in: {character_model_file_path_or_directory}")
+                raise RuntimeError(f"No .uemodel file found in: {character_model_file_path_or_directory}")
+
+            # Prefer Body01 as primary so the main armature is the Body skeleton
+            uemodel_paths.sort(key=lambda p: (0 if "body" in os.path.basename(p).lower() else 1, os.path.basename(p).lower()))
+            primary_uemodel = uemodel_paths[0]
+            folder = (
+                character_model_file_path_or_directory
+                if os.path.isdir(character_model_file_path_or_directory)
+                else os.path.dirname(primary_uemodel)
+            )
+            filename = os.path.basename(primary_uemodel)
+            set_active_character_directory(folder)
+            cache_using_cache_key(get_cache(True), CHARACTER_MODEL_FOLDER_FILE_PATH, folder)
+            cache_using_cache_key(get_cache(True), SILVER_PALACE_ROOT_FOLDER_FILE_PATH, folder)
+            cache_using_cache_key(get_cache(True), SILVER_PALACE_SHADER_FILE_PATH, folder)
+            try:
+                bpy.context.scene["setup_wizard_imported_model_dir"] = folder
+                bpy.context.scene["setup_wizard_imported_uemodel_path"] = primary_uemodel
+            except Exception:
+                pass
+
+            existing_sp_objects = set(bpy.context.scene.objects)
+            for uemodel_path in uemodel_paths:
+                _import_wuwa_uemodel(bpy.context, uemodel_path)
+            new_sp_objects = [o for o in bpy.context.scene.objects if o not in existing_sp_objects]
+            _merge_nte_secondary_armatures(bpy.context, new_sp_objects)
+            _package_nte_import_into_collection(
+                bpy.context, primary_uemodel, folder, existing_sp_objects)
+            self.report({"INFO"}, f"Imported {len(uemodel_paths)} Silver Palace .uemodel file(s) (primary: {filename})")
             return
 
         if self.game_type == GameType.WUTHERING_WAVES.name:
@@ -2367,9 +2412,18 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
                 object.hide_render = True
 
         if self.game_type == GameType.HONKAI_IMPACT_3RD.name:
-            from setup_wizard.utils.hi3_model_utils import hide_hi3_body_shadow_meshes
-            hide_hi3_body_shadow_meshes([obj for obj in bpy.context.scene.objects
-                                        if obj.name not in existing_objects])
+            from setup_wizard.utils.hi3_model_utils import (
+                hide_hi3_body_shadow_meshes,
+                align_hi3_skeleton_to_body,
+                ground_hi3_character_to_floor,
+            )
+            hi3_imported = [obj for obj in bpy.context.scene.objects
+                            if obj.name not in existing_objects]
+            hide_hi3_body_shadow_meshes(hi3_imported)
+            for imported in hi3_imported:
+                if imported.type == 'ARMATURE':
+                    align_hi3_skeleton_to_body(imported, hi3_imported)
+                    ground_hi3_character_to_floor(imported, hi3_imported)
 
         if self.game_type == GameType.ARKNIGHTS_ENDFIELD.name:
             handle_ake_post_import(bpy.context, [o for o in bpy.data.objects

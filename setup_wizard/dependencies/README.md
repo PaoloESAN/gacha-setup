@@ -20,7 +20,7 @@ This directory contains third-party Blender add-on packages provided in `.zip` f
 ### 2. UEFormat
 * **Repository**: [https://github.com/h4lfheart/UEFormat](https://github.com/h4lfheart/UEFormat)
 * **Author**: [h4lfheart](https://github.com/h4lfheart)
-* **File**: `ueformat-blender.zip`
+* **File**: `ueformat-blender-2.1.1.zip`
 * **Description**: Blender add-on for importing Unreal Engine format models (used for NTE model pipelines).
 
 MMD Tools is required to import PMX files and VMD motion (VMD Motion requires Blender 4.2+). It must be installed separately and is not bundled here.

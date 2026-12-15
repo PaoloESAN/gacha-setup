@@ -114,7 +114,11 @@ def is_eye_specular(material):
         names.extend(n.node_tree.name for n in material.node_tree.nodes
                      if n.type == 'GROUP' and n.node_tree)
     compact = ''.join(c for c in ' '.join(names).lower() if c.isalnum())
-    return 'eyespecular' in compact
+    return (
+        'eyespecular' in compact
+        or 'spcorneashader' in compact
+        or 'speyetransshader' in compact
+    )
 
 
 def is_eye_shadow(material):
@@ -123,7 +127,21 @@ def is_eye_shadow(material):
         names.extend(n.node_tree.name for n in material.node_tree.nodes
                      if n.type == 'GROUP' and n.node_tree)
     compact = ''.join(c for c in ' '.join(names).lower() if c.isalnum())
-    return 'eyeshadow' in compact
+    return 'eyeshadow' in compact or 'lashshadow' in compact
+
+
+def is_kythera_character(owner):
+    if owner is None:
+        return False
+    for obj in character_objects(owner):
+        for mat in object_materials(obj):
+            if 'kythera' in mat.name.lower():
+                return True
+            if mat.node_tree:
+                for n in mat.node_tree.nodes:
+                    if n.type == 'GROUP' and n.node_tree and 'kythera' in n.node_tree.name.lower():
+                        return True
+    return False
 
 
 def excluded_materials(objects, owner):
@@ -467,10 +485,14 @@ class GACHA_OT_SetupNewLights(Operator):
 
     @classmethod
     def poll(cls, context):
-        return supported() and selected_owner(context) is not None
+        owner = selected_owner(context)
+        return supported() and owner is not None and not is_kythera_character(owner)
 
     def execute(self, context):
         owner = selected_owner(context)
+        if is_kythera_character(owner):
+            self.report({'INFO'}, 'Lights+ is disabled for Kythera ZZZ Shader.')
+            return {'CANCELLED'}
         objects = character_objects(owner)
         if not any(object_materials(obj) for obj in objects):
             self.report({'ERROR'}, 'Selected character has no materials')
@@ -542,7 +564,7 @@ def draw_lights_plus(layout, context):
     if not supported():
         return
     owner = selected_owner(context)
-    if owner is None:
+    if owner is None or is_kythera_character(owner):
         return
     box = layout.box()
     box.label(text='Lights+', icon='LIGHT')
@@ -579,6 +601,9 @@ class GACHA_PT_NPRLightSettings(Panel):
     @classmethod
     def poll(cls, context):
         if not supported():
+            return False
+        owner = selected_owner(context)
+        if owner is not None and is_kythera_character(owner):
             return False
         obj = context.active_object
         if obj is None or obj.type != 'LIGHT' or obj.data is None:

@@ -13,7 +13,7 @@ def needs_eye_pivot_calibration(armature):
     """
     identity = ' '.join((armature.name, armature.data.name,
                          str(armature.get('gacha_character', '')))).casefold()
-    names = ('neuvillette', 'alhaitham', 'alhatham')
+    names = ('neuvillette', 'alhaitham', 'alhatham', 'danica')
     if any(name in identity for name in names):
         return True
     # BetterFBX can name Alhaitham's main armature Collider. Identify that

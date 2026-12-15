@@ -2437,7 +2437,7 @@ def rig_character(
         if pb_h and star_obj:
             pb_h.custom_shape = star_obj
             pb_h.use_custom_shape_bone_size = False
-            pb_h.custom_shape_scale_xyz = (0.022, 0.022, 0.022)
+            pb_h.custom_shape_scale_xyz = (0.013, 0.013, 0.013)
 
     # We can now make our final bone groups look good! (Both 3.6 and 4.0 functionality.)
     def assign_bone_to_group(bone_name, group_name):
@@ -3815,6 +3815,8 @@ def rig_character(
 
     from setup_wizard.character_rig_setup.pole_targets import setup_pole_targets
     setup_pole_targets(this_obj, use_arm_ik_poles, use_leg_ik_poles)
+    from setup_wizard.character_rig_setup.genshin_wrist_twist import setup_pgr_wrist_twist
+    setup_pgr_wrist_twist(this_obj)
     
 def setup_neck_and_head_follow(neck_follow_value=1.0, head_follow_value=1.0):
     if bpy.context.object and hasattr(bpy.context.object, "pose") and bpy.context.object.pose:

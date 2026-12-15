@@ -54,6 +54,7 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
         GameType.PUNISHING_GRAY_RAVEN.name,
         GameType.HONKAI_IMPACT_3RD.name,
         GameType.HONKAI_NEXUS_ANIMA.name,
+        GameType.SILVER_PALACE.name,
     ]
 
     def execute(self, context):
@@ -122,6 +123,8 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                     self.game_type = GameType.WUTHERING_WAVES.name
                 elif any(k in b_names for k in ('faceLfIrisJoint', 'faceRtIrisJoint', 'browLf01Joint', 'browLineLf01Joint')) or any('actor_' in o.name.lower() or 'chr_' in o.name.lower() for o in context.scene.objects if o.type == 'MESH'):
                     self.game_type = GameType.ARKNIGHTS_ENDFIELD.name
+                elif 'pelvis' in b_names and 'spine_01' in b_names and 'upperarm_l' in b_names:
+                    self.game_type = GameType.SILVER_PALACE.name
         
         if not self.game_type:
             if getattr(context.scene, "game_type_dropdown", None):
@@ -148,7 +151,7 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
             self.invoke_next_step()
             return {'FINISHED'}
 
-        if self.game_type in (GameType.WUTHERING_WAVES.name, GameType.NEVERNESS_TO_EVERNESS.name, GameType.ZENLESS_ZONE_ZERO.name):
+        if self.game_type in (GameType.WUTHERING_WAVES.name, GameType.NEVERNESS_TO_EVERNESS.name, GameType.ZENLESS_ZONE_ZERO.name, GameType.SILVER_PALACE.name):
             if not rigify_installed:
                 self.report(
                     {'WARNING'},

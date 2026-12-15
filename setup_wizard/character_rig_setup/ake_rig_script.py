@@ -1534,4 +1534,6 @@ def rig_character(
 
     from setup_wizard.character_rig_setup.pole_targets import setup_pole_targets
     setup_pole_targets(rigifyr, use_arm_ik_poles, use_leg_ik_poles)
+    from setup_wizard.character_rig_setup.genshin_wrist_twist import setup_ake_wrist_twist
+    setup_ake_wrist_twist(rigifyr)
     return rigifyr

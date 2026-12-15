@@ -644,6 +644,8 @@ def _detect_armature_game_uncached(arm):
                 return "WUTHERING_WAVES"
             if any(k in blob for k in ["nte", "neverness"]):
                 return "NEVERNESS_TO_EVERNESS"
+            if any(m.startswith("sp - ") for m in mat_names) or "silver_palace" in blob or "silver palace" in blob:
+                return "SILVER_PALACE"
             if any(k in blob for k in ["pgr", "punishing", "jarednyts"]):
                 return "PUNISHING_GRAY_RAVEN"
             if any(k in blob for k in ["genshin", "festivity", "primotoon", "hoyoverse", "mihoyo"]):

@@ -42,3 +42,8 @@ class HonkaiImpact3rdUIRenderChecker(UIRenderChecker):
 class HonkaiNexusAnimaUIRenderChecker(UIRenderChecker):
     GAME_TYPE = GameType.HONKAI_NEXUS_ANIMA.name
 
+
+class SilverPalaceUIRenderChecker(UIRenderChecker):
+    GAME_TYPE = GameType.SILVER_PALACE.name
+
+

@@ -270,6 +270,18 @@ def rig_character(
     from setup_wizard.utils.genshin_arm_bind import align_genshin_arm_roots
     align_genshin_arm_roots(head_bone_arm_target)
 
+    bpy.ops.object.mode_set(mode="EDIT")
+    # Normalize newer Bone_EyeBoneA01/A02_L/R naming (e.g. Asmoday) to +EyeBone L/R A01/A02
+    for src_name, dst_name in (
+        ("Bone_EyeBoneA01_L", "+EyeBone L A01"),
+        ("Bone_EyeBoneA02_L", "+EyeBone L A02"),
+        ("Bone_EyeBoneA01_R", "+EyeBone R A01"),
+        ("Bone_EyeBoneA02_R", "+EyeBone R A02"),
+    ):
+        if src_name in temp_armature.edit_bones and dst_name not in temp_armature.edit_bones:
+            temp_armature.edit_bones[src_name].name = dst_name
+    bpy.ops.object.mode_set(mode="OBJECT")
+
     # Reuse import-time calibration instead of flattening the fitted sclera
     # pivots back to the iris height just before generating the rig.
     from setup_wizard.genshin_import_character_model import align_eye_bones
@@ -1036,14 +1048,14 @@ def rig_character(
             if metarm.edit_bones.get("breast.R"):
                 metarm.edit_bones.remove(metarm.edit_bones["breast.R"])
 
-        # Fixes the finger rolls
+        # Set primary rotation axis ('Z' on .L, '-Z' on .R)
         bpy.ops.object.mode_set(mode="OBJECT")
         metapose = metarig_obj.pose
         for fname in ["thumb", "f_index", "f_middle", "f_ring", "f_pinky"]:
-            for side in [".L", ".R"]:
+            for side, axis in ((".L", "Z"), (".R", "-Z")):
                 b = metapose.bones.get(f"{fname}.01{side}")
                 if b and hasattr(b, "rigify_parameters"):
-                    b.rigify_parameters.primary_rotation_axis = "X"
+                    b.rigify_parameters.primary_rotation_axis = axis
 
     ## This part corrects metarm finger rolls
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -1095,7 +1107,20 @@ def rig_character(
         if not index_plane_normal:
             continue
 
-        # 2. Align f_index, f_middle, f_ring, f_pinky directly to index_plane_normal
+        # 2. Align f_index, f_middle, f_ring, f_pinky so local +Z is the knuckle hinge axis
+        # (pointing from index toward pinky so 'Z' on .L and '-Z' on .R curl into palm)
+        f_idx_01 = metarm.edit_bones.get(f"f_index.01{side}")
+        f_pnk_01 = metarm.edit_bones.get(f"f_pinky.01{side}")
+        knuckle_vec = None
+        if f_idx_01 and f_pnk_01:
+            kv = f_pnk_01.head - f_idx_01.head
+            if kv.length > 0.0001:
+                knuckle_vec = kv.normalized()
+
+        hinge_target = index_plane_normal
+        if knuckle_vec and hinge_target.dot(knuckle_vec) < 0:
+            hinge_target = -hinge_target
+
         for fname in ["f_index", "f_middle", "f_ring", "f_pinky"]:
             chain = []
             for idx in ["01", "02", "03"]:
@@ -1107,10 +1132,7 @@ def rig_character(
                 continue
 
             for b_meta in chain:
-                dir_b = (b_meta.tail - b_meta.head).normalized()
-                z_target = index_plane_normal.cross(dir_b)
-                if z_target.length > 0.0001:
-                    b_meta.align_roll(z_target)
+                b_meta.align_roll(hinge_target)
 
                 orig_b = (
                     armature.edit_bones.get(b_meta.name)
@@ -1120,21 +1142,48 @@ def rig_character(
                 if orig_b:
                     orig_b.roll = b_meta.roll
 
-    for bone in metarm.edit_bones:
-        if "thumb" in bone.name:
-            orig_b = armature.edit_bones.get(bone.name) or armature.edit_bones.get("DEF-" + bone.name)
-            if orig_b:
-                bone.roll = orig_b.roll
+        # 3. Align thumb rolls so 'Z' on .L and '-Z' on .R curl into palm
+        sign = 1.0 if side == ".L" else -1.0
+        thumb_curl_vec = Vector((sign * 0.855, 0.362, -0.373)).normalized()
+        for idx in ["01", "02", "03"]:
+            t_meta = metarm.edit_bones.get(f"thumb.{idx}{side}")
+            if t_meta:
+                t_meta.align_roll(thumb_curl_vec)
+                orig_b = (
+                    armature.edit_bones.get(t_meta.name)
+                    or armature.edit_bones.get("DEF-" + t_meta.name)
+                    or armature.edit_bones.get(t_meta.name.replace(".0", "0"))
+                )
+                if orig_b:
+                    orig_b.roll = t_meta.roll
 
     if "shoulder.L" in metarm.edit_bones:
         metarm.edit_bones["shoulder.L"].align_roll(Vector((0, 0, 1)))
     if "shoulder.R" in metarm.edit_bones:
         metarm.edit_bones["shoulder.R"].align_roll(Vector((0, 0, 1)))
 
-    # Fix hand bones being rotated 90 degrees sideways and arm deformation bones being wonky
-    if "Loli" in obj.name:
-        metarm.edit_bones["upper_arm.L"].tail.y += 0.003
-        metarm.edit_bones["upper_arm.R"].tail.y += 0.003
+    # Guarantee a clean backward (+Y) elbow bend on the metarig so Rigify's
+    # automatic arm IK/FK never tilts the bend plane sideways or flips the pole vector.
+    _meta_mw = metarig_obj.matrix_world
+    _meta_mw_inv = _meta_mw.inverted()
+    for side in [".L", ".R"]:
+        upper_eb = metarm.edit_bones.get("upper_arm" + side)
+        forearm_eb = metarm.edit_bones.get("forearm" + side)
+        hand_eb = metarm.edit_bones.get("hand" + side)
+        if upper_eb and forearm_eb and hand_eb:
+            _p_ua = _meta_mw @ upper_eb.head
+            _p_el = _meta_mw @ forearm_eb.head
+            _p_ha = _meta_mw @ hand_eb.head
+            _span = _p_ha - _p_ua
+            if _span.length > 1e-4:
+                _dir = _span.normalized()
+                _proj = _p_ua + _dir * (_p_el - _p_ua).dot(_dir)
+                _dy = (_p_el - _proj).y
+                _dxz = ((_p_el.x - _proj.x) ** 2 + (_p_el.z - _proj.z) ** 2) ** 0.5
+                if _dy < 0.010 or _dxz > max(_dy, 1e-4) * 0.1:
+                    _fixed_el = _meta_mw_inv @ Vector((_proj.x, max(_p_el.y, _proj.y + 0.010), _proj.z))
+                    upper_eb.tail = _fixed_el
+                    forearm_eb.head = _fixed_el
 
     ##########  DETACH PHYSICS BONES,
 
@@ -1621,8 +1670,10 @@ def rig_character(
     if target_rig and target_rig.animation_data:
         for oDrv in target_rig.animation_data.drivers:
             if "_drv" in oDrv.data_path and "rotation_euler" in oDrv.data_path:
-                oDrv.array_index = 0
-                oDrv.driver.expression = "-((1-sy)*pi)"
+                if ".R" in oDrv.data_path:
+                    oDrv.driver.expression = "-((1-sy)*pi)"
+                else:
+                    oDrv.driver.expression = "((1-sy)*pi)"
             for variable in oDrv.driver.variables:
                 for target in variable.targets:
                     if ".03" in oDrv.data_path and target.data_path[-7:] == "scale.y":
@@ -1663,7 +1714,8 @@ def rig_character(
                     for oDrv in target_rig.animation_data.drivers:
                         dp = oDrv.data_path
                         if "_drv" in dp and "rotation_euler" in dp and side in dp and any(g in dp for g in FINGER_DIGITS):
-                            oDrv.driver.expression = "((1-sy)*pi)"
+                            expr = oDrv.driver.expression.strip()
+                            oDrv.driver.expression = expr[1:] if expr.startswith("-") else f"-{expr}"
     except Exception as ex_finger_polarity:
         print(f"[RIG] finger polarity check notice: {ex_finger_polarity}")
 

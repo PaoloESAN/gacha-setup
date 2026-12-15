@@ -15,6 +15,7 @@ LIGHT_DIR_ATTRS = frozenset({
     'lightDir',
     'legacyLightDir',
     'LightDirection',
+    'SP_LightDir',
     'SUN',
 })
 
@@ -821,7 +822,7 @@ def _vector_rotate_sign_for_euler_light(vr_node):
     return 1.0
 
 
-NPR_TREE_VERSION = 4
+NPR_TREE_VERSION = 5
 
 
 def clone_tree_for_npr(orig_tree, sun_props_ng=None, cache=None):

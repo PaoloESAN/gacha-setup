@@ -13,6 +13,57 @@ import bpy
 def assert_charactersettings(game, char_dir):
     """Run character settings assertions and return check result dictionaries."""
     checks = []
+    meshes = [o for o in bpy.data.objects if o.type == "MESH" and not o.name.startswith("WGT-")]
+
+    if game == "wuwa":
+        outline_modifiers = [
+            mod for mesh in meshes for mod in mesh.modifiers
+            if mod.type == "NODES" and mod.node_group and "outline" in mod.node_group.name.lower()
+        ]
+        checks.append({
+            "name": "EEVEE Required By Gustling Waters",
+            "passed": bpy.context.scene.render.engine == "BLENDER_EEVEE",
+            "message": f"Render engine: {bpy.context.scene.render.engine}",
+        })
+        rim_intensities = []
+        for group in bpy.data.node_groups:
+            if not group.name.startswith("Global Material Properties Main"):
+                continue
+            output = group.nodes.get("Global Properties") or next(
+                (node for node in group.nodes if node.type == 'GROUP_OUTPUT'), None)
+            if output and "Rim Intensity" in output.inputs:
+                rim_intensities.append(output.inputs["Rim Intensity"].default_value)
+        checks.append({
+            "name": "Rim Intensity Disabled",
+            "passed": bool(rim_intensities) and all(value == 0.0 for value in rim_intensities),
+            "message": f"Global Properties Rim Intensity: {rim_intensities}",
+        })
+        from setup_wizard.utils.modifier_utils import get_modifier_property
+        vertex_errors = [
+            f"{mod.name}: use_attribute={get_modifier_property(mod, 'Input_3_use_attribute')}, "
+            f"attribute={get_modifier_property(mod, 'Input_3_attribute_name')}"
+            for mod in outline_modifiers
+            if not get_modifier_property(mod, "Input_3_use_attribute")
+            or get_modifier_property(mod, "Input_3_attribute_name") != "Col"
+        ]
+        checks.append({
+            "name": "Vertex Color Attribute Compatible",
+            "passed": bool(outline_modifiers) and not vertex_errors,
+            "message": "; ".join(vertex_errors) if vertex_errors else "Outline thickness reads the Col attribute, not a color-socket string",
+        })
+        alpha_bindings = []
+        for mod in outline_modifiers:
+            for item in mod.node_group.interface.items_tree:
+                if item.item_type != "SOCKET" or item.in_out != "INPUT" or "material" not in item.name.lower():
+                    continue
+                mat = get_modifier_property(mod, item.identifier)
+                if mat and any(k in mat.name.lower() for k in ["alpha", "touming", "transparency", "fur", "flur"]):
+                    alpha_bindings.append(f"{mod.name}.{item.name}={mat.name}")
+        checks.append({
+            "name": "No Opaque Outlines On Alpha Cards",
+            "passed": not alpha_bindings,
+            "message": "; ".join(alpha_bindings) if alpha_bindings else "Alpha materials keep their own transparency and have no opaque hull",
+        })
 
     # 1. Color Management Check
     display_device = bpy.context.scene.display_settings.display_device
@@ -26,7 +77,6 @@ def assert_charactersettings(game, char_dir):
     })
 
     # 2. Outlines Geometry Nodes Modifier Check
-    meshes = [o for o in bpy.data.objects if o.type == "MESH" and not o.name.startswith("WGT-")]
     geo_node_meshes = []
     for m in meshes:
         for mod in m.modifiers:

@@ -1,6 +1,16 @@
 """Bind Kythera V2 face vectors to a real Sun and a head-relative basis."""
 import bpy
-from mathutils import Matrix
+from mathutils import Matrix, Vector
+
+
+def is_kythera_vectors_group(group):
+    return bool(
+        group and getattr(group, "bl_idname", "") == 'GeometryNodeTree'
+        and (
+            group.get('zzz_kythera_vectors')
+            or ("kythera" in group.name.lower() and "face vectors" in group.name.lower())
+        )
+    )
 
 
 def _face_material(material):
@@ -8,6 +18,30 @@ def _face_material(material):
         node.type == 'GROUP' and node.node_tree
         and "kythera's zzz face shader v2" in node.node_tree.name.lower()
         for node in material.node_tree.nodes))
+
+
+def _place_sun_above_cog(sun, owner, head, meshes):
+    """Place the character's Sun above the top settings cog (plate-settings)."""
+    plate_settings = owner.pose.bones.get('plate-settings')
+    if plate_settings is not None:
+        if sun.get('zzz_kythera_sun_placed') == 'cog':
+            return
+        ps_head = owner.matrix_world @ plate_settings.head
+        ps_tail = owner.matrix_world @ plate_settings.tail
+        sun.location = Vector((ps_tail.x, ps_tail.y, max(ps_head.z, ps_tail.z) + 0.15))
+        sun['zzz_kythera_sun_placed'] = 'cog'
+        return
+    if sun.get('zzz_kythera_sun_placed'):
+        return
+    if head is not None:
+        head_world = owner.matrix_world @ head.head
+        sun.location = Vector((head_world.x, head_world.y, head_world.z + 0.55))
+        sun['zzz_kythera_sun_placed'] = 'head'
+    elif meshes:
+        max_z = max((obj.matrix_world @ v.co).z for obj in meshes for v in obj.data.vertices)
+        owner_loc = owner.matrix_world.translation
+        sun.location = Vector((owner_loc.x, owner_loc.y, max_z + 0.45))
+        sun['zzz_kythera_sun_placed'] = 'mesh'
 
 
 def setup_kythera_lighting(context, armature=None, final=False):
@@ -27,8 +61,7 @@ def setup_kythera_lighting(context, armature=None, final=False):
         if not meshes:
             continue
         modifiers = [mod for obj in meshes for mod in obj.modifiers
-                     if mod.type == 'NODES' and mod.node_group
-                     and mod.node_group.get('zzz_kythera_vectors')]
+                     if mod.type == 'NODES' and is_kythera_vectors_group(mod.node_group)]
         tree = modifiers[0].node_group if modifiers else None
         # A copied character must get its own Sun and head basis.
         if tree and any(obj not in meshes and obj.type == 'MESH'
@@ -39,7 +72,7 @@ def setup_kythera_lighting(context, armature=None, final=False):
         basis = tree.nodes['Object Info.001'].inputs['Object'].default_value if tree else None
         if tree is None:
             template = next((group for group in bpy.data.node_groups
-                             if group.get('zzz_kythera_vectors') and not group.get('zzz_kythera_owner')), None)
+                             if is_kythera_vectors_group(group) and not group.get('zzz_kythera_owner')), None)
             if template is None:
                 continue
             tree = template.copy()
@@ -119,6 +152,7 @@ def setup_kythera_lighting(context, armature=None, final=False):
                 follow.target = owner
                 follow.subtarget = head.name
                 follow.inverse_matrix = matrix.inverted_safe()
+        _place_sun_above_cog(sun, owner, head, meshes)
         tree.nodes['Object Info'].inputs['Object'].default_value = sun
         tree.nodes['Object Info.001'].inputs['Object'].default_value = basis
         tree.nodes['Object Info.002'].inputs['Object'].default_value = basis
@@ -135,8 +169,7 @@ def setup_kythera_lighting(context, armature=None, final=False):
                             and socket.name == 'Light Direction'):
                         set_modifier_property(mod, socket.identifier, sun)
         for obj in meshes:
-            modifier = next((mod for mod in obj.modifiers if mod.type == 'NODES' and mod.node_group
-                             and mod.node_group.get('zzz_kythera_vectors')), None)
+            modifier = next((mod for mod in obj.modifiers if mod.type == 'NODES' and is_kythera_vectors_group(mod.node_group)), None)
             if modifier is None:
                 modifier = obj.modifiers.new('Kythera Face Vectors', 'NODES')
             modifier.node_group = tree

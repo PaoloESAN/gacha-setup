@@ -872,6 +872,98 @@
       "IMPORTANT_PLACEHOLDER_VALUE_KEEP_INDEX_ABOVE_0_finish_setup",
       "ake_setup_compositor_nodes",
       "ake_finish_setup"
+    ],
+    "SILVER_PALACE_OT_setup_wizard_ui": [
+      "IMPORTANT_PLACEHOLDER_VALUE_KEEP_INDEX_ABOVE_0_setup_wizard_ui",
+      "import_character_model",
+      "delete_empties",
+      "import_materials",
+      "replace_default_materials",
+      "import_character_textures",
+      "sp_setup_outlines",
+      "rig_character",
+      "sp_setup_head_driver",
+      "set_color_management_to_standard",
+      "sp_finish_setup"
+    ],
+    "SILVER_PALACE_OT_setup_wizard_ui_no_outlines": [
+      "IMPORTANT_PLACEHOLDER_VALUE_KEEP_INDEX_ABOVE_0_setup_wizard_ui",
+      "import_character_model",
+      "delete_empties",
+      "import_materials",
+      "replace_default_materials",
+      "import_character_textures",
+      "rig_character",
+      "sp_setup_head_driver",
+      "set_color_management_to_standard",
+      "sp_finish_setup"
+    ],
+    "SILVER_PALACE_OT_set_up_character": [
+      "IMPORTANT_PLACEHOLDER_VALUE_KEEP_INDEX_ABOVE_0_set_up_character",
+      "import_character_model",
+      "delete_empties"
+    ],
+    "SILVER_PALACE_OT_set_up_materials": [
+      "IMPORTANT_PLACEHOLDER_VALUE_KEEP_INDEX_ABOVE_0_set_up_materials",
+      "import_materials",
+      "replace_default_materials",
+      "import_character_textures"
+    ],
+    "SILVER_PALACE_OT_set_up_outlines": [
+      "IMPORTANT_PLACEHOLDER_VALUE_KEEP_INDEX_ABOVE_0_set_up_outlines",
+      "sp_setup_outlines"
+    ],
+    "SILVER_PALACE_OT_finish_setup": [
+      "IMPORTANT_PLACEHOLDER_VALUE_KEEP_INDEX_ABOVE_0_finish_setup",
+      "sp_setup_head_driver",
+      "set_color_management_to_standard",
+      "sp_finish_setup"
+    ],
+    "silver_palace.setup_wizard_ui": [
+      "IMPORTANT_PLACEHOLDER_VALUE_KEEP_INDEX_ABOVE_0_setup_wizard_ui",
+      "import_character_model",
+      "delete_empties",
+      "import_materials",
+      "replace_default_materials",
+      "import_character_textures",
+      "sp_setup_outlines",
+      "rig_character",
+      "sp_setup_head_driver",
+      "set_color_management_to_standard",
+      "sp_finish_setup"
+    ],
+    "silver_palace.setup_wizard_ui_no_outlines": [
+      "IMPORTANT_PLACEHOLDER_VALUE_KEEP_INDEX_ABOVE_0_setup_wizard_ui",
+      "import_character_model",
+      "delete_empties",
+      "import_materials",
+      "replace_default_materials",
+      "import_character_textures",
+      "rig_character",
+      "sp_setup_head_driver",
+      "set_color_management_to_standard",
+      "sp_finish_setup"
+    ],
+    "silver_palace.set_up_character": [
+      "IMPORTANT_PLACEHOLDER_VALUE_KEEP_INDEX_ABOVE_0_set_up_character",
+      "import_character_model",
+      "delete_empties"
+    ],
+    "silver_palace.set_up_materials": [
+      "IMPORTANT_PLACEHOLDER_VALUE_KEEP_INDEX_ABOVE_0_set_up_materials",
+      "import_materials",
+      "replace_default_materials",
+      "import_character_textures"
+    ],
+    "silver_palace.set_up_outlines": [
+      "IMPORTANT_PLACEHOLDER_VALUE_KEEP_INDEX_ABOVE_0_set_up_outlines",
+      "sp_setup_outlines"
+    ],
+    "silver_palace.finish_setup": [
+      "IMPORTANT_PLACEHOLDER_VALUE_KEEP_INDEX_ABOVE_0_finish_setup",
+      "sp_setup_head_driver",
+      "set_color_management_to_standard",
+      "sp_finish_setup"
     ]
   }
 }

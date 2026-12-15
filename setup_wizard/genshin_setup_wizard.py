@@ -267,41 +267,65 @@ def _get_bundled_addon_version(zip_path):
     return None
 
 
-def _get_installed_addon_info(search_key):
-    """Return (module_name, version_tuple, module_obj) for an installed addon matching search_key."""
+def _get_all_installed_addon_infos(search_key):
+    """Return list of (module_name, version_tuple, module_obj) for all installed addons matching search_key."""
     import addon_utils
-    from setup_wizard.utils.optional_addons import find_addon
-    mod_name = find_addon(search_key)
-    if not mod_name:
-        return None, None, None
-    mod_obj = next((m for m in addon_utils.modules(refresh=False) if m.__name__ == mod_name), None)
-    ver = None
-    if mod_obj is not None:
-        bl_ver = addon_utils.module_bl_info(mod_obj).get('version')
-        if isinstance(bl_ver, (tuple, list)):
-            ver = tuple(bl_ver)
-    return mod_name, ver, mod_obj
+    key = search_key.lower()
+    results = []
+    for mod_obj in addon_utils.modules(refresh=False):
+        name = mod_obj.__name__
+        info = addon_utils.module_bl_info(mod_obj)
+        title = info.get('name', '')
+        if key in name.lower() or key in title.lower():
+            bl_ver = info.get('version')
+            ver = tuple(bl_ver) if isinstance(bl_ver, (tuple, list)) else None
+            results.append((name, ver, mod_obj))
+    return results
+
+
+def _purge_module_from_sys(mod_name):
+    """Remove mod_name and all its submodules from sys.modules and invalidate import caches."""
+    import importlib
+    import sys
+    prefix = f'{mod_name}.'
+    for key in [k for k in list(sys.modules) if k == mod_name or k.startswith(prefix)]:
+        sys.modules.pop(key, None)
+    importlib.invalidate_caches()
 
 
 def _uninstall_addon_module(mod_name, mod_obj=None):
-    """Disable and remove an installed addon module before replacing it."""
+    """Disable, remove, and purge an installed addon module before replacing it."""
     import addon_utils
     import shutil
     try:
         addon_utils.disable(mod_name, default_set=True)
     except Exception:
         pass
+    if mod_name.startswith('bl_ext.'):
+        parts = mod_name.split('.')
+        if len(parts) >= 3 and hasattr(bpy.ops, 'extensions'):
+            try:
+                bpy.ops.extensions.package_uninstall(repo_index=0, pkg_id=parts[2])
+            except Exception:
+                pass
     try:
         bpy.ops.preferences.addon_remove(module=mod_name)
     except Exception as ex:
         print(f'Notice removing addon {mod_name}: {ex}')
     if mod_obj is not None and getattr(mod_obj, '__file__', None):
         mod_dir = os.path.dirname(os.path.abspath(mod_obj.__file__))
-        if os.path.isdir(mod_dir) and os.path.basename(mod_dir).lower() != 'addons':
+        if os.path.isdir(mod_dir) and os.path.basename(mod_dir).lower() not in ('addons', 'user_default'):
             try:
                 shutil.rmtree(mod_dir)
             except Exception:
                 pass
+    try:
+        entry = bpy.context.preferences.addons.get(mod_name)
+        if entry is not None:
+            bpy.context.preferences.addons.remove(entry)
+    except Exception:
+        pass
+    _purge_module_from_sys(mod_name)
     addon_utils.modules(refresh=True)
 
 
@@ -312,7 +336,7 @@ def on_register():
         addons_to_check = {
             'rigify': ('rigify', ''),
             'expy': ('Expy-Kit-main', 'Expy-Kit-v052.zip'),
-            'ueformat': ('io_scene_ueformat', 'ueformat-blender.zip'),
+            'ueformat': ('io_scene_ueformat', 'ueformat-blender-2.1.1.zip'),
         }
 
         for search_key, (default_module, filename) in addons_to_check.items():
@@ -327,13 +351,25 @@ def on_register():
                 if search_key in ('expy', 'ueformat') and filename:
                     bundled_path = os.path.join(os.path.dirname(__file__), 'dependencies', filename)
                     bundled_ver = _get_bundled_addon_version(bundled_path)
-                    mod_name, inst_ver, mod_obj = _get_installed_addon_info(search_key)
-                    if bundled_ver and mod_name and (inst_ver is None or inst_ver < bundled_ver):
-                        print(f'[SETUP WIZARD] Replacing {mod_name} version {inst_ver} with bundled {bundled_ver}...')
-                        _uninstall_addon_module(mod_name, mod_obj)
-                        name = install_addon(default_module, filename, search_key, overwrite=True)
-                        if name:
-                            installed.append(name)
+                    matches = _get_all_installed_addon_infos(search_key)
+                    outdated = [
+                        (m_name, m_ver, m_obj)
+                        for m_name, m_ver, m_obj in matches
+                        if bundled_ver and (m_ver is None or m_ver < bundled_ver)
+                    ]
+                    if outdated:
+                        for m_name, m_ver, m_obj in outdated:
+                            print(f'[SETUP WIZARD] Replacing {m_name} version {m_ver} with bundled {bundled_ver}...')
+                            _uninstall_addon_module(m_name, m_obj)
+                        remaining = _get_all_installed_addon_infos(search_key)
+                        has_current = any(
+                            m_ver is not None and m_ver >= bundled_ver
+                            for _, m_ver, _ in remaining
+                        )
+                        if not has_current:
+                            name = install_addon(default_module, filename, search_key, overwrite=True)
+                            if name:
+                                installed.append(name)
                 continue
             if filename:
                 name = install_addon(default_module, filename, search_key)
@@ -358,11 +394,13 @@ def install_addon(addon, filename, search_key="", overwrite=False):
         print(f'Installing addon: {addon_path}')
         result = bpy.ops.preferences.addon_install(filepath=addon_path, overwrite=overwrite)
         import addon_utils
+        _purge_module_from_sys(addon)
         addon_utils.modules(refresh=True)
         from setup_wizard.utils.optional_addons import find_addon
         module = find_addon(search_key or addon)
         if result != {'FINISHED'} or module is None:
             raise RuntimeError(f'Could not install dependency: {addon}')
+        _purge_module_from_sys(module)
         # A newly installed dependency must never stay enabled by default.
         addon_utils.disable(module, default_set=True)
         metadata = next((mod for mod in addon_utils.modules(refresh=False)

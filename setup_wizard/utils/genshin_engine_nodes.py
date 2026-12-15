@@ -99,11 +99,47 @@ def _configure_eye_depth(materials):
                                                     for child in node.node_tree.nodes)]
         for node in existing_depth:
             node.node_tree = eye_depth()
+        output = next((node for node in tree.nodes if node.type == 'OUTPUT_MATERIAL'
+                       and node.is_active_output), None)
+        # In Goo Engine 4.2+ (EEVEE Next), feeding ShaderNodeSetDepth into a
+        # Mix Shader with Transparent BSDF on a refractive pupil material
+        # evaluates to black. Bypass an inactive (Fac=0, unlinked) Mix Shader
+        # on the native path so SetDepth connects directly to Material Output.
+        if (output is not None and 'highlight' not in name
+                and tree.get('gacha_goo_links')):
+            try:
+                variants = json.loads(tree['gacha_goo_links'])
+                native_links = variants.get('native') or []
+                updated = False
+                bypassed_mixes = []
+                new_native = []
+                for entry in native_links:
+                    src_n, src_s, dst_n, dst_s = entry
+                    dst_node = tree.nodes.get(dst_n)
+                    if (dst_node is not None and dst_node.type == 'MIX_SHADER'
+                            and not dst_node.inputs[0].is_linked
+                            and dst_node.inputs[0].default_value == 0.0
+                            and any(l.to_node == output and l.to_socket.identifier == 'Surface'
+                                    for l in dst_node.outputs[0].links)):
+                        new_native.append([src_n, src_s, output.name, 'Surface'])
+                        bypassed_mixes.append(dst_node.name)
+                        updated = True
+                    else:
+                        new_native.append(entry)
+                if updated:
+                    variants['native'] = new_native
+                    portable_links = list(variants.get('portable') or [])
+                    for mix_name in bypassed_mixes:
+                        mix_to_out = [mix_name, 'Shader', output.name, 'Surface']
+                        if mix_to_out not in portable_links:
+                            portable_links.append(mix_to_out)
+                    variants['portable'] = portable_links
+                    tree['gacha_goo_links'] = json.dumps(variants)
+            except (ValueError, TypeError):
+                pass
         if tree.get('gacha_goo_links') or any(
                 any(socket.is_linked for socket in node.outputs) for node in existing_depth):
             continue
-        output = next((node for node in tree.nodes if node.type == 'OUTPUT_MATERIAL'
-                       and node.is_active_output), None)
         if output is None or not output.inputs['Surface'].is_linked:
             continue
         if 'highlight' in name:

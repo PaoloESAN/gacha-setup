@@ -481,6 +481,12 @@ class GenshinImpactGeometryNodesSetup(GameGeometryNodesSetup):
         mesh = bpy.context.scene.objects.get(mesh_name) or bpy.data.objects.get(mesh_name)
         if not mesh:
             return None
+        non_outline_mats = [
+            s.material for s in mesh.material_slots
+            if s and s.material and 'outline' not in s.material.name.lower()
+        ]
+        if non_outline_mats and all(_is_pgr_transparent_material(m) for m in non_outline_mats):
+            return None
 
         for outlines_node_group_name in self.outlines_node_group_names:
             outlines_node_group = bpy.data.node_groups.get(outlines_node_group_name)
@@ -575,6 +581,12 @@ class V3_GenshinImpactGeometryNodesSetup(GameGeometryNodesSetup):
             return None
         mesh = bpy.context.scene.objects.get(mesh_name) or bpy.data.objects.get(mesh_name)
         if not mesh:
+            return None
+        non_outline_mats = [
+            s.material for s in mesh.material_slots
+            if s and s.material and 'outline' not in s.material.name.lower()
+        ]
+        if non_outline_mats and all(_is_pgr_transparent_material(m) for m in non_outline_mats):
             return None
 
         from setup_wizard.utils.neuvillette_wings import is_neuvillette_wing, configure_neuvillette_wings
@@ -1146,11 +1158,17 @@ class V4_GenshinImpactGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
         VFX_SHADER_INPUT_NAME = self.shader_node_names.VFX_SHADER_INPUT
 
         vfx_shader_node = material.node_tree.nodes.get(VFX_SHADER_NODE_NAME)
+        if not vfx_shader_node:
+            return
+        star_cloak_input = vfx_shader_node.inputs.get(self.shader_node_names.STAR_CLOAK_TYPE)
+        if not star_cloak_input:
+            return
         for starcloak_type in starcloak_types:
-            if vfx_shader_node.inputs.get(self.shader_node_names.STAR_CLOAK_TYPE).default_value == starcloak_type.value:
+            if star_cloak_input.default_value == starcloak_type.value:
                 self.__connect_main_shader_to_vfx_shader(material, MAIN_SHADER_NODE_NAME, MAIN_SHADER_OUTPUT_NAME, VFX_SHADER_NODE_NAME, VFX_SHADER_INPUT_NAME)
                 vfx_main_shader = material.node_tree.nodes.get(MAIN_SHADER_NODE_NAME)
-                vfx_main_shader.mute = False
+                if vfx_main_shader:
+                    vfx_main_shader.mute = False
 
     def __connect_main_shader_to_vfx_shader(self, 
                                             material, 
@@ -1159,12 +1177,48 @@ class V4_GenshinImpactGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
                                             vfx_shader_node_name, 
                                             vfx_shader_input_name
                                             ):
-        main_shader_node = material.node_tree.nodes.get(main_shader_node_name)
-        vfx_shader_node = material.node_tree.nodes.get(vfx_shader_node_name)
+        nt = material.node_tree
+        main_shader_node = nt.nodes.get(main_shader_node_name)
+        vfx_shader_node = nt.nodes.get(vfx_shader_node_name)
+        if not vfx_shader_node:
+            return
 
-        output = main_shader_node.outputs.get(main_shader_output_name)
+        if not main_shader_node:
+            body_mat = bpy.data.materials.get(self.material_names.BODY)
+            body_template = body_mat.node_tree.nodes.get(self.shader_node_names.BODY_SHADER) if body_mat and body_mat.node_tree else None
+            body_ng = getattr(body_template, 'node_tree', None) or bpy.data.node_groups.get('HoYoverse - GI Body')
+            if not body_ng:
+                return
+            main_shader_node = nt.nodes.new('ShaderNodeGroup')
+            main_shader_node.name = main_shader_node_name
+            main_shader_node.node_tree = body_ng
+            main_shader_node.location = (vfx_shader_node.location.x - 350, vfx_shader_node.location.y - 250)
+
+            gp = nt.nodes.get('Global Properties')
+            if gp:
+                for out_s in gp.outputs:
+                    if out_s.name in main_shader_node.inputs:
+                        nt.links.new(out_s, main_shader_node.inputs[out_s.name])
+                    elif out_s.name == 'Sharp Lit Colour' and 'Sharp Light Colour' in main_shader_node.inputs:
+                        nt.links.new(out_s, main_shader_node.inputs['Sharp Light Colour'])
+                    elif out_s.name == 'Soft Lit Colour' and 'Soft Light Colour' in main_shader_node.inputs:
+                        nt.links.new(out_s, main_shader_node.inputs['Soft Light Colour'])
+
+            uv_lerp = nt.nodes.get('UV Lerp')
+            if uv_lerp and 'UV' in main_shader_node.inputs:
+                nt.links.new(uv_lerp.outputs[0], main_shader_node.inputs['UV'])
+
+            diffuse = nt.nodes.get('Glass_Diffuse') or nt.nodes.get('Main_Diffuse')
+            if diffuse:
+                if 'Diffuse Color' in main_shader_node.inputs:
+                    nt.links.new(diffuse.outputs['Color'], main_shader_node.inputs['Diffuse Color'])
+                if 'Diffuse Alpha' in main_shader_node.inputs:
+                    nt.links.new(diffuse.outputs['Alpha'], main_shader_node.inputs['Diffuse Alpha'])
+
+        output = main_shader_node.outputs.get(main_shader_output_name) or (main_shader_node.outputs[0] if main_shader_node.outputs else None)
         input = vfx_shader_node.inputs.get(vfx_shader_input_name)
-        material.node_tree.links.new(output, input)
+        if output and input:
+            nt.links.new(output, input)
 
 def configure_hsr_hair_transparency():
     """
@@ -1429,6 +1483,12 @@ class HonkaiStarRailGeometryNodesSetup(GameGeometryNodesSetup):
         mesh = bpy.context.scene.objects.get(mesh_name) or bpy.data.objects.get(mesh_name)
         if not mesh:
             return None
+        non_outline_mats = [
+            s.material for s in mesh.material_slots
+            if s and s.material and 'outline' not in s.material.name.lower()
+        ]
+        if non_outline_mats and all(_is_pgr_transparent_material(m) for m in non_outline_mats):
+            return None
 
         for outlines_node_group_name in self.outlines_node_group_names:
             outlines_node_group = bpy.data.node_groups.get(outlines_node_group_name)
@@ -1604,6 +1664,24 @@ class StellarToonGeometryNodesSetup(HonkaiStarRailGeometryNodesSetup):
         return modifier
 
 
+def _is_pgr_transparent_material(mat) -> bool:
+    if not mat:
+        return False
+    if getattr(mat, 'surface_render_method', None) == 'BLENDED':
+        return True
+    if getattr(mat, 'blend_method', None) == 'BLEND':
+        return True
+    nt = getattr(mat, 'node_tree', None)
+    if nt:
+        if nt.nodes.get('EyeShadow_Mix') is not None:
+            return True
+        for node in nt.nodes:
+            if node.type == 'GROUP' and 'Enable Alpha' in node.inputs:
+                if node.inputs['Enable Alpha'].default_value >= 0.5:
+                    return True
+    return False
+
+
 class PunishingGrayRavenGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
     GEOMETRY_NODES_MATERIAL_IGNORE_LIST = []
     MESH_IGNORE_LIST = [
@@ -1628,7 +1706,7 @@ class PunishingGrayRavenGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
 
         local_mesh_names_to_create_geometry_nodes_on = [
             mesh.name for mesh in bpy.data.meshes if [
-                material for material in mesh.materials if material.name.startswith(JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX)
+                material for material in mesh.materials if material and material.name.startswith(JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX)
             ]
         ]
         local_mesh_names_to_create_geometry_nodes_on = [
@@ -1647,6 +1725,12 @@ class PunishingGrayRavenGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
 
     def create_geometry_nodes_modifier(self, mesh_name):
         mesh = bpy.context.scene.objects[mesh_name]
+        non_outline_mats = [
+            s.material for s in mesh.material_slots
+            if s and s.material and 'outline' not in s.material.name.lower()
+        ]
+        if non_outline_mats and all(_is_pgr_transparent_material(m) for m in non_outline_mats):
+            return None
 
         for outlines_node_group_name in self.outlines_node_group_names:
             outlines_node_group = bpy.data.node_groups.get(outlines_node_group_name)
@@ -1720,7 +1804,7 @@ class V2_PunishingGrayRavenGeometryNodesSetup(GameGeometryNodesSetup):
 
         local_mesh_names_to_create_geometry_nodes_on = [
             mesh.name for mesh in bpy.data.meshes if [
-                material for material in mesh.materials if material.name.startswith(JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX)
+                material for material in mesh.materials if material and material.name.startswith(JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX)
             ]
         ]
         local_mesh_names_to_create_geometry_nodes_on = [
@@ -1742,6 +1826,12 @@ class V2_PunishingGrayRavenGeometryNodesSetup(GameGeometryNodesSetup):
             return None
         mesh = bpy.context.scene.objects.get(mesh_name) or bpy.data.objects.get(mesh_name)
         if not mesh:
+            return None
+        non_outline_mats = [
+            s.material for s in mesh.material_slots
+            if s and s.material and 'outline' not in s.material.name.lower()
+        ]
+        if non_outline_mats and all(_is_pgr_transparent_material(m) for m in non_outline_mats):
             return None
 
         for outlines_node_group_name in self.outlines_node_group_names:
@@ -1765,8 +1855,9 @@ class ZenlessZoneZeroGeometryNodesSetup(GameGeometryNodesSetup):
         super().__init__(blender_operator, context)
 
     def setup_geometry_nodes(self):
+        from setup_wizard.utils.zzz_kythera_lighting import is_kythera_vectors_group
         use_kythera_sun = (getattr(self.context.scene, 'zzz_shader_type', 'LEGACY') == 'KYTHERA'
-                           and any(group.get('zzz_kythera_vectors') for group in bpy.data.node_groups))
+                           and any(is_kythera_vectors_group(group) for group in bpy.data.node_groups))
         if use_kythera_sun:
             from setup_wizard.utils.zzz_kythera_lighting import setup_kythera_lighting
             setup_kythera_lighting(self.context)
@@ -2493,8 +2584,24 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
                         if slot.material.get("ww_no_outline"):
                             continue
                         mat_low = slot.material.name.lower()
+                        original_low = str(slot.material.get("ww_original_name", "")).lower()
+                        # Layered alpha cards must keep their own transparency.
+                        # An opaque/flipped outline hull covers their interior
+                        # and appears as large black patches on the clothing.
+                        if slot.material.get("ww_is_alpha_material") or any(
+                            k in mat_low or k in original_low
+                            for k in ["alpha", "touming", "transparency", "fur", "flur"]
+                        ):
+                            continue
                         if not any(ign in mat_low for ign in ["eye", "star", "highlight", "outline"]):
                             char_materials.append(slot.material)
+
+                # A color socket cannot be assigned the attribute's name directly.
+                # In Blender/Goo 4.1 that leaves Vertex Colors in VALUE mode and
+                # reports "Property type does not match input socket". Use the
+                # companion attribute fields through the cross-version helper.
+                set_modifier_property(mod, 'Input_3_use_attribute', True)
+                set_modifier_property(mod, 'Input_3_attribute_name', 'Col')
 
                 def _set_outline_input(socket_name, val):
                     if hasattr(active_ol_group, "interface") and hasattr(active_ol_group.interface, "items_tree"):
@@ -2537,7 +2644,6 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
                 outline_configs = {
                     'Rotate Normals **UNUSED**': 90,
                     'Use Base Geometry?': 1,
-                    'Vertex Colors': 'Col',
                     'Use Vertex Colors?': 1,
                     'Screen Space Switch': 0.0,
                     'Outline Thickness': float(getattr(bpy.context.scene, "ww_outline_thickness", 0.2)),
@@ -2562,10 +2668,15 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
                         base_p = part_mat_name[5:]
                         specific_ol_mat = bpy.data.materials.get(f"WW - Outlines {base_p}")
                     if not specific_ol_mat:
+                        # Match the longest complete part name. In particular,
+                        # Alpha02 must not fall back to Alpha's outline/texture.
+                        candidates = []
                         for m in bpy.data.materials:
-                            if m.name.startswith("WW - Outlines ") and any(p in m.name.lower() for p in part_mat_name.lower().split()):
-                                specific_ol_mat = m
-                                break
+                            if not m.name.startswith("WW - Outlines "):
+                                continue
+                            if part_mat_name.startswith(m.name.replace("WW - Outlines ", "WW - ")):
+                                candidates.append(m)
+                        specific_ol_mat = max(candidates, key=lambda m: len(m.name), default=None)
                     target_ol = specific_ol_mat or outline_mat
                     if target_ol:
                         _set_outline_input(f"Outline {idx} Material", target_ol)

@@ -37,10 +37,10 @@ def _find_target_rig(context):
 def _is_zzz_kythera_v2(context, rig_obj):
     if getattr(context.scene, "zzz_shader_type", "LEGACY") == "KYTHERA":
         return True
-    if any(group.get("zzz_kythera_vectors") for group in bpy.data.node_groups):
-        return True
     try:
-        from setup_wizard.utils.zzz_kythera_lighting import is_kythera_v2_material
+        from setup_wizard.utils.zzz_kythera_lighting import is_kythera_v2_material, is_kythera_vectors_group
+        if any(is_kythera_vectors_group(group) for group in bpy.data.node_groups):
+            return True
         for obj in bpy.data.objects:
             if obj.type != "MESH":
                 continue

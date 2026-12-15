@@ -3,7 +3,7 @@ import os
 bl_info = {
     "name": "Gacha Setup",
     "author": "Mken, OctavoPE, Enthralpy, Zutomi",
-    "version": (3, 9, 4),
+    "version": (3, 9, 5),
     "blender": (4, 1, 0),
     "location": "3D View > Sidebar > Gacha Setup",
     "description": "An addon to streamline the character model setup process for Gacha games in Blender 4.1+",
@@ -45,6 +45,26 @@ else:
     import setup_wizard.ui.pgr_ui_setup_wizard_menu
     import setup_wizard.ui.hi3_ui_setup_wizard_menu
     import setup_wizard.ui.hna_ui_setup_wizard_menu
+    from setup_wizard.sp_operations import (
+        SP_OT_SilverPalaceSetupWizardUI,
+        SP_OT_SetUpCharacter,
+        SP_OT_SetUpMaterials,
+        SP_OT_SetUpOutlines,
+        SP_OT_SetUpHeadDriver,
+        SP_OT_FinishSetup,
+        SP_OT_CreateShapekeyPanel,
+    )
+    from setup_wizard.ui.sp_ui_setup_wizard_menu import (
+        SP_PT_Setup_Wizard_UI_Layout,
+        SP_PT_Basic_Setup_Wizard_UI_Layout,
+        SP_PT_Advanced_Setup_Wizard_UI_Layout,
+    )
+    from setup_wizard.ui.sp_character_settings import (
+        SP_OT_ResetCharacterSettings,
+        SP_PT_CharacterSettings,
+        register as register_sp_properties,
+        unregister as unregister_sp_properties,
+    )
     from setup_wizard.character_rig_setup.character_rigger_operator import (
         GI_OT_RigCharacter,
         GI_OT_CharacterRiggerOperator,
@@ -507,6 +527,18 @@ else:
         HI3_OT_SetupFaceRig,
         HNA_OT_SetupFaceRig,
         MILASTRA_OT_SetupWizardUI,
+        SP_OT_SilverPalaceSetupWizardUI,
+        SP_OT_SetUpCharacter,
+        SP_OT_SetUpMaterials,
+        SP_OT_SetUpOutlines,
+        SP_OT_SetUpHeadDriver,
+        SP_OT_FinishSetup,
+        SP_OT_CreateShapekeyPanel,
+        SP_PT_Setup_Wizard_UI_Layout,
+        SP_PT_Basic_Setup_Wizard_UI_Layout,
+        SP_PT_Advanced_Setup_Wizard_UI_Layout,
+        SP_OT_ResetCharacterSettings,
+        SP_PT_CharacterSettings,
     ]
 
     _register_classes, _unregister_classes = bpy.utils.register_classes_factory(classes)
@@ -580,6 +612,7 @@ else:
         from setup_wizard.ui.nte_character_settings import register_nte_properties
         register_nte_properties()
         register_hna_properties()
+        register_sp_properties()
         setup_wizard.services.isolation.register()
         bpy.app.handlers.render_init[:] = [
             h for h in bpy.app.handlers.render_init
@@ -621,6 +654,7 @@ else:
         from setup_wizard.ui.nte_character_settings import unregister_nte_properties
         unregister_nte_properties()
         unregister_hna_properties()
+        unregister_sp_properties()
         unregister_hi3_properties()
         addon_icon_manager.unregister_icons()
         if gacha_rig_ui_load_post_handler in bpy.app.handlers.load_post:

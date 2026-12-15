@@ -85,6 +85,8 @@ class GameTextureImporterFactory:
             return HonkaiImpact3rdTextureImporterFacade(blender_operator, context)
         elif game_type == GameType.HONKAI_NEXUS_ANIMA.name:
             return HonkaiNexusAnimaTextureImporterFacade(blender_operator, context)
+        elif game_type == GameType.SILVER_PALACE.name:
+            return SilverPalaceTextureImporterFacade(blender_operator, context)
         else:
             raise Exception(f'Unknown {GameType}: {game_type}')
 
@@ -1927,6 +1929,9 @@ class NevernessToEvernessTextureImporterFacade(GameTextureImporter):
                                     except Exception:
                                         pass
 
+            from setup_wizard.replace_default_materials_setup.game_default_material_replacers import apply_nte_fur_material_setup
+            apply_nte_fur_material_setup(mat, best_diff=best_diff)
+
         from setup_wizard.replace_default_materials_setup.game_default_material_replacers import ensure_hair_white_texture
         ensure_hair_white_texture(folder, image_files)
 
@@ -2727,6 +2732,11 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
                         id_img = create_outline_image_copy(
                             mat.node_tree.nodes["Face Diffuse"].image, 'Non-Color', '_outline_id')
 
+                if any(ign in base_part.lower() for ign in ["alpha", "touming", "transparency", "fur", "flur"]):
+                    # Masked cards have no solid inverted hull. In particular,
+                    # don't clone Alpha's opaque outline onto Alpha02.
+                    continue
+
                 outline_mat_name = f"WW - Outlines {base_part}{version} {char_name}" if version else f"WW - Outlines {base_part} {char_name}"
                 part_ol_mat = bpy.data.materials.get(outline_mat_name)
                 if not part_ol_mat:
@@ -3169,11 +3179,21 @@ class HonkaiImpact3rdTextureImporterFacade(GameTextureImporter):
                         break
             tex_envs = self._extract_json_tex_envs(jdata) if jdata else {}
 
-            # 1. Match Color/Diffuse (_MainTex / _DiffuseTex1)
+            # 1. Match Color/Diffuse (_MainTex / _EyeMainTex / _DiffuseTex1 / BaseColor role)
             diff_img = (
                 resolve_tex_by_name(tex_envs.get("_MainTex"), 'sRGB')
+                or resolve_tex_by_name(tex_envs.get("_EyeMainTex"), 'sRGB')
                 or resolve_tex_by_name(tex_envs.get("_DiffuseTex1"), 'sRGB')
+                or resolve_tex_by_name(tex_envs.get("_BaseMap"), 'sRGB')
             )
+            if not diff_img and jdata and isinstance(jdata.get("textures"), list):
+                for _t_entry in jdata["textures"]:
+                    if isinstance(_t_entry, dict) and not _t_entry.get("empty") and _t_entry.get("role") == "BaseColor":
+                        _t_slot = _t_entry.get("slot")
+                        if _t_slot and _t_slot in tex_envs:
+                            diff_img = resolve_tex_by_name(tex_envs.get(_t_slot), 'sRGB')
+                            if diff_img:
+                                break
             if not diff_img and not jdata:
                 orig_tex = mat.get('_original_fbx_texture')
                 if orig_tex:
@@ -3232,15 +3252,51 @@ class HonkaiImpact3rdTextureImporterFacade(GameTextureImporter):
                                     if fn.type == 'TEX_IMAGE':
                                         fn.image = fm_img
 
+            tex2_img = None
+            if (
+                diff_img
+                and jdata
+                and tex_envs.get("_MainTex2")
+                and str(jdata.get("renderType", "")).lower() != "transparent"
+                and "dualface" not in str(jdata.get("shader", "")).lower()
+            ):
+                tex2_img = resolve_tex_by_name(tex_envs.get("_MainTex2"), 'sRGB')
+
             # Assign to material nodes
             sh_node = mat.node_tree.nodes.get('Group.005') or mat.node_tree.nodes.get('Outlines')
             for node in mat.node_tree.nodes:
                 if node.type == 'TEX_IMAGE':
                     n_label = (node.label or node.name).lower()
                     n_name = node.name.lower()
+                    if n_name in ('hi3_maintex2',):
+                        continue
                     if n_name in ('image texture.001', 'outline_diffuse') or ('maintex' in n_label or 'diffuse' in n_label or 'color' in n_label) and 'lightmap' not in n_label and 'exp' not in n_label:
                         if diff_img:
                             node.image = diff_img
+                            if tex2_img and sh_node and '_MainTex' in sh_node.inputs and n_name != 'outline_diffuse':
+                                tex2_node = mat.node_tree.nodes.get('HI3_MainTex2')
+                                if tex2_node is None:
+                                    tex2_node = mat.node_tree.nodes.new('ShaderNodeTexImage')
+                                    tex2_node.name = 'HI3_MainTex2'
+                                    tex2_node.label = 'MainTex2 (Cloth Overlay)'
+                                    tex2_node.location = (node.location.x, node.location.y - 320)
+                                tex2_node.image = tex2_img
+                                mix_node = mat.node_tree.nodes.get('HI3_MainTex2_Blend')
+                                if mix_node is None:
+                                    mix_node = mat.node_tree.nodes.new('ShaderNodeMix')
+                                    mix_node.name = 'HI3_MainTex2_Blend'
+                                    mix_node.data_type = 'RGBA'
+                                    mix_node.blend_type = 'MIX'
+                                    mix_node.clamp_factor = True
+                                    mix_node.location = (node.location.x + 300, node.location.y - 120)
+                                links = mat.node_tree.links
+                                main_in = sh_node.inputs['_MainTex']
+                                for l in list(main_in.links):
+                                    links.remove(l)
+                                links.new(tex2_node.outputs['Alpha'], mix_node.inputs['Factor'])
+                                links.new(node.outputs['Color'], mix_node.inputs[6])
+                                links.new(tex2_node.outputs['Color'], mix_node.inputs[7])
+                                links.new(mix_node.outputs[2], main_in)
                         elif jdata:
                             # A JSON with no diffuse texture uses its solid _Color;
                             # do not borrow another part's texture (e.g. EyeShadow).
@@ -3341,6 +3397,41 @@ class HonkaiNexusAnimaTextureImporterFacade(GameTextureImporter):
             high_level_step_name=self.blender_operator.high_level_step_name,
             game_type=GameType.HONKAI_NEXUS_ANIMA.name
         )
+
+
+class SilverPalaceTextureImporterFacade(GameTextureImporter):
+    def __init__(self, blender_operator, context):
+        self.blender_operator = blender_operator
+        self.context = context
+
+    def import_textures(self):
+        from setup_wizard.utils.sp_material_utils import import_sp_textures, resolve_sp_character_dir
+        cache_enabled = self.context.window_manager.cache_enabled
+        directory = resolve_sp_character_dir(self.context, getattr(self.blender_operator, 'file_directory', None))
+        if not directory or not os.path.isdir(directory):
+            bpy.ops.genshin.import_textures(
+                'INVOKE_DEFAULT',
+                next_step_idx=self.blender_operator.next_step_idx,
+                file_directory=self.blender_operator.file_directory,
+                invoker_type=self.blender_operator.invoker_type,
+                high_level_step_name=self.blender_operator.high_level_step_name,
+                game_type=GameType.SILVER_PALACE.name,
+            )
+            return {'FINISHED'}
+
+        count = import_sp_textures(self.context, directory=directory)
+        self.blender_operator.report({'INFO'}, f'Imported Silver Palace textures for {count} material(s)!')
+        if cache_enabled and directory:
+            cache_using_cache_key(get_cache(cache_enabled), CHARACTER_MODEL_FOLDER_FILE_PATH, directory)
+
+        NextStepInvoker().invoke(
+            self.blender_operator.next_step_idx,
+            self.blender_operator.invoker_type,
+            file_path_to_cache=directory,
+            high_level_step_name=self.blender_operator.high_level_step_name,
+            game_type=GameType.SILVER_PALACE.name,
+        )
+
 
 
 

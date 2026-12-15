@@ -798,6 +798,8 @@ class GameDefaultMaterialReplacerFactory:
             return HonkaiImpact3rdDefaultMaterialReplacer(blender_operator, context)
         elif game_type == GameType.HONKAI_NEXUS_ANIMA.name:
             return HonkaiNexusAnimaDefaultMaterialReplacer(blender_operator, context)
+        elif game_type == GameType.SILVER_PALACE.name:
+            return SilverPalaceDefaultMaterialReplacer(blender_operator, context)
         else:
             raise Exception(f'Unknown {GameType}: {game_type}')
 
@@ -822,6 +824,10 @@ class GenshinImpactDefaultMaterialReplacer(GameDefaultMaterialReplacer):
         meshes = [mesh for mesh in bpy.context.scene.objects if mesh.type == 'MESH' and mesh.name not in mesh_ignore_list]
 
         for mesh in meshes:
+            try:
+                _ = mesh.name
+            except ReferenceError:
+                continue
             for material_slot in list(mesh.material_slots):
                 material_name = material_slot.name
                 
@@ -917,6 +923,10 @@ class GenshinImpactDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                     mesh_body_part_name = material_name.removesuffix('_Mat')
                 elif material_name.endswith('Hand_Eff_Mat'):  # Asmoday
                     mesh_body_part_name = 'StarCloak'
+                elif material_name.endswith('Eye_Eff_Mat'):  # Asmoday eye effect overlay
+                    mesh_body_part_name = 'Eye_Eff'
+                elif material_name.endswith('Star_Mat'):  # Asmoday eye star overlay
+                    mesh_body_part_name = 'EyeStar'
 
                 is_numbered_pupil = any(
                     f'pupil{k}' in s.lower() or f'pupil_{k}' in s.lower() or f'pupil 0{k}' in s.lower() or f'pupila{k}' in s.lower() or f'pupila_{k}' in s.lower()
@@ -1184,6 +1194,26 @@ class GenshinImpactDefaultMaterialReplacer(GameDefaultMaterialReplacer):
         elif mesh_body_part_name and ('Screw' in mesh_body_part_name or 'Hat' in mesh_body_part_name):  # Aranaras
             new_material = self.create_body_material(self.material_names, f'{self.material_names.MATERIAL_PREFIX}{mesh_body_part_name}')
             if new_material:
+                material_name = new_material.name
+        elif mesh_body_part_name in ('Eye_Eff', 'EyeStar'):
+            new_material = self.create_body_material(self.material_names, f'{self.material_names.MATERIAL_PREFIX}{mesh_body_part_name}')
+            if new_material:
+                if hasattr(new_material, 'blend_method'):
+                    new_material.blend_method = 'HASHED'
+                if hasattr(new_material, 'shadow_method'):
+                    new_material.shadow_method = 'NONE'
+                if new_material.use_nodes and new_material.node_tree:
+                    for node in new_material.node_tree.nodes:
+                        if node.type == 'GROUP':
+                            for sock_name, val in (
+                                ("Use Alpha", 1.0),
+                                ("0 = Emission, 1 = Transparency", 1.0),
+                                ("Toggle Alpha", True),
+                                ("Emit / Transparency", 1.0),
+                            ):
+                                sock = node.inputs.get(sock_name)
+                                if sock is not None:
+                                    sock.default_value = bool(val) if sock.type == 'BOOLEAN' else val
                 material_name = new_material.name
         elif mesh_body_part_name and 'Others' in mesh_body_part_name:  # NPCs, Frem Penguins
             new_material = self.create_body_material(self.material_names, f'{self.material_names.MATERIAL_PREFIX}{mesh_body_part_name}')
@@ -1836,10 +1866,68 @@ class PunishingGrayRavenDefaultMaterialReplacer(GameDefaultMaterialReplacer):
         self.blender_operator: Operator = blender_operator
         self.context: Context = context
 
+    def _load_pgr_manifest(self):
+        op_dir = getattr(self.blender_operator, 'file_directory', '') or ''
+        op_fp = getattr(self.blender_operator, 'filepath', '') or ''
+        cache_enabled = getattr(getattr(self.context, 'window_manager', None), 'cache_enabled', False)
+        char_dir = (
+            op_dir
+            or (os.path.dirname(op_fp) if op_fp else '')
+            or get_active_character_directory()
+            or get_cache(cache_enabled).get(CHARACTER_MODEL_FOLDER_FILE_PATH)
+        )
+        if not char_dir or not os.path.isdir(char_dir):
+            return {}, {}
+        manifest_path = os.path.join(char_dir, 'manifest.json')
+        if not os.path.isfile(manifest_path):
+            for folder, dirs, files in os.walk(char_dir):
+                dirs[:] = [d for d in dirs if d != '__MACOSX' and not d.startswith('.')]
+                if 'manifest.json' in files:
+                    manifest_path = os.path.join(folder, 'manifest.json')
+                    break
+        if not os.path.isfile(manifest_path):
+            return {}, {}
+        try:
+            with open(manifest_path, encoding='utf-8-sig') as stream:
+                data = json.load(stream)
+        except Exception:
+            return {}, {}
+        parts_map = {}
+        for part in data.get('parts', []) or []:
+            mats = [
+                m for m in (part.get('materials') or [])
+                if m and not m.endswith(('OL', 'SK', 'XT'))
+            ] or list(part.get('materials') or [])
+            if not mats:
+                continue
+            primary = mats[0]
+            for key in (part.get('name'), part.get('mesh')):
+                if key:
+                    parts_map[key] = primary
+                    parts_map[key.lower()] = primary
+        mat_tex_map = {}
+        for mname, mdata in (data.get('materials') or {}).items():
+            tex = mdata.get('tex') or {}
+            main_tex = (tex.get('_MainTex') or {}).get('file', '')
+            mat_tex_map[mname.lower()] = os.path.basename(main_tex).lower() if main_tex else ''
+        return parts_map, mat_tex_map
+
     def replace_default_materials(self):
         meshes = [mesh for mesh in bpy.context.scene.objects if mesh.type == 'MESH' and mesh.name not in self.MESH_IGNORE_LIST]
+        manifest_parts_map, manifest_mat_tex_map = self._load_pgr_manifest()
 
         for mesh in meshes:
+            if len(mesh.material_slots) == 0 and manifest_parts_map:
+                base_mesh_name = re.sub(r'\.\d{3}$', '', mesh.name)
+                manifest_mat_name = (
+                    manifest_parts_map.get(mesh.name)
+                    or manifest_parts_map.get(base_mesh_name)
+                    or manifest_parts_map.get(base_mesh_name.lower())
+                )
+                if manifest_mat_name:
+                    placeholder = bpy.data.materials.get(manifest_mat_name) or bpy.data.materials.new(manifest_mat_name)
+                    mesh.data.materials.append(placeholder)
+
             for material_slot in mesh.material_slots:
                 material_name = material_slot.name
 
@@ -1866,7 +1954,7 @@ class PunishingGrayRavenDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                 mesh_body_part_name = mesh_body_part_name or material_name
                 if 'Face' in mesh_body_part_name:  # 6.Karenina_Ember (material w/ Face in it, but not called just Face)
                     mesh_body_part_name = 'Face'
-                elif 'Eye' in mesh_body_part_name:
+                elif re.fullmatch(r'eyes?\d*', mesh_body_part_name, re.IGNORECASE):
                     mesh_body_part_name = 'Eye'
                 if 'OL' in mesh_body_part_name:  # 9S (Generic), Bianca_Veritas (Ink-lit Hermit)
                     mesh_body_part_name = mesh_body_part_name.replace('OL', '')
@@ -1875,7 +1963,7 @@ class PunishingGrayRavenDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                     material_type = JaredNytsPunishingGrayRavenShaderMaterialNames.ALPHA
                 elif 'Face' in mesh_body_part_name:
                     material_type = JaredNytsPunishingGrayRavenShaderMaterialNames.FACE
-                elif 'Eye' in mesh_body_part_name:
+                elif mesh_body_part_name == 'Eye':
                     material_type = JaredNytsPunishingGrayRavenShaderMaterialNames.EYE
                 elif 'Hair' in mesh_body_part_name:
                     material_type = JaredNytsPunishingGrayRavenShaderMaterialNames.HAIR
@@ -1883,6 +1971,17 @@ class PunishingGrayRavenDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                     material_type = JaredNytsPunishingGrayRavenShaderMaterialNames.MAIN
 
                 target_mat_name = f'{JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX}{mesh_body_part_name}'
+                if manifest_mat_tex_map:
+                    existing_target = bpy.data.materials.get(target_mat_name)
+                    cur_src = re.sub(r'\.\d{3}$', '', material_name)
+                    if existing_target and existing_target.get('pgr_source_material'):
+                        existing_src = re.sub(r'\.\d{3}$', '', existing_target.get('pgr_source_material', ''))
+                        if (
+                            existing_src != cur_src
+                            and manifest_mat_tex_map.get(existing_src.lower(), '')
+                            != manifest_mat_tex_map.get(cur_src.lower(), '')
+                        ):
+                            target_mat_name = f'{JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX}{cur_src}'
                 punishing_gray_raven_material = self.create_main_material(mesh, material_type, target_mat_name)
 
                 if punishing_gray_raven_material:
@@ -2173,6 +2272,7 @@ class ZenlessZoneZeroDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                 m_low = mat.name.lower()
                 if ("face" in m_low or "cara" in m_low or "head" in m_low) and \
                    ("kythera" in m_low or "kyteraz" in m_low or "zzz" in m_low) and \
+                   "eye shadow" not in m_low and \
                    not mat.name.startswith("ZZZ MAT_") and not mat.name.startswith("ZZZ Shader") and not mat.name.endswith("Outlines"):
                     face_template = mat
                     break
@@ -2192,14 +2292,14 @@ class ZenlessZoneZeroDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                 m_low = mat.name.lower()
                 if ("kythera" in m_low or "kyteraz" in m_low) and \
                    ("face" not in m_low and "cara" not in m_low and "head" not in m_low) and \
-                   'highlight' not in m_low and \
+                   'highlight' not in m_low and 'eye shadow' not in m_low and \
                    not mat.name.startswith("ZZZ MAT_") and not mat.name.startswith("ZZZ Shader") and not mat.name.endswith("Outlines"):
                     shader_template = mat
                     break
 
             if not shader_template:
                 for mat in bpy.data.materials:
-                    if not mat.node_tree or 'highlight' in mat.name.lower() or mat.name.startswith("ZZZ MAT_") or mat.name.endswith("Outlines"):
+                    if not mat.node_tree or 'highlight' in mat.name.lower() or 'eye shadow' in mat.name.lower() or mat.name.startswith("ZZZ MAT_") or mat.name.endswith("Outlines"):
                         continue
                     if any(n.type == 'GROUP' and n.node_tree and "face" not in n.node_tree.name.lower() and ("kythera" in n.node_tree.name.lower() or "kyteraz" in n.node_tree.name.lower() or "zzz" in n.node_tree.name.lower()) for n in mat.node_tree.nodes):
                         shader_template = mat
@@ -3149,6 +3249,89 @@ def setup_common_face_material(mat, folder=None, image_files=None):
         pass
 
 
+def apply_nte_fur_material_setup(mat, best_diff=None):
+    """Applies WuWa-style fur alpha transparency and outline exclusion to an NTE fur material."""
+    if not mat or not mat.use_nodes or not mat.node_tree:
+        return False
+
+    mat_name_lower = mat.name.lower()
+    nt = mat.node_tree
+
+    diff_node = None
+    for n in nt.nodes:
+        if n.type == 'TEX_IMAGE' and (
+            (getattr(n, 'label', '') or '').split('.')[0] in ('NTE_Body_Diffuse', 'NTE_Hair_Diffuse')
+            or n.name.split('.')[0] in ('NTE_Body_Diffuse', 'NTE_Hair_Diffuse')
+        ):
+            diff_node = n
+            break
+    if diff_node is None:
+        for n in nt.nodes:
+            if n.type == 'TEX_IMAGE' and n.image and 'fur' in n.image.name.lower():
+                diff_node = n
+                break
+
+    diff_img = diff_node.image if diff_node else None
+    diff_name_low = diff_img.name.lower() if diff_img else ""
+    best_diff_low = (best_diff or "").lower()
+    is_fur = (
+        any(k in mat_name_lower for k in ("fur", "flur"))
+        or "fur" in diff_name_low
+        or "fur" in best_diff_low
+    )
+    if not is_fur or diff_node is None or diff_img is None:
+        return False
+
+    mat["nte_no_outline"] = True
+    mat["nte_is_fur"] = True
+    if hasattr(mat, "surface_render_method"):
+        try:
+            mat.surface_render_method = 'DITHERED'
+        except Exception:
+            pass
+    if hasattr(mat, "blend_method"):
+        try:
+            mat.blend_method = 'HASHED'
+        except Exception:
+            pass
+    if hasattr(mat, "shadow_method"):
+        try:
+            mat.shadow_method = 'HASHED'
+        except Exception:
+            pass
+    try:
+        diff_img.alpha_mode = 'STRAIGHT'
+    except Exception:
+        pass
+
+    out_node = next((n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL'), None)
+    if out_node is not None:
+        surf_in = out_node.inputs.get("Surface")
+        alpha_out = diff_node.outputs.get("Alpha")
+        if surf_in is not None and alpha_out is not None and surf_in.is_linked:
+            existing_mix = nt.nodes.get("NTE Fur Mix Shader")
+            if existing_mix is None:
+                orig_from_socket = surf_in.links[0].from_socket
+                for link in list(surf_in.links):
+                    nt.links.remove(link)
+                trans_node = nt.nodes.get("NTE Fur Transparent")
+                if trans_node is None:
+                    trans_node = nt.nodes.new("ShaderNodeBsdfTransparent")
+                    trans_node.name = "NTE Fur Transparent"
+                    trans_node.location = (out_node.location.x - 360, out_node.location.y - 160)
+                mix_node = nt.nodes.new("ShaderNodeMixShader")
+                mix_node.name = "NTE Fur Mix Shader"
+                mix_node.location = (out_node.location.x - 160, out_node.location.y)
+                nt.links.new(alpha_out, mix_node.inputs[0])
+                nt.links.new(trans_node.outputs["BSDF"], mix_node.inputs[1])
+                nt.links.new(orig_from_socket, mix_node.inputs[2])
+                nt.links.new(mix_node.outputs["Shader"], surf_in)
+            else:
+                nt.links.new(alpha_out, existing_mix.inputs[0])
+    print(f"[NTE FUR] Wired '{diff_img.name}'.Alpha -> Transparent/DITHERED on '{mat.name}' (nte_no_outline=True)")
+    return True
+
+
 class NevernessToEvernessDefaultMaterialReplacer(GameDefaultMaterialReplacer):
     def __init__(self, blender_operator, context):
         self.blender_operator = blender_operator
@@ -3304,6 +3487,11 @@ class NevernessToEvernessDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                                                 n.inputs[s_name].default_value = float(s_val)
                                             except Exception:
                                                 pass
+                            apply_nte_fur_material_setup(mat, best_diff=mat_info.get("textures", {}).get("diffuse"))
+                        else:
+                            apply_nte_fur_material_setup(mat)
+                    else:
+                        apply_nte_fur_material_setup(mat)
 
         if folder and image_files:
             for ng_name in ['异环-头发', '异环-身体', '异环-面部', 'Matcap采样']:
@@ -3941,6 +4129,18 @@ class HonkaiNexusAnimaDefaultMaterialReplacer(HonkaiStarRailDefaultMaterialRepla
 
     def __init__(self, blender_operator, context):
         super().__init__(blender_operator, context, Nya222HonkaiStarRailShaderMaterialNames)
+
+
+class SilverPalaceDefaultMaterialReplacer(GameDefaultMaterialReplacer):
+    def __init__(self, blender_operator, context):
+        self.blender_operator = blender_operator
+        self.context = context
+
+    def replace_default_materials(self):
+        from setup_wizard.utils.sp_material_utils import replace_sp_materials
+        replace_sp_materials(self.context)
+        self.blender_operator.report({'INFO'}, 'Replaced default materials with Silver Palace shader materials.')
+
 
 
 
