@@ -824,6 +824,10 @@ class GenshinImpactDefaultMaterialReplacer(GameDefaultMaterialReplacer):
         meshes = [mesh for mesh in bpy.context.scene.objects if mesh.type == 'MESH' and mesh.name not in mesh_ignore_list]
 
         for mesh in meshes:
+            try:
+                _ = mesh.name
+            except ReferenceError:
+                continue
             for material_slot in list(mesh.material_slots):
                 material_name = material_slot.name
                 
@@ -920,7 +924,7 @@ class GenshinImpactDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                 elif material_name.endswith('Hand_Eff_Mat'):  # Asmoday
                     mesh_body_part_name = 'StarCloak'
                 elif material_name.endswith('Eye_Eff_Mat'):  # Asmoday eye effect overlay
-                    mesh_body_part_name = 'New Pupil'
+                    mesh_body_part_name = 'Eye_Eff'
                 elif material_name.endswith('Star_Mat'):  # Asmoday eye star overlay
                     mesh_body_part_name = 'EyeStar'
 

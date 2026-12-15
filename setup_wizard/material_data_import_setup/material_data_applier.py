@@ -791,6 +791,7 @@ class V2_MaterialDataApplier(MaterialDataApplier):
         super().__init__(material_data_parser, outline_material_group, self.outlines_node_tree_node_name)
 
     def set_up_mesh_material_data(self):
+        self.apply_highlight_color_from_pupil_json()
         base_material_shader_node_tree_inputs = self.material.node_tree.nodes[self.shader_node_tree_node_name].inputs
         outline_material_shader_node_tree_inputs = self.outline_material.node_tree.nodes[self.shader_node_tree_node_name].inputs
 
@@ -965,6 +966,7 @@ class V3_MaterialDataApplier(V2_MaterialDataApplier):
             self.body_shader_node_tree_node_name
 
     def set_up_mesh_material_data(self):
+        self.apply_highlight_color_from_pupil_json()
         base_material_shader_node_tree_inputs = self.material.node_tree.nodes[self.shader_node_tree_node_name].inputs
         outline_material_shader_node_tree_inputs = self.outline_material.node_tree.nodes[self.outlines_node_tree_node_name].inputs
 
