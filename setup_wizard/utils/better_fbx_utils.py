@@ -131,7 +131,19 @@ def import_with_better_fbx(filepath):
         before = set(bpy.context.scene.objects)
         previous_data = {name: set(getattr(bpy.data, name)) for name in
                          ('meshes', 'armatures', 'materials', 'images', 'actions', 'collections')}
-        result = operator('EXEC_DEFAULT', **options)
+        try:
+            result = operator('EXEC_DEFAULT', **options)
+        except Exception as err:
+            # Older BetterFBX releases fail in Blender 4.0+ on Principled BSDF 'Emission'
+            # when importing materials. Clean partial objects and retry without materials.
+            for obj in list(set(bpy.context.scene.objects) - before):
+                bpy.data.objects.remove(obj, do_unlink=True)
+            if not options.get('use_import_materials'):
+                raise
+            print(f'[FBX IMPORT] BetterFBX material import failed ({err}); retrying with use_import_materials=False')
+            retry_options = dict(options)
+            retry_options['use_import_materials'] = False
+            result = operator('EXEC_DEFAULT', **retry_options)
         if result != {'FINISHED'}:
             raise RuntimeError(f'BetterFBX import failed: {result}')
         if not any(o.type == 'MESH' for o in set(bpy.context.scene.objects) - before):
