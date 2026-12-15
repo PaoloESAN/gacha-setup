@@ -7,9 +7,11 @@ from setup_wizard.domain.game_types import GameType
 
 
 HYV_GAMES = {
-    'GENSHIN_IMPACT', 'HONKAI_NEXUS_ANIMA',
+    'GENSHIN_IMPACT', 'HONKAI_NEXUS_ANIMA', 'MILASTRA_WONDERLAND',
 }
-NO_COMPOSITOR_GAMES = {'HONKAI_STAR_RAIL', 'HONKAI_IMPACT_3RD', 'PUNISHING_GRAY_RAVEN'}
+NO_COMPOSITOR_GAMES = {
+    'HONKAI_STAR_RAIL', 'HONKAI_IMPACT_3RD', 'PUNISHING_GRAY_RAVEN', 'SILVER_PALACE',
+}
 COMPOSITOR_OPERATORS = {
     **{game: 'hoyoverse.custom_composite_node_setup' for game in HYV_GAMES},
     'NEVERNESS_TO_EVERNESS': 'neverness_to_everness.setup_compositor_nodes',
