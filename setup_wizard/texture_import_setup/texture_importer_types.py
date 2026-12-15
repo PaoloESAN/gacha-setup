@@ -1239,6 +1239,8 @@ class GenshinTextureImporter:
                 f_low = fname.lower()
                 if not re.search(r'(?:^|[ _-])' + re.escape(p_low) + r'(?:[ _.-]|$)', f_low):
                     continue
+                if category == 'shadow_ramp' and any(x in f_low for x in ('specular', 'spec_ramp', 'nyx', 'holographic', 'pupil')):
+                    continue
                 role = 'ramp' if category == 'shadow_ramp' else category
                 if texture_role(fname) == role and not any(x in f_low for x in ('eff_', 'effect', 'mask')):
                     matches.append((fname, fpath))
@@ -1247,6 +1249,10 @@ class GenshinTextureImporter:
             prefix = re.split(r'_mat(?:_|$)', material_name.casefold())[0]
             specific = [(f, p) for f, p in matches if f.casefold().startswith(prefix + '_')]
             matches = specific or matches
+            if category == 'shadow_ramp' and len(matches) > 1:
+                shadow_only = [(f, p) for f, p in matches if 'shadow' in f.lower()]
+                if shadow_only:
+                    matches = shadow_only
             if len({os.path.splitext(f)[0].casefold() for f, _ in matches}) != 1:
                 return None
             for fname, fpath in matches:

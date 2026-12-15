@@ -11,7 +11,60 @@ from bpy.types import Operator
 
 ANIMATE_MODE_SUFFIX = "_Low"
 ANIMATE_MODE_SCENE_KEY = "gi_animate_mode"
+ANIMATE_ORIG_MAT_KEY = "_gi_animate_orig_mat"
 OUTLINE_DRIVER_STATES_KEY = "_gi_animate_outline_driver_states"
+
+
+def is_low_material(mat) -> bool:
+    if not mat:
+        return False
+    return mat.name.endswith(ANIMATE_MODE_SUFFIX) or bool(mat.get(ANIMATE_ORIG_MAT_KEY))
+
+
+def find_orig_material(low_mat):
+    if not low_mat:
+        return None
+    orig_name = low_mat.get(ANIMATE_ORIG_MAT_KEY)
+    if not orig_name and low_mat.name.endswith(ANIMATE_MODE_SUFFIX):
+        orig_name = low_mat.name[:-len(ANIMATE_MODE_SUFFIX)]
+    if not orig_name:
+        return None
+    orig_mat = bpy.data.materials.get(orig_name)
+    if not orig_mat:
+        for m in bpy.data.materials:
+            if m.name == orig_name or m.name.startswith(orig_name + "."):
+                orig_mat = m
+                break
+    return orig_mat
+
+
+def _is_eye_through_hair_source(mat) -> bool:
+    if not mat:
+        return False
+    name_low = mat.name.lower()
+    if "_eyethroughhair" in name_low or "_seethrough" in name_low:
+        return True
+    tree = getattr(mat, "node_tree", None) if getattr(mat, "use_nodes", False) else None
+    if tree:
+        aov_names = {
+            (getattr(n, "aov_name", "") or "").lower()
+            for n in tree.nodes
+            if n.type == 'OUTPUT_AOV'
+        }
+        if "eye color" in aov_names and "eye mask" in aov_names:
+            return True
+    return False
+
+
+def _copy_render_visibility_settings(src_mat, dst_mat):
+    if not src_mat or not dst_mat:
+        return
+    for attr in ("surface_render_method", "blend_method", "use_transparency_overlap", "use_backface_culling", "alpha_threshold"):
+        if hasattr(src_mat, attr) and hasattr(dst_mat, attr):
+            try:
+                setattr(dst_mat, attr, getattr(src_mat, attr))
+            except Exception:
+                pass
 
 
 def _is_bad_texture_name(name: str) -> bool:
@@ -210,6 +263,12 @@ def _ensure_low_material_setup(low_mat, src_mat):
     tree = getattr(low_mat, "node_tree", None)
     if not tree:
         return
+    if src_mat is not None:
+        try:
+            low_mat[ANIMATE_ORIG_MAT_KEY] = src_mat.name
+        except Exception:
+            pass
+        _copy_render_visibility_settings(src_mat, low_mat)
     output = next((n for n in tree.nodes if n.type == 'OUTPUT_MATERIAL'
                    and n.is_active_output), None)
     if not output:
@@ -300,66 +359,84 @@ def _ensure_low_material_setup(low_mat, src_mat):
                 uv_node = tree.nodes.get("UV Map") or tree.nodes.new("ShaderNodeUVMap")
                 uv_node.name = "UV Map"
                 tree.links.new(uv_node.outputs["UV"], low_pt.inputs["Vector"])
-        return
+    else:
+        diff_img = _find_diffuse_image(src_mat)
+        # Existing _Low materials may have a lightmap wired to their output. Reuse
+        # only a node holding the source diffuse, never the first loaded image.
+        tex_node = next((node for node in tree.nodes
+                         if node.type == 'TEX_IMAGE' and diff_img is not None
+                         and node.image == diff_img), None)
+        if tex_node is None and diff_img is not None:
+            tex_node = tree.nodes.get('Low_Diffuse')
+            if tex_node is not None and tex_node.type != 'TEX_IMAGE':
+                tex_node = None
+        if tex_node is None and diff_img is not None:
+            tex_node = tree.nodes.new("ShaderNodeTexImage")
+            tex_node.name = 'Low_Diffuse'
+        if tex_node is not None and diff_img is not None:
+            _ensure_channel_packed(diff_img)
+            tex_node.image = diff_img
+        for n in tree.nodes:
+            if n.type == 'TEX_IMAGE' and getattr(n, "image", None):
+                _ensure_channel_packed(n.image)
 
-    diff_img = _find_diffuse_image(src_mat)
-    # Existing _Low materials may have a lightmap wired to their output. Reuse
-    # only a node holding the source diffuse, never the first loaded image.
-    tex_node = next((node for node in tree.nodes
-                     if node.type == 'TEX_IMAGE' and diff_img is not None
-                     and node.image == diff_img), None)
-    if tex_node is None and diff_img is not None:
-        tex_node = tree.nodes.get('Low_Diffuse')
-        if tex_node is not None and tex_node.type != 'TEX_IMAGE':
-            tex_node = None
-    if tex_node is None and diff_img is not None:
-        tex_node = tree.nodes.new("ShaderNodeTexImage")
-        tex_node.name = 'Low_Diffuse'
-    if tex_node is not None and diff_img is not None:
-        _ensure_channel_packed(diff_img)
-        tex_node.image = diff_img
-    for n in tree.nodes:
-        if n.type == 'TEX_IMAGE' and getattr(n, "image", None):
-            _ensure_channel_packed(n.image)
-
-    color_in = emission.inputs.get("Color")
-    if color_in:
-        if tex_node and getattr(tex_node, "image", None):
-            if not any(link.from_node == tex_node for link in color_in.links):
+        color_in = emission.inputs.get("Color")
+        if color_in:
+            if tex_node and getattr(tex_node, "image", None):
+                if not any(link.from_node == tex_node for link in color_in.links):
+                    for l in list(color_in.links):
+                        tree.links.remove(l)
+                    try:
+                        tree.links.new(tex_node.outputs["Color"], color_in)
+                    except Exception:
+                        pass
+            else:
+                # No texture: remove invalid links so Emission never evaluates pitch black
                 for l in list(color_in.links):
                     tree.links.remove(l)
-                try:
-                    tree.links.new(tex_node.outputs["Color"], color_in)
-                except Exception:
-                    pass
-        else:
-            # No texture: remove invalid links so Emission never evaluates pitch black
-            for l in list(color_in.links):
-                tree.links.remove(l)
-            src_bsdf = next((n for n in src_mat.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None) if (src_mat and src_mat.node_tree) else None
-            if src_bsdf and "Base Color" in src_bsdf.inputs and not src_bsdf.inputs["Base Color"].is_linked:
-                try:
-                    color_in.default_value = src_bsdf.inputs["Base Color"].default_value
-                except Exception:
+                src_bsdf = next((n for n in src_mat.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None) if (src_mat and src_mat.node_tree) else None
+                if src_bsdf and "Base Color" in src_bsdf.inputs and not src_bsdf.inputs["Base Color"].is_linked:
+                    try:
+                        color_in.default_value = src_bsdf.inputs["Base Color"].default_value
+                    except Exception:
+                        color_in.default_value = (1.0, 1.0, 1.0, 1.0)
+                else:
                     color_in.default_value = (1.0, 1.0, 1.0, 1.0)
-            else:
-                color_in.default_value = (1.0, 1.0, 1.0, 1.0)
 
-    for node in [n for n in tree.nodes if n.type == 'BSDF_PRINCIPLED']:
+        for node in [n for n in tree.nodes if n.type == 'BSDF_PRINCIPLED']:
+            try:
+                tree.nodes.remove(node)
+            except Exception:
+                pass
+
+    if _is_eye_through_hair_source(src_mat):
         try:
-            tree.nodes.remove(node)
+            from setup_wizard.utilites.eye_through_hair import (
+                supports_eye_through_hair,
+                configure_material_eye_through_hair_nodes,
+            )
+            if supports_eye_through_hair():
+                configure_material_eye_through_hair_nodes(low_mat)
+                _copy_render_visibility_settings(src_mat, low_mat)
         except Exception:
             pass
 
 
 def _get_low_material(mat):
     """Returns (creating if needed) the lightweight counterpart of a material."""
+    if is_low_material(mat):
+        return mat
     try:
         mat.use_fake_user = True
     except Exception:
         pass
     low_name = mat.name + ANIMATE_MODE_SUFFIX
     low_mat = bpy.data.materials.get(low_name)
+    if not low_mat:
+        for candidate in bpy.data.materials:
+            if candidate.get(ANIMATE_ORIG_MAT_KEY) == mat.name:
+                low_mat = candidate
+                break
     if not low_mat:
         low_mat = bpy.data.materials.new(name=low_name)
         low_mat.use_nodes = True
@@ -443,6 +520,8 @@ def _is_exempt_from_animate_mode(mat, obj=None) -> bool:
 def _is_helper_object(obj):
     if not obj:
         return False
+    if getattr(obj, "get", None) and obj.get("csw_hair_shadow_proxy"):
+        return True
     name_low = obj.name.lower()
     if name_low.startswith('wgt-'):
         return True
@@ -485,12 +564,12 @@ def _get_mesh_armature(mesh):
 
 
 def _mesh_has_low_materials(mesh) -> bool:
-    """Returns True if the mesh has any material ending with _Low."""
+    """Returns True if the mesh has any _Low material."""
     if not mesh or getattr(mesh, "type", None) != 'MESH':
         return False
     for slot in getattr(mesh, "material_slots", []) or []:
         mat = getattr(slot, "material", None)
-        if mat and mat.name.endswith(ANIMATE_MODE_SUFFIX):
+        if is_low_material(mat):
             return True
     return False
 
@@ -502,19 +581,13 @@ def _restore_mesh_materials(mesh) -> bool:
     restored_any = False
     for slot in getattr(mesh, "material_slots", []) or []:
         mat = getattr(slot, "material", None)
-        if not mat or not mat.name.endswith(ANIMATE_MODE_SUFFIX):
+        if not is_low_material(mat):
             continue
         try:
             mat.use_fake_user = False
         except Exception:
             pass
-        orig_name = mat.name[:-len(ANIMATE_MODE_SUFFIX)]
-        orig_mat = bpy.data.materials.get(orig_name)
-        if not orig_mat:
-            for m in bpy.data.materials:
-                if m.name == orig_name or m.name.startswith(orig_name + "."):
-                    orig_mat = m
-                    break
+        orig_mat = find_orig_material(mat)
         if orig_mat:
             slot.material = orig_mat
             restored_any = True
@@ -646,7 +719,7 @@ def is_genshin_animate_mode(arm=None, context=None) -> bool:
                     continue
                 for slot in getattr(mesh, "material_slots", []) or []:
                     mat = getattr(slot, "material", None)
-                    if mat and mat.name.endswith(ANIMATE_MODE_SUFFIX):
+                    if is_low_material(mat):
                         if not _is_exempt_from_animate_mode(mat, obj=mesh):
                             return True
         except Exception:
@@ -694,27 +767,15 @@ def set_genshin_animate_mode(enable: bool, arm=None, context=None):
 
             if _is_exempt_from_animate_mode(mat, obj=obj):
                 # If an exempt material had previously been turned into _Low, restore it
-                if mat.name.endswith(ANIMATE_MODE_SUFFIX):
-                    orig_name = mat.name[:-len(ANIMATE_MODE_SUFFIX)]
-                    orig_mat = bpy.data.materials.get(orig_name)
-                    if not orig_mat:
-                        for m in bpy.data.materials:
-                            if m.name == orig_name or m.name.startswith(orig_name + "."):
-                                orig_mat = m
-                                break
+                if is_low_material(mat):
+                    orig_mat = find_orig_material(mat)
                     if orig_mat:
                         slot.material = orig_mat
                 continue
 
             if enable:
-                if mat.name.endswith(ANIMATE_MODE_SUFFIX):
-                    orig_name = mat.name[:-len(ANIMATE_MODE_SUFFIX)]
-                    orig_mat = bpy.data.materials.get(orig_name)
-                    if not orig_mat:
-                        for m in bpy.data.materials:
-                            if m.name == orig_name or m.name.startswith(orig_name + "."):
-                                orig_mat = m
-                                break
+                if is_low_material(mat):
+                    orig_mat = find_orig_material(mat)
                     if orig_mat:
                         _ensure_low_material_setup(mat, orig_mat)
                     continue
@@ -724,18 +785,12 @@ def set_genshin_animate_mode(enable: bool, arm=None, context=None):
                     pass
                 slot.material = _get_low_material(mat)
             else:
-                if mat.name.endswith(ANIMATE_MODE_SUFFIX):
+                if is_low_material(mat):
                     try:
                         mat.use_fake_user = False
                     except Exception:
                         pass
-                    orig_name = mat.name[:-len(ANIMATE_MODE_SUFFIX)]
-                    orig_mat = bpy.data.materials.get(orig_name)
-                    if not orig_mat:
-                        for m in bpy.data.materials:
-                            if m.name == orig_name or m.name.startswith(orig_name + "."):
-                                orig_mat = m
-                                break
+                    orig_mat = find_orig_material(mat)
                     if orig_mat:
                         slot.material = orig_mat
 
@@ -809,7 +864,7 @@ def set_genshin_animate_mode(enable: bool, arm=None, context=None):
                 obj.update_tag()
             except Exception:
                 pass
-            if getattr(obj, "data", None):
+            if getattr(obj, "data", None) and getattr(obj, "mode", 'OBJECT') != 'EDIT':
                 try:
                     obj.data.update()
                 except Exception:
@@ -861,10 +916,11 @@ from contextlib import contextmanager
 
 
 @contextmanager
-def pause_genshin_animate_mode(context, target_objs=None):
+def pause_genshin_animate_mode(context, target_objs=None, include_scene_low_meshes=False):
     """Temporarily exit Genshin Animate Mode so material-modifying tools operate
     on the full-quality materials, then re-enable Animate Mode on exit."""
     reactivate_arms = []
+    reactivate_meshes = []
     try:
         from setup_wizard.ui.character_settings_utils import resolve_settings_armature
 
@@ -873,20 +929,45 @@ def pause_genshin_animate_mode(context, target_objs=None):
         if resolved_arm is not None:
             candidate_arms.append(resolved_arm)
         for obj in target_objs or ():
-            arm_obj = obj.find_armature() if hasattr(obj, "find_armature") else None
+            arm_obj = _get_mesh_armature(obj)
             if arm_obj is not None and arm_obj not in candidate_arms:
                 candidate_arms.append(arm_obj)
+        if include_scene_low_meshes:
+            for obj in bpy.data.objects:
+                if getattr(obj, "type", None) != 'MESH' or _is_helper_object(obj):
+                    continue
+                if _mesh_has_low_materials(obj):
+                    arm_obj = _get_mesh_armature(obj)
+                    if arm_obj is not None and arm_obj not in candidate_arms:
+                        candidate_arms.append(arm_obj)
 
         for arm_obj in candidate_arms:
             if is_genshin_animate_mode(arm_obj, context):
                 if set_genshin_animate_mode(False, arm=arm_obj, context=context):
                     reactivate_arms.append(arm_obj)
+
+        # Fallback: also temporarily restore any target/scene mesh still holding
+        # orphaned _Low materials without a tagged armature.
+        objs_to_check = list(bpy.data.objects) if include_scene_low_meshes else list(target_objs or ())
+        for obj in objs_to_check:
+            if getattr(obj, "type", None) == 'MESH' and not _is_helper_object(obj) and _mesh_has_low_materials(obj):
+                if _restore_mesh_materials(obj):
+                    reactivate_meshes.append(obj)
     except Exception:
         pass
 
     try:
         yield
     finally:
+        for obj in reactivate_meshes:
+            try:
+                for slot in getattr(obj, "material_slots", []) or []:
+                    mat = slot.material
+                    if mat and not _is_exempt_from_animate_mode(mat, obj=obj):
+                        slot.material = _get_low_material(mat)
+                _set_gn_modifiers_visible(False, meshes=[obj])
+            except Exception:
+                pass
         for arm_obj in reactivate_arms:
             try:
                 set_genshin_animate_mode(True, arm=arm_obj, context=context)

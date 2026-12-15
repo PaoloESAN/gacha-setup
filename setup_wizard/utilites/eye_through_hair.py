@@ -1,3 +1,4 @@
+import math
 import bpy
 import bmesh
 from mathutils import Vector
@@ -236,6 +237,20 @@ def _is_eye_through_hair_material(mat: bpy.types.Material) -> bool:
     return "_eyethroughhair" in name_lower or "_seethrough" in name_lower
 
 
+def _unwrap_low_material(mat: Optional[bpy.types.Material]) -> Optional[bpy.types.Material]:
+    if not mat:
+        return mat
+    try:
+        from setup_wizard.genshin_animate_mode import is_low_material, find_orig_material
+        if is_low_material(mat):
+            orig = find_orig_material(mat)
+            if orig is not None:
+                return orig
+    except Exception:
+        pass
+    return mat
+
+
 def _set_dithered_blend(mat: bpy.types.Material) -> None:
     if hasattr(mat, "surface_render_method"):
         mat.surface_render_method = 'DITHERED'
@@ -250,6 +265,7 @@ def _get_or_create_eye_through_hair_slot(
     obj: bpy.types.Object, orig_mat: bpy.types.Material
 ) -> Tuple[bpy.types.Material, int]:
     """Reuse or duplicate {orig_mat.name}_EyeThroughHair and assign its slot on obj."""
+    orig_mat = _unwrap_low_material(orig_mat) or orig_mat
     target_name = f"{orig_mat.name}{EYE_THROUGH_HAIR_SUFFIX}"
     existing_slot = next(
         (i for i, s in enumerate(obj.material_slots) if s.material and s.material.name == target_name),
@@ -391,8 +407,147 @@ def isolate_and_assign_eye_through_hair_materials(obj: bpy.types.Object) -> List
     return created_materials
 
 
+def _eye_ray_span(rays: List[Tuple[Vector, Vector]]) -> float:
+    """Characteristic lateral/vertical span of selected eye faces (handles 0.01x unrigged FBX and 1.0x rigged)."""
+    if not rays:
+        return 0.1
+    center, _avg_n, right, up = _eye_ray_frame(rays)
+    us = [(pt - center).dot(right) for pt, _ in rays]
+    vs = [(pt - center).dot(up) for pt, _ in rays]
+    return max(max(us) - min(us), max(vs) - min(vs), 1e-4)
+
+
+def _infer_head_outward_direction(objs: List[bpy.types.Object], eye_center: Vector, min_offset: float = 1e-4) -> Optional[Vector]:
+    """Infer outward face-forward direction from head/face/hair geometry so inverted eye normals point outward."""
+    scene = getattr(bpy.context, "scene", None)
+    if scene is None:
+        return None
+    target_arms = set()
+    for o in objs:
+        if o and o.type == 'MESH':
+            arm = o.find_armature()
+            if arm is None and o.parent and o.parent.type == 'ARMATURE':
+                arm = o.parent
+            if arm is not None:
+                target_arms.add(arm)
+
+    def same_rig(o: bpy.types.Object) -> bool:
+        if not target_arms:
+            return True
+        arm = o.find_armature()
+        if arm is None and o.parent and o.parent.type == 'ARMATURE':
+            arm = o.parent
+        return arm in target_arms
+
+    # Find pose delta of the head bone (if rigged) so rest-pose vertical eye/eyelid bias is removed
+    # while genuinely posed head pitches/tilts are still respected.
+    pose_rot = None
+    for arm in target_arms:
+        if arm.type == 'ARMATURE' and arm.pose:
+            for pb in arm.pose.bones:
+                b_low = pb.name.lower()
+                if ("head" in b_low or "spine.006" in b_low) and "eye" not in b_low and "band" not in b_low:
+                    try:
+                        arm_r = arm.matrix_world.to_3x3()
+                        rest_r = arm_r @ pb.bone.matrix_local.to_3x3()
+                        curr_r = arm_r @ pb.matrix.to_3x3()
+                        pose_rot = curr_r @ rest_r.inverted()
+                        break
+                    except Exception:
+                        pass
+            if pose_rot is not None:
+                break
+
+    def normalize_outward(delta: Vector) -> Vector:
+        if pose_rot is not None:
+            try:
+                local_d = pose_rot.inverted() @ delta
+                local_horiz = Vector((local_d.x, local_d.y, 0.0))
+                if local_horiz.length > min_offset * 0.5:
+                    return (pose_rot @ local_horiz.normalized()).normalized()
+            except Exception:
+                pass
+        horiz = Vector((delta.x, delta.y, 0.0))
+        if horiz.length > min_offset * 0.5 and abs(delta.z) < horiz.length * 1.5:
+            return horiz.normalized()
+        return delta.normalized()
+
+    # 1. Combined Hair meshes center near eye height spans the full back-to-front skull -> cleanest outward vector.
+    #    Aggregate across ALL hair meshes of the rig (ignoring front-only 'bang'/'front' meshes when others exist)
+    #    so a standalone Hair_Front/Bangs object in front of the eyes never flips the vector backward.
+    all_hair_objs = [
+        o for o in scene.objects
+        if o.type == 'MESH' and o.data and o.data.vertices and same_rig(o)
+        and any(k in o.name.lower() for k in ("hair", "pelo", "bang"))
+        and "outline" not in o.name.lower() and "shadow" not in o.name.lower()
+    ]
+    non_front_hair = [
+        o for o in all_hair_objs
+        if "bang" not in o.name.lower() and "front" not in o.name.lower()
+    ]
+    hair_ref_objs = non_front_hair or all_hair_objs
+    if hair_ref_objs:
+        pts = []
+        for o in hair_ref_objs:
+            mw = o.matrix_world
+            pts.extend(mw @ v.co for v in o.data.vertices)
+        if pts:
+            z_band = max(min_offset * 30.0, 0.002)
+            near = [p for p in pts if abs(p.z - eye_center.z) < z_band]
+            ref_pts = near or pts
+            center = sum(ref_pts, Vector()) / len(ref_pts)
+            delta = eye_center - center
+            if delta.length > min_offset * 2.0:
+                return normalize_outward(delta)
+
+    # 2. Full Face mesh center at eye height sits behind the front eye surface -> (eye_center - face_center) points outward.
+    face_ignored = ("face_eye", "eyestar", "eye_star", "pupil", "brow", "lash", "eyelash")
+    depsgraph = None
+    try:
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+    except Exception:
+        depsgraph = None
+    for o in scene.objects:
+        if o.type != 'MESH' or not o.data or not o.bound_box or not same_rig(o):
+            continue
+        o_low = o.name.lower()
+        if "face" in o_low and not any(k in o_low for k in face_ignored):
+            mw = o.matrix_world
+            pts = []
+            try:
+                src_mesh = o.evaluated_get(depsgraph).data if depsgraph and o.find_armature() else o.data
+                pts = [mw @ v.co for v in src_mesh.vertices]
+            except Exception:
+                pts = [mw @ v.co for v in o.data.vertices]
+            if pts:
+                z_band = max(min_offset * 6.0, 0.03)
+                near = [p for p in pts if abs(p.z - eye_center.z) < z_band]
+                if len(near) >= 8:
+                    center = sum(near, Vector()) / len(near)
+                else:
+                    center = sum((mw @ Vector(b) for b in o.bound_box), Vector()) / 8.0
+            else:
+                center = sum((mw @ Vector(b) for b in o.bound_box), Vector()) / 8.0
+            delta = eye_center - center
+            if delta.length > min_offset:
+                return normalize_outward(delta)
+
+    # 3. Head bone fallback.
+    for arm in target_arms:
+        if arm.type == 'ARMATURE' and arm.pose:
+            for pb in arm.pose.bones:
+                b_low = pb.name.lower()
+                if "head" in b_low and "eye" not in b_low and "band" not in b_low:
+                    head_pos = arm.matrix_world @ ((pb.head + pb.tail) * 0.5)
+                    delta = eye_center - head_pos
+                    if delta.length > min_offset * 2.0:
+                        return normalize_outward(delta)
+
+    return None
+
+
 def _collect_selected_face_rays(objs: List[bpy.types.Object]) -> List[Tuple[Vector, Vector]]:
-    """Collect world-space (center, normal) rays from selected faces on target meshes."""
+    """Collect outward world-space (center, normal) rays from selected faces on target meshes."""
     rays: List[Tuple[Vector, Vector]] = []
     for obj in objs:
         if not obj or obj.type != 'MESH' or not obj.data:
@@ -418,13 +573,39 @@ def _collect_selected_face_rays(objs: List[bpy.types.Object]) -> List[Tuple[Vect
                     n = (nm @ p.normal)
                     if n.length > 1e-6:
                         rays.append((mw @ p.center, n.normalized()))
+    if not rays:
+        return rays
+
+    eye_center = sum((pt for pt, _ in rays), Vector()) / len(rays)
+    pts_span = max(
+        (max((pt - eye_center).length for pt, _ in rays) if rays else 0.0),
+        1e-4,
+    )
+    outward_dir = _infer_head_outward_direction(objs, eye_center, min_offset=min(0.005, pts_span * 0.05))
+    if outward_dir is not None:
+        # Concave iris/eye meshes (e.g. Genshin Face_Eye) have inward-pointing normals;
+        # flip inward normals outward before computing the average forward direction.
+        rays = [(pt, (-n if n.dot(outward_dir) < 0 else n)) for pt, n in rays]
+
     if len(rays) > 1:
-        avg_n = sum((n for _, n in rays), Vector())
-        if avg_n.length > 1e-6:
-            avg_n.normalize()
-            front_rays = [(pt, n) for pt, n in rays if n.dot(avg_n) > 0.5]
+        ref_dir = outward_dir
+        if ref_dir is None:
+            avg_n = sum((n for _, n in rays), Vector())
+            ref_dir = avg_n.normalized() if avg_n.length > 1e-6 else None
+        if ref_dir is not None:
+            front_rays = [(pt, n) for pt, n in rays if n.dot(ref_dir) > 0.3]
             if front_rays:
                 rays = front_rays
+            avg_n = sum((n for _, n in rays), Vector())
+            if avg_n.length > 1e-6 and outward_dir is not None and avg_n.normalized().dot(outward_dir) < 0.96:
+                # Concave/tilted eyelid & cornea normals often skew downward toward the chest;
+                # align the ray forward axis with the head's outward direction while keeping lateral spread.
+                aligned = []
+                for pt, n in rays:
+                    tangent = n - outward_dir * n.dot(outward_dir)
+                    d = outward_dir + tangent * 0.25
+                    aligned.append((pt, d.normalized() if d.length > 1e-6 else outward_dir))
+                rays = aligned
     return rays
 
 
@@ -552,6 +733,22 @@ def _detect_occluding_hair_materials(
         step = max(1, len(rays) // 256)
         rays = rays[::step]
     eye_center = (sum((pt for pt, _ in rays), Vector()) / len(rays)) if rays else None
+    if rays:
+        eye_center, avg_n, ray_right, ray_up = _eye_ray_frame(rays)
+        eye_span = _eye_ray_span(rays)
+    else:
+        avg_n = Vector((0.0, -1.0, 0.0))
+        ray_right = Vector((1.0, 0.0, 0.0))
+        ray_up = Vector((0.0, 0.0, 1.0))
+        eye_span = 0.1
+    has_explicit_hair_mesh = any(
+        so.type == 'MESH'
+        and not so.hide_viewport
+        and not so.hide_render
+        and not so.get("csw_hair_shadow_proxy")
+        and any(k in so.name.lower() for k in ("hair", "pelo", "bangs", "mrim"))
+        for so in context.scene.objects
+    )
 
     def add_mat(obj: bpy.types.Object, mat: Optional[bpy.types.Material]):
         if not mat or _is_eye_through_hair_material(mat) or _is_back_hair_dithered_material(mat):
@@ -584,26 +781,37 @@ def _detect_occluding_hair_materials(
                 bvh = None
             if bvh:
                 hit_slots: Set[int] = set()
+                max_dist = min(0.18, max(eye_span * 1.4, 0.015))
                 for pt, n in rays:
-                    loc, _norm, idx, _dist = bvh.ray_cast(pt + n * 0.001, n, 0.25)
+                    loc, _norm, idx, _dist = bvh.ray_cast(pt + n * 0.001, n, max_dist)
                     if loc is not None and 0 <= idx < len(obj.data.polygons):
-                        hit_slots.add(obj.data.polygons[idx].material_index)
+                        delta = loc - eye_center
+                        if abs(delta.dot(ray_up)) <= eye_span * 0.85 and abs(delta.dot(ray_right)) <= eye_span * 1.1:
+                            hit_slots.add(obj.data.polygons[idx].material_index)
                 for slot_idx in hit_slots:
                     if 0 <= slot_idx < len(obj.material_slots):
                         add_mat(obj, obj.material_slots[slot_idx].material)
 
         # 2. Hair-bone vertex group fallback for same-character meshes near the eyes/head
-        if target_armatures and obj.find_armature() in target_armatures and obj.vertex_groups:
+        #    Only used when no explicit Hair object exists (e.g. ZZZ characters whose hair lives in Body_2).
+        if not has_explicit_hair_mesh and target_armatures and obj.find_armature() in target_armatures and obj.vertex_groups:
             hair_vg_indices = {
                 vg.index for vg in obj.vertex_groups
                 if any(k in vg.name.lower() for k in hair_vg_keywords)
             }
             if hair_vg_indices:
                 mw = obj.matrix_world
+                vg_radius = max(eye_span * 2.0, 0.02) if rays else 0.35
                 hair_verts = {
                     v.index for v in obj.data.vertices
                     if any(g.group in hair_vg_indices and g.weight > 0.2 for g in v.groups)
-                    and (eye_center is None or ((mw @ v.co) - eye_center).length < 0.35)
+                    and (
+                        eye_center is None
+                        or (
+                            ((mw @ v.co) - eye_center).length < vg_radius
+                            and ((mw @ v.co) - eye_center).dot(avg_n) > -eye_span * 0.8
+                        )
+                    )
                 }
                 if hair_verts:
                     slot_hits: Set[int] = set()
@@ -629,12 +837,26 @@ def _is_back_hair_dithered_material(mat: bpy.types.Material) -> bool:
     return bool(mat.get("csw_eye_through_back_dithered")) or "_backdithered" in mat.name.lower()
 
 
+def _eye_ray_frame(rays: List[Tuple[Vector, Vector]]) -> Tuple[Vector, Vector, Vector, Vector]:
+    """Return (center, forward, right, up) basis derived from selected eye face rays."""
+    center = sum((pt for pt, _ in rays), Vector()) / len(rays)
+    avg_n = sum((n for _, n in rays), Vector())
+    if avg_n.length <= 1e-6:
+        avg_n = Vector((0.0, -1.0, 0.0))
+    else:
+        avg_n.normalize()
+    up_ref = Vector((0.0, 0.0, 1.0)) if abs(avg_n.z) < 0.9 else Vector((0.0, 1.0, 0.0))
+    right = avg_n.cross(up_ref).normalized()
+    up = right.cross(avg_n).normalized()
+    return center, avg_n, right, up
+
+
 def _raycast_hit_polys(obj: bpy.types.Object, rays: List[Tuple[Vector, Vector]]) -> Set[int]:
-    """Return polygon indices of `obj` hit by forward rays from selected eye/eyebrow faces."""
+    """Return polygon indices of `obj` hit by forward rays (and 3/4 view fan) from selected eye/eyebrow faces."""
     if not obj or obj.type != 'MESH' or not obj.data or not obj.data.polygons or not rays:
         return set()
-    if len(rays) > 256:
-        step = max(1, len(rays) // 256)
+    if len(rays) > 128:
+        step = max(1, len(rays) // 128)
         rays = rays[::step]
     mw = obj.matrix_world
     verts = [mw @ v.co for v in obj.data.vertices]
@@ -643,12 +865,94 @@ def _raycast_hit_polys(obj: bpy.types.Object, rays: List[Tuple[Vector, Vector]])
         bvh = BVHTree.FromPolygons(verts, polys)
     except Exception:
         return set()
+
+    _center, avg_n, right, up = _eye_ray_frame(rays)
+    fan_dirs = [avg_n]
+    for yaw_deg in (-45, -30, -15, 15, 30, 45):
+        rad = math.radians(yaw_deg)
+        fan_dirs.append((avg_n * math.cos(rad) + right * math.sin(rad)).normalized())
+    for pitch_deg in (-15, 15, 30, 45):
+        rad = math.radians(pitch_deg)
+        fan_dirs.append((avg_n * math.cos(rad) + up * math.sin(rad)).normalized())
+
     hit_polys: Set[int] = set()
+    span = _eye_ray_span(rays)
+    eps = max(1e-5, min(0.001, span * 0.01))
+    max_dist = max(0.25, span * 3.0)
     for pt, n in rays:
-        loc, _norm, idx, _dist = bvh.ray_cast(pt + n * 0.001, n, 0.25)
-        if loc is not None and 0 <= idx < len(obj.data.polygons):
-            hit_polys.add(idx)
+        dirs = [n] + fan_dirs
+        for d in dirs:
+            loc, _norm, idx, _dist = bvh.ray_cast(pt + d * eps, d, max_dist)
+            if loc is not None and 0 <= idx < len(obj.data.polygons):
+                hit_polys.add(idx)
     return hit_polys
+
+
+def _collect_front_bang_island_polys(
+    obj: bpy.types.Object,
+    rays: List[Tuple[Vector, Vector]],
+    seed_polys: Set[int],
+) -> Set[int]:
+    """Expand `seed_polys` to islands and also catch adjacent front-bang islands in front of the eyes."""
+    if not obj or obj.type != 'MESH' or not obj.data or not obj.data.polygons:
+        return set()
+    polys = obj.data.polygons
+    vert_to_polys: dict = {}
+    for p in polys:
+        for vi in p.vertices:
+            vert_to_polys.setdefault(vi, []).append(p.index)
+
+    # Partition mesh into connected islands once
+    visited: Set[int] = set()
+    islands: List[Set[int]] = []
+    for p in polys:
+        if p.index in visited:
+            continue
+        isl: Set[int] = set()
+        stack = [p.index]
+        visited.add(p.index)
+        while stack:
+            pi = stack.pop()
+            isl.add(pi)
+            for vi in polys[pi].vertices:
+                for npi in vert_to_polys.get(vi, ()):
+                    if npi not in visited:
+                        visited.add(npi)
+                        stack.append(npi)
+        islands.append(isl)
+
+    selected: Set[int] = set()
+    for isl in islands:
+        if isl & seed_polys:
+            selected.update(isl)
+
+    if not rays:
+        return selected
+
+    eye_center, avg_n, right, up = _eye_ray_frame(rays)
+    eye_us = [(pt - eye_center).dot(right) for pt, _ in rays]
+    eye_vs = [(pt - eye_center).dot(up) for pt, _ in rays]
+    span = max(max(eye_us) - min(eye_us), max(eye_vs) - min(eye_vs), 1e-4)
+    min_u, max_u = min(eye_us) - span * 0.3, max(eye_us) + span * 0.3
+    min_v, max_v = min(eye_vs) - span * 0.25, max(eye_vs) + span * 0.55
+
+    mw = obj.matrix_world
+    for isl in islands:
+        if isl & selected:
+            continue
+        centers = [mw @ polys[pi].center for pi in isl]
+        fwd = [(c - eye_center).dot(avg_n) for c in centers]
+        avg_fwd = sum(fwd) / len(fwd)
+        front_ratio = sum(1 for f in fwd if f > 0.0) / len(fwd)
+        # Only catch hair islands whose bulk sits in front of the eye plane
+        if front_ratio < 0.5 or avg_fwd <= -span * 0.05 or min(fwd) < -span * 0.6 or max(fwd) > span * 3.0:
+            continue
+        us = [(c - eye_center).dot(right) for c in centers]
+        vs = [(c - eye_center).dot(up) for c in centers]
+        if max(us) >= min_u and min(us) <= max_u and max(vs) >= min_v and min(vs) <= max_v:
+            selected.update(isl)
+
+    return selected
 
 
 def _expand_hit_polys_to_islands(obj: bpy.types.Object, hit_polys: Set[int]) -> Set[int]:
@@ -715,23 +1019,51 @@ def _get_or_clone_back_dithered_material(orig_mat: bpy.types.Material) -> bpy.ty
     return mat
 
 
-def _get_or_clone_front_blended_material(orig_mat: bpy.types.Material) -> bpy.types.Material:
-    """Clone `orig_mat` for front bang islands inside a combined hair mesh."""
-    target_name = f"{orig_mat.name}_FrontBlended"
-    mat = bpy.data.materials.get(target_name)
-    if mat is None:
-        mat = orig_mat.copy()
-        mat.name = target_name
-    if hasattr(mat, "surface_render_method"):
-        mat.surface_render_method = 'BLENDED'
-    if hasattr(mat, "blend_method"):
-        try:
-            mat.blend_method = 'BLEND'
-        except Exception:
-            pass
-    if hasattr(mat, "use_transparency_overlap"):
-        mat.use_transparency_overlap = False
-    return mat
+def _is_front_blended_material(mat: bpy.types.Material) -> bool:
+    if not mat:
+        return False
+    return bool(mat.get("csw_eye_through_front_blended") or mat.name.endswith("_FrontBlended"))
+
+
+def _merge_legacy_front_blended_slots(obj: bpy.types.Object) -> None:
+    """Restore polygons from legacy *_FrontBlended slots back to their original hair material."""
+    if not obj or obj.type != 'MESH' or not obj.data or not obj.material_slots:
+        return
+    remap = {}
+    slots_to_remove = []
+    for s_idx, slot in enumerate(obj.material_slots):
+        mat = slot.material
+        if not _is_front_blended_material(mat):
+            continue
+        orig_name = mat.get("csw_eye_through_front_blended")
+        if not orig_name and mat.name.endswith("_FrontBlended"):
+            orig_name = mat.name[:-len("_FrontBlended")]
+        if not orig_name:
+            continue
+        orig_idx = next(
+            (
+                i for i, s in enumerate(obj.material_slots)
+                if i != s_idx and s.material and (s.material.name == orig_name or s.material.name.startswith(f"{orig_name}."))
+            ),
+            None,
+        )
+        if orig_idx is not None:
+            remap[s_idx] = orig_idx
+            slots_to_remove.append(s_idx)
+
+    if remap:
+        for p in obj.data.polygons:
+            if p.material_index in remap:
+                p.material_index = remap[p.material_index]
+        obj.data.update()
+
+    if slots_to_remove:
+        for s_idx in sorted(slots_to_remove, reverse=True):
+            for p in obj.data.polygons:
+                if p.material_index > s_idx:
+                    p.material_index -= 1
+            obj.data.materials.pop(index=s_idx)
+        obj.data.update()
 
 
 def configure_hair_materials_blended(
@@ -747,6 +1079,68 @@ def configure_hair_materials_blended(
     When front and back hair share the same material, clones the back hair material as
     '<mat>_BackDithered' (or isolates front bang islands into '<mat>_FrontBlended' on combined meshes).
     """
+    scene = getattr(context, "scene", None)
+    view_layer = getattr(context, "view_layer", None)
+    edit_objs = (
+        [o for o in scene.objects if o.type == 'MESH' and o.mode == 'EDIT']
+        if scene is not None
+        else []
+    )
+    prev_active = view_layer.objects.active if view_layer else None
+    prev_selected = [o for o in getattr(context, "selected_objects", []) if o]
+
+    if edit_objs and view_layer is not None:
+        if prev_active not in edit_objs:
+            view_layer.objects.active = edit_objs[0]
+        bpy.ops.object.mode_set(mode='OBJECT')
+
+    try:
+        return _configure_hair_materials_blended_impl(
+            context, target_objs=target_objs, selected_eye_rays=selected_eye_rays
+        )
+    finally:
+        if edit_objs and view_layer is not None:
+            for o in list(getattr(context, "selected_objects", [])):
+                try:
+                    o.select_set(False)
+                except Exception:
+                    pass
+            live_edit = [o for o in edit_objs if o and o.name in bpy.data.objects]
+            for o in live_edit:
+                try:
+                    o.select_set(True)
+                except Exception:
+                    pass
+            if live_edit:
+                if prev_active in live_edit:
+                    view_layer.objects.active = prev_active
+                else:
+                    view_layer.objects.active = live_edit[0]
+                try:
+                    bpy.ops.object.mode_set(mode='EDIT')
+                except Exception:
+                    pass
+        elif view_layer is not None and prev_selected:
+            for o in list(getattr(context, "selected_objects", [])):
+                try:
+                    o.select_set(False)
+                except Exception:
+                    pass
+            for o in prev_selected:
+                if o and o.name in bpy.data.objects:
+                    try:
+                        o.select_set(True)
+                    except Exception:
+                        pass
+            if prev_active and prev_active.name in bpy.data.objects:
+                view_layer.objects.active = prev_active
+
+
+def _configure_hair_materials_blended_impl(
+    context: bpy.types.Context,
+    target_objs: Optional[List[bpy.types.Object]] = None,
+    selected_eye_rays: Optional[List[Tuple[Vector, Vector]]] = None,
+) -> int:
     count = 0
     hair_keywords = ("hair", "pelo", "bangs", "mrim")
     outline_keywords = ("outline", "_ol", "mrim")
@@ -821,14 +1215,22 @@ def configure_hair_materials_blended(
     non_occluding_objs: List[bpy.types.Object] = []
 
     if selected_eye_rays:
-        eye_center = sum((pt for pt, _ in selected_eye_rays), Vector()) / len(selected_eye_rays)
+        eye_center, _avg_n, _right, _up = _eye_ray_frame(selected_eye_rays)
 
         for o in candidate_hair_objs:
+            _merge_legacy_front_blended_slots(o)
             o_low = o.name.lower()
+            is_hair_named_obj = any(k in o_low for k in hair_keywords) or "bang" in o_low
             hit_polys = _raycast_hit_polys(o, selected_eye_rays)
+            if is_hair_named_obj:
+                front_polys = _collect_front_bang_island_polys(o, selected_eye_rays, hit_polys)
+            elif hit_polys:
+                front_polys = hit_polys
+            else:
+                front_polys = set()
 
-            if not hit_polys:
-                # Back hair / non-occluding hair object: keep DITHERED!
+            if not front_polys:
+                # Separate back hair / non-occluding hair object: keep DITHERED!
                 non_occluding_objs.append(o)
                 continue
 
@@ -838,55 +1240,20 @@ def configure_hair_materials_blended(
                 mat = slot.material
                 if not mat or _is_eye_through_hair_material(mat) or _is_hair_shadow_dithered_material(mat) or _is_back_hair_dithered_material(mat):
                     continue
-                if any(k in o_low for k in hair_keywords) or "bang" in o_low or any(k in mat.name.lower() for k in hair_keywords):
+                if is_hair_named_obj or any(k in mat.name.lower() for k in hair_keywords):
                     obj_hair_mats.add(mat)
 
-            # Isolate ONLY hit front islands into '<mat>_FrontBlended' when a single material
-            # covers both front bangs and substantial back hair behind the eyes.
-            # If a material is predominantly in front (e.g. a dedicated bangs material like SP Hair01_A02),
-            # keep the whole material in BLENDED instead of splitting only the few directly hit strands.
-            island_polys = _expand_hit_polys_to_islands(o, hit_polys)
-            hit_slot_indices = {o.data.polygons[pi].material_index for pi in island_polys}
-            slot_remap = {}
+            # Apply BLENDED directly to the hit/front hair material(s) without splitting
+            # polygons into a cloned material (which breaks outlines and shading).
+            hit_slot_indices = {o.data.polygons[pi].material_index for pi in front_polys}
             for s_idx in hit_slot_indices:
                 if not (0 <= s_idx < len(o.material_slots)):
                     continue
                 orig_mat = o.material_slots[s_idx].material
                 if orig_mat not in obj_hair_mats:
                     continue
-                mat_polys = [p for p in o.data.polygons if p.material_index == s_idx]
-                unhit_back_count = sum(
-                    1 for p in mat_polys
-                    if p.index not in island_polys
-                    and (o.matrix_world @ p.center).y > eye_center.y + 0.03
-                )
-                is_combined_mat = (
-                    "bang" not in o_low
-                    and "bang" not in orig_mat.name.lower()
-                    and mat_polys
-                    and (unhit_back_count / len(mat_polys)) > 0.35
-                )
-                if is_combined_mat:
-                    blended_mat = _get_or_clone_front_blended_material(orig_mat)
-                    if blended_mat.name not in [s.material.name for s in o.material_slots if s.material]:
-                        o.data.materials.append(blended_mat)
-                        new_idx = len(o.material_slots) - 1
-                    else:
-                        new_idx = next(i for i, s in enumerate(o.material_slots) if s.material == blended_mat)
-                    slot_remap[s_idx] = new_idx
-                    occluding_mats.add(blended_mat)
-                    blended_hair_mats_by_obj.setdefault(o, set()).add(blended_mat)
-                    count += 1
-                else:
-                    occluding_mats.add(orig_mat)
-                    blended_hair_mats_by_obj.setdefault(o, set()).add(orig_mat)
-
-            if slot_remap:
-                for pi in island_polys:
-                    p = o.data.polygons[pi]
-                    if p.material_index in slot_remap:
-                        p.material_index = slot_remap[p.material_index]
-                o.data.update()
+                occluding_mats.add(orig_mat)
+                blended_hair_mats_by_obj.setdefault(o, set()).add(orig_mat)
 
         # Fallback: if no hair object was hit by eye rays at all, first prefer dedicated
         # front-hair materials (predominantly in front of eye_center.y), otherwise fall back to all hair materials.
@@ -1067,7 +1434,7 @@ def execute_eye_through_hair(context: bpy.types.Context) -> Tuple[bool, str]:
         return False, "No mesh objects found in selection or active context."
 
     from setup_wizard.genshin_animate_mode import pause_genshin_animate_mode
-    with pause_genshin_animate_mode(context, target_objs):
+    with pause_genshin_animate_mode(context, target_objs, include_scene_low_meshes=True):
         return _execute_eye_through_hair_impl(context, target_objs)
 
 
