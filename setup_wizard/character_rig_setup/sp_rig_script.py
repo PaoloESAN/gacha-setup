@@ -142,6 +142,7 @@ def rig_character(
     _move_sp_wp_bones_to_others(context)
     _fix_sp_finger_curl_drivers(context)
     _setup_sp_eye_tracker(context)
+    _setup_sp_wrist_twist(context)
 
 
 def _fix_sp_finger_curl_drivers(context):
@@ -437,3 +438,97 @@ def _move_sp_wp_bones_to_others(context):
                 pass
     if moved:
         print(f"[SP RIG] Moved {moved} '_wp_' weapon/socket bone(s) to 'Others' collection on '{rig.name}'.")
+
+
+def _find_sp_bone(collection, base_name, side):
+    s_low = side.lower()
+    for cand in (f"{base_name}_{s_low}", f"{base_name}.{side}", f"{base_name}_{side}"):
+        b = collection.get(cand)
+        if b is not None:
+            return b
+    return None
+
+
+def _add_local_y_twist_constraint(pose_bone, rig, target_name, constraint_name, influence):
+    constraint = pose_bone.constraints.get(constraint_name)
+    if constraint is None:
+        constraint = pose_bone.constraints.new("COPY_ROTATION")
+        constraint.name = constraint_name
+    constraint.target = rig
+    constraint.subtarget = target_name
+    constraint.owner_space = "LOCAL"
+    constraint.target_space = "LOCAL"
+    constraint.euler_order = "AUTO"
+    constraint.use_x = False
+    constraint.use_y = True
+    constraint.use_z = False
+    constraint.invert_x = False
+    constraint.invert_y = False
+    constraint.invert_z = False
+    constraint.mix_mode = "REPLACE"
+    constraint.influence = influence
+
+
+def _setup_sp_wrist_twist(context):
+    """Connect Silver Palace wrist_correctiveRoot and lowerarm_twist_01 bones to ORG-hand local Y twist."""
+    rig = context.active_object
+    if not rig or rig.type != "ARMATURE" or not rig.data.get("rig_id"):
+        rig = next(
+            (o for o in context.scene.objects if o.type == "ARMATURE" and o.data.get("rig_id")),
+            None,
+        )
+    if not rig:
+        return
+
+    prev_active = context.view_layer.objects.active
+    try:
+        if prev_active and prev_active.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+    except Exception:
+        pass
+
+    context.view_layer.objects.active = rig
+    rig.select_set(True)
+
+    # Align wrist_correctiveRoot / lowerarm_twist_01 +Y axes along ORG-forearm (handles child-aimed tails like Gratia)
+    # and parent wrist_correctiveRoot directly to ORG-forearm so forearm twist doesn't double-apply.
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = rig.data.edit_bones
+    for side in ("L", "R"):
+        forearm_eb = eb.get(f"ORG-forearm.{side}")
+        if forearm_eb is None or forearm_eb.length <= 1e-6:
+            continue
+        forearm_dir = (forearm_eb.tail - forearm_eb.head).normalized()
+        for base in ("wrist_correctiveRoot", "lowerarm_twist_01"):
+            twist_eb = _find_sp_bone(eb, base, side)
+            if twist_eb is None:
+                continue
+            twist_eb.tail = twist_eb.head + forearm_dir * max(twist_eb.length, 0.02)
+            if base == "wrist_correctiveRoot":
+                twist_eb.use_connect = False
+                twist_eb.parent = forearm_eb
+
+    bpy.ops.object.mode_set(mode="POSE")
+    configured = 0
+    for side in ("L", "R"):
+        hand = rig.pose.bones.get(f"ORG-hand.{side}")
+        if hand is None:
+            continue
+        wrist_corr = _find_sp_bone(rig.pose.bones, "wrist_correctiveRoot", side)
+        if wrist_corr is not None:
+            _add_local_y_twist_constraint(wrist_corr, rig, hand.name, "Silver Palace Wrist Twist", 1.0)
+            configured += 1
+        forearm_twist = _find_sp_bone(rig.pose.bones, "lowerarm_twist_01", side)
+        if forearm_twist is not None:
+            _add_local_y_twist_constraint(forearm_twist, rig, hand.name, "Silver Palace Forearm Twist", 0.5)
+            configured += 1
+
+    try:
+        bpy.ops.object.mode_set(mode="OBJECT")
+        if prev_active and prev_active.name in bpy.data.objects:
+            context.view_layer.objects.active = prev_active
+    except Exception:
+        pass
+
+    if configured:
+        print(f"[SP RIG] Configured {configured} wrist/forearm twist constraint(s) on '{rig.name}'.")
