@@ -4604,6 +4604,8 @@ def rig_character(
 
     from setup_wizard.character_rig_setup.pole_targets import setup_pole_targets
     setup_pole_targets(this_obj, use_arm_ik_poles, use_leg_ik_poles)
+    from setup_wizard.character_rig_setup.genshin_wrist_twist import setup_zzz_wrist_twist
+    setup_zzz_wrist_twist(this_obj)
     position_zzz_weapons_below_lighting_panel(this_obj)
     try:
         from setup_wizard.character_custom_setups.profiles.zzz_miyabi import fix_miyabi_rig

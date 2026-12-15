@@ -3815,6 +3815,8 @@ def rig_character(
 
     from setup_wizard.character_rig_setup.pole_targets import setup_pole_targets
     setup_pole_targets(this_obj, use_arm_ik_poles, use_leg_ik_poles)
+    from setup_wizard.character_rig_setup.genshin_wrist_twist import setup_pgr_wrist_twist
+    setup_pgr_wrist_twist(this_obj)
     
 def setup_neck_and_head_follow(neck_follow_value=1.0, head_follow_value=1.0):
     if bpy.context.object and hasattr(bpy.context.object, "pose") and bpy.context.object.pose:
