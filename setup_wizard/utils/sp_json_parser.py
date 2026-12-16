@@ -31,15 +31,86 @@ def _extract_asset_stem(unreal_path: str) -> str:
     return tail.strip()
 
 
+def _dir_has_sp_assets(root_dir: str, want_json: bool = False, want_tex: bool = False) -> bool:
+    for dirpath, _dirnames, filenames in os.walk(root_dir):
+        if "__MACOSX" in dirpath:
+            continue
+        for fn in filenames:
+            if fn.startswith("._") or fn.startswith("."):
+                continue
+            low = fn.lower()
+            if want_json and low.endswith(".json"):
+                return True
+            if want_tex and low.endswith(IMAGE_EXTENSIONS):
+                return True
+    return False
+
+
+def _is_multi_character_dir(dir_path: str) -> bool:
+    try:
+        entries = [os.path.join(dir_path, d) for d in os.listdir(dir_path) if os.path.isdir(os.path.join(dir_path, d))]
+    except Exception:
+        return False
+    if len(entries) < 2:
+        return False
+    # If 2+ immediate subfolders each look like independent character folders (have Materials/Textures or .uemodel)
+    char_like = 0
+    for sub in entries:
+        low_sub = os.path.basename(sub).lower()
+        if low_sub in ("materials", "textures", "meshes", "mesh", "models", "model"):
+            return False
+        if any(os.path.isdir(os.path.join(sub, k)) for k in ("Materials", "Textures")):
+            char_like += 1
+        elif _dir_has_sp_assets(sub, want_json=True, want_tex=False):
+            char_like += 1
+        if char_like >= 2:
+            return True
+    return False
+
+
+def resolve_sp_asset_root(path_or_dir: str, max_up: int = 5) -> Optional[str]:
+    """Walk up from nested Unreal/FModel subfolders (e.g. Meshes/Combat/) to find the character asset root
+    containing Materials/ and Textures/, without climbing into a multi-character parent folder."""
+    if not path_or_dir:
+        return None
+    cur = os.path.abspath(path_or_dir if os.path.isdir(path_or_dir) else os.path.dirname(path_or_dir))
+    if not os.path.isdir(cur):
+        return None
+
+    # If the starting directory already has material JSONs or textures, keep it.
+    if _dir_has_sp_assets(cur, want_json=True, want_tex=True):
+        return cur
+
+    best = cur
+    probe = cur
+    for _ in range(max_up):
+        parent = os.path.dirname(probe)
+        if not parent or parent == probe or not os.path.isdir(parent):
+            break
+        if _is_multi_character_dir(parent):
+            break
+        has_mats = os.path.isdir(os.path.join(parent, "Materials")) or _dir_has_sp_assets(parent, want_json=True)
+        has_texs = os.path.isdir(os.path.join(parent, "Textures")) or _dir_has_sp_assets(parent, want_tex=True)
+        if has_mats or has_texs:
+            best = parent
+            if has_mats and has_texs:
+                return best
+        probe = parent
+    return best
+
+
 def index_sp_textures(char_dir: str) -> Dict[str, str]:
     """Return a case-insensitive map of texture stem -> absolute file path."""
     tex_map: Dict[str, str] = {}
     if not char_dir or not os.path.isdir(char_dir):
         return tex_map
 
+    resolved_root = resolve_sp_asset_root(char_dir) or char_dir
     search_roots = [
         os.path.join(char_dir, "Textures"),
         char_dir,
+        os.path.join(resolved_root, "Textures"),
+        resolved_root,
     ]
     seen = set()
     for root in search_roots:
@@ -67,9 +138,12 @@ def index_sp_material_jsons(char_dir: str) -> Dict[str, str]:
     if not char_dir or not os.path.isdir(char_dir):
         return json_map
 
+    resolved_root = resolve_sp_asset_root(char_dir) or char_dir
     search_roots = [
         os.path.join(char_dir, "Materials"),
         char_dir,
+        os.path.join(resolved_root, "Materials"),
+        resolved_root,
     ]
     seen = set()
     for root in search_roots:
@@ -101,9 +175,33 @@ def parse_sp_material_json(json_path: str, tex_index: Dict[str, str]) -> Optiona
         print(f"[SP JSON] Failed to parse {json_path}: {exc}")
         return None
 
-    textures_raw = raw.get("Textures") or {}
-    params = raw.get("Parameters") or {}
-    props = (params.get("Properties") or {}).get("BasePropertyOverrides") or {}
+    if isinstance(raw, list):
+        # Support raw FModel MaterialInstanceConstant JSON export format
+        entry = next((e for e in raw if isinstance(e, dict) and isinstance(e.get("Properties"), dict)), {})
+        f_props = entry.get("Properties") or {}
+        textures_raw = {}
+        for tv in f_props.get("TextureParameterValues") or []:
+            pname = ((tv.get("ParameterInfo") or {}).get("Name") or "").strip()
+            pval = (tv.get("ParameterValue") or {}).get("ObjectPath") or (tv.get("ParameterValue") or {}).get("ObjectName") or ""
+            if pname and pval:
+                textures_raw[pname] = pval
+        raw_colors = {}
+        for cv in f_props.get("VectorParameterValues") or []:
+            pname = ((cv.get("ParameterInfo") or {}).get("Name") or "").strip()
+            cval = cv.get("ParameterValue")
+            if pname and isinstance(cval, dict):
+                raw_colors[pname] = cval
+        raw_scalars = {}
+        for sv in f_props.get("ScalarParameterValues") or []:
+            pname = ((sv.get("ParameterInfo") or {}).get("Name") or "").strip()
+            if pname and "ParameterValue" in sv:
+                raw_scalars[pname] = sv["ParameterValue"]
+        params = {"Colors": raw_colors, "Scalars": raw_scalars}
+        props = f_props.get("BasePropertyOverrides") or {}
+    else:
+        textures_raw = raw.get("Textures") or {}
+        params = raw.get("Parameters") or {}
+        props = (params.get("Properties") or {}).get("BasePropertyOverrides") or {}
 
     resolved_textures: Dict[str, str] = {}
     texture_stems: Dict[str, str] = {}

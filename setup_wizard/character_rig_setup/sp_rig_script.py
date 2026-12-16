@@ -101,6 +101,31 @@ def _rename_sp_bones_to_bip001(arm_obj):
     return renamed
 
 
+def _align_sp_clavicle_tails(context, arm_obj):
+    """Ensure UEFormat clavicle tails point at UpperArm head (fixes accessory children like Munin's shoulder_acc)."""
+    prev_active = context.view_layer.objects.active
+    prev_mode = prev_active.mode if prev_active else "OBJECT"
+    try:
+        if prev_active and prev_mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+    except Exception:
+        pass
+
+    context.view_layer.objects.active = arm_obj
+    arm_obj.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = arm_obj.data.edit_bones
+    for side in ("L", "R"):
+        clav = eb.get(f"Bip001-{side}-Clavicle")
+        uarm = eb.get(f"Bip001-{side}-UpperArm")
+        if clav is not None and uarm is not None and (uarm.head - clav.head).length > 1e-4:
+            clav.tail = uarm.head.copy()
+
+    bpy.ops.object.mode_set(mode="OBJECT")
+    if prev_active and prev_active.name in bpy.data.objects:
+        context.view_layer.objects.active = prev_active
+
+
 def rig_character(
     file_path,
     disallow_arm_ik_stretch,
@@ -127,6 +152,7 @@ def rig_character(
         return
 
     _rename_sp_bones_to_bip001(obj)
+    _align_sp_clavicle_tails(context, obj)
 
     nte_rig_character(
         file_path,

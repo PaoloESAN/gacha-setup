@@ -1990,7 +1990,16 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
             return
 
         if self.game_type == GameType.SILVER_PALACE.name:
-            uemodel_paths = find_all_uemodel_files(character_model_file_path_or_directory, include_siblings=True)
+            from setup_wizard.utils.sp_json_parser import resolve_sp_asset_root
+            sp_root = resolve_sp_asset_root(character_model_file_path_or_directory)
+            scan_target = (
+                sp_root
+                if (sp_root and os.path.isdir(sp_root) and not os.path.isdir(character_model_file_path_or_directory))
+                else character_model_file_path_or_directory
+            )
+            uemodel_paths = find_all_uemodel_files(scan_target, include_siblings=True)
+            if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
+                uemodel_paths = find_all_uemodel_files(character_model_file_path_or_directory, include_siblings=True)
             if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
                 self.report({"ERROR"}, f"No .uemodel file found in: {character_model_file_path_or_directory}")
                 raise RuntimeError(f"No .uemodel file found in: {character_model_file_path_or_directory}")
@@ -1999,9 +2008,13 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
             uemodel_paths.sort(key=lambda p: (0 if "body" in os.path.basename(p).lower() else 1, os.path.basename(p).lower()))
             primary_uemodel = uemodel_paths[0]
             folder = (
-                character_model_file_path_or_directory
-                if os.path.isdir(character_model_file_path_or_directory)
-                else os.path.dirname(primary_uemodel)
+                sp_root
+                if (sp_root and os.path.isdir(sp_root))
+                else (
+                    character_model_file_path_or_directory
+                    if os.path.isdir(character_model_file_path_or_directory)
+                    else os.path.dirname(primary_uemodel)
+                )
             )
             filename = os.path.basename(primary_uemodel)
             set_active_character_directory(folder)
