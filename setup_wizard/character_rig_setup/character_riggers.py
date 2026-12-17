@@ -1493,7 +1493,8 @@ class ZenlessZoneZeroCharacterRigger(CharacterRigger):
                 meshes_joined=meshes_joined
             )
         except Exception as e:
-            print(f"[ZZZ Rig Warning] zzz_rig_character skipped/error: {e}")
+            print(f"[ZZZ Rig Error] zzz_rig_character failed: {e}")
+            raise
         finally:
             try:
                 if bpy.context.object and bpy.context.object.mode != 'OBJECT':

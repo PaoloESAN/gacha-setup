@@ -139,6 +139,12 @@ def ensure_gacha_registered():
     except Exception as exc:
         print(f"[GACHA SETUP WORKER] Dependency bootstrap notice: {exc!r}", flush=True)
 
+    if not JOB.get("disable_rigging", False) and "rigify" not in bpy.context.preferences.addons:
+        try:
+            addon_utils.enable("rigify", default_set=True, persistent=False)
+        except Exception as exc:
+            print(f"[GACHA SETUP WORKER] Rigify enable notice: {exc!r}", flush=True)
+
     detected = tuple(setup_wizard.bl_info.get("version", (0, 0, 0)))
     write_status(
         "GACHA_READY",
