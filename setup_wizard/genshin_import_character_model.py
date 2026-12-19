@@ -2329,10 +2329,26 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
                     obj.matrix_world = matrix_world
                     bpy.data.objects.remove(empty_parent)
 
+                def _has_non_fx_mesh(armature_obj):
+                    char_meshes = [
+                        m for m in bpy.data.objects
+                        if m.type == "MESH" and (
+                            m.parent == armature_obj
+                            or any(mod.type == "ARMATURE" and mod.object == armature_obj for mod in m.modifiers)
+                        )
+                    ] if armature_obj else []
+                    if not char_meshes:
+                        char_meshes = [m for m in bpy.data.objects if m.type == "MESH"]
+                    return any(
+                        not any(k in m.name.lower() for k in ("effectmesh", "eyestar", "hairshadow", "fx"))
+                        for m in char_meshes
+                    )
+
+                hide_fx_meshes = _has_non_fx_mesh(obj)
                 for mesh_obj in bpy.data.objects:
                     if mesh_obj.type == "MESH" and (
                         "hairshadow" in mesh_obj.name.lower()
-                        or "fx" in mesh_obj.name.lower()
+                        or (hide_fx_meshes and "fx" in mesh_obj.name.lower())
                     ):
                         mesh_obj.hide_viewport = True
                         mesh_obj.hide_render = True
@@ -2558,12 +2574,25 @@ class GI_OT_DeleteEmpties(Operator, CustomOperatorProperties):
                     if object.type == "MESH" and not object.data.uv_layers.get("UV1"):
                         object.data.uv_layers.new(name="UV1")
 
+                char_meshes = [
+                    m for m in bpy.data.objects
+                    if m.type == "MESH" and (
+                        m.parent == obj
+                        or any(mod.type == "ARMATURE" and mod.object == obj for mod in m.modifiers)
+                    )
+                ]
+                if not char_meshes:
+                    char_meshes = [m for m in bpy.data.objects if m.type == "MESH"]
+                hide_fx_meshes = any(
+                    not any(k in m.name.lower() for k in ("effectmesh", "eyestar", "hairshadow", "fx"))
+                    for m in char_meshes
+                )
                 for object in bpy.data.objects:
                     if object.type == "MESH" and (
                         "EffectMesh" in object.name
                         or "EyeStar" in object.name
                         or "hairshadow" in object.name.lower()
-                        or "fx" in object.name.lower()
+                        or (hide_fx_meshes and "fx" in object.name.lower())
                     ):
                         try:
                             bpy.data.objects[object.name].hide_set(True)
