@@ -370,8 +370,13 @@ class GI_OT_SetUpArmTwistBoneConstraints(Operator, CustomOperatorProperties):
     RIGHT_UPPERARM_TWIST = 'BoneRUpperArmTwist'
     RIGHT_FOREARM_TWIST = 'BoneRForeArmTwist'
 
-    LEFT_FOREARM = 'Bip001LForearm'
-    RIGHT_FOREARM = 'Bip001RForearm'
+    PGR_LEFT_FOREARM = 'Bip001LForearm'
+    PGR_RIGHT_FOREARM = 'Bip001RForearm'
+
+    def get_forearm_bones(self):
+        if self.game_type == GameType.PUNISHING_GRAY_RAVEN.name:
+            return (self.PGR_LEFT_FOREARM, self.PGR_RIGHT_FOREARM)
+        return (self.LEFT_FOREARM, self.RIGHT_FOREARM)
 
     def execute(self, context):
         from setup_wizard.genshin_import_character_model import is_rigging_disabled
@@ -380,9 +385,10 @@ class GI_OT_SetUpArmTwistBoneConstraints(Operator, CustomOperatorProperties):
             return {'FINISHED'}
         armature =  [object for object in bpy.data.objects if object.type == 'ARMATURE'][0]
         left_armtwist_bone_names, right_armtwist_bone_names = self.get_armtwist_bones()
+        left_forearm, right_forearm = self.get_forearm_bones()
 
-        self.reorient_armtwist_bones(armature, left_armtwist_bone_names, self.LEFT_FOREARM)
-        self.reorient_armtwist_bones(armature, right_armtwist_bone_names, self.RIGHT_FOREARM)
+        self.reorient_armtwist_bones(armature, left_armtwist_bone_names, left_forearm)
+        self.reorient_armtwist_bones(armature, right_armtwist_bone_names, right_forearm)
         self.set_up_armtwist_bone_constraints(armature)
 
         if self.next_step_idx:
@@ -416,16 +422,17 @@ class GI_OT_SetUpArmTwistBoneConstraints(Operator, CustomOperatorProperties):
         return (left_armtwist_bone_names, right_armtwist_bone_names)
 
     def set_up_armtwist_bone_constraints(self, armature):
+        left_forearm, right_forearm = self.get_forearm_bones()
         if self.game_type == GameType.PUNISHING_GRAY_RAVEN.name:
-            self.set_up_armtwist_bone_constraint(armature, self.LEFT_UPPERARM_TWIST, self.LEFT_FOREARM, self.ARMTWIST_A01_INFLUENCE)
-            # self.set_up_armtwist_bone_constraint(armature, self.LEFT_FOREARM_TWIST, self.LEFT_FOREARM, self.ARMTWIST_A02_INFLUENCE)
-            self.set_up_armtwist_bone_constraint(armature, self.RIGHT_UPPERARM_TWIST, self.RIGHT_FOREARM, self.ARMTWIST_A01_INFLUENCE)
-            # self.set_up_armtwist_bone_constraint(armature, self.RIGHT_FOREARM_TWIST, self.RIGHT_FOREARM, self.ARMTWIST_A02_INFLUENCE)
+            self.set_up_armtwist_bone_constraint(armature, self.LEFT_UPPERARM_TWIST, left_forearm, self.ARMTWIST_A01_INFLUENCE)
+            # self.set_up_armtwist_bone_constraint(armature, self.LEFT_FOREARM_TWIST, left_forearm, self.ARMTWIST_A02_INFLUENCE)
+            self.set_up_armtwist_bone_constraint(armature, self.RIGHT_UPPERARM_TWIST, right_forearm, self.ARMTWIST_A01_INFLUENCE)
+            # self.set_up_armtwist_bone_constraint(armature, self.RIGHT_FOREARM_TWIST, right_forearm, self.ARMTWIST_A02_INFLUENCE)
         else:
-            self.set_up_armtwist_bone_constraint(armature, self.LEFT_ARMTWIST_A01, self.LEFT_FOREARM, self.ARMTWIST_A01_INFLUENCE)
-            self.set_up_armtwist_bone_constraint(armature, self.LEFT_ARMTWIST_A02, self.LEFT_FOREARM, self.ARMTWIST_A02_INFLUENCE)
-            self.set_up_armtwist_bone_constraint(armature, self.RIGHT_ARMTWIST_A01, self.RIGHT_FOREARM, self.ARMTWIST_A01_INFLUENCE)
-            self.set_up_armtwist_bone_constraint(armature, self.RIGHT_ARMTWIST_A02, self.RIGHT_FOREARM, self.ARMTWIST_A02_INFLUENCE)
+            self.set_up_armtwist_bone_constraint(armature, self.LEFT_ARMTWIST_A01, left_forearm, self.ARMTWIST_A01_INFLUENCE)
+            self.set_up_armtwist_bone_constraint(armature, self.LEFT_ARMTWIST_A02, left_forearm, self.ARMTWIST_A02_INFLUENCE)
+            self.set_up_armtwist_bone_constraint(armature, self.RIGHT_ARMTWIST_A01, right_forearm, self.ARMTWIST_A01_INFLUENCE)
+            self.set_up_armtwist_bone_constraint(armature, self.RIGHT_ARMTWIST_A02, right_forearm, self.ARMTWIST_A02_INFLUENCE)
 
     def reorient_armtwist_bones(self, armature, bone_names, target_bone_name):
         bpy.context.view_layer.objects.active = armature

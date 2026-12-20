@@ -726,7 +726,7 @@ class WW_OT_SetUpHeadDriver(Operator, CustomOperatorProperties):
                 # Merge Eye Highlight directly into armature bones if present
                 try:
                     from setup_wizard.character_rig_setup.wuwa_face_panel import merge_eye_highlight_into_armature
-                    merge_eye_highlight_into_armature(self.context, armature, matched_bone)
+                    merge_eye_highlight_into_armature(context, armature, matched_bone)
                 except Exception as ex_hl:
                     print(f"[WUWA HEAD] Notice merging eye highlight: {ex_hl}")
 

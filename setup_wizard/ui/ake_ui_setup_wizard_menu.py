@@ -1256,7 +1256,6 @@ def unregister_ake_properties():
         "ake_hair_normal_strength",
         "ake_eyes_brightness",
         "ake_rain_on",
-        "ake_toon_fresnel_pow",
     ]:
         if hasattr(bpy.types.Scene, prop):
             try:

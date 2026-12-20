@@ -208,6 +208,7 @@ else:
         WW_OT_SetPerformanceMode,
         WW_OT_SetQualityMode,
         register_wuwa_properties,
+        unregister_wuwa_properties,
         wuwa_frame_change_handler,
     )
     from setup_wizard.preferences import CharacterSetupWizardAddonPreferences
@@ -541,10 +542,6 @@ else:
         SP_PT_CharacterSettings,
     ]
 
-    _register_classes, _unregister_classes = bpy.utils.register_classes_factory(classes)
-    UI_Properties.create_custom_ui_properties()
-
-
     def _gacha_prewarm():
         """Warm lookup caches without changing the saved scene's shaders.
 
@@ -569,6 +566,7 @@ else:
             pass
 
     def register():
+        UI_Properties.create_custom_ui_properties()
         from setup_wizard.ui.character_library import register as register_character_library
         register_character_library()
         from setup_wizard.ui.character_settings_tabs import register as register_character_tabs
@@ -672,6 +670,7 @@ else:
         unregister_hsr_properties()
         unregister_zzz_properties()
         unregister_ake_properties()
+        unregister_wuwa_properties()
         setup_wizard.services.isolation.unregister()
         try:
             setup_wizard.genshin_setup_wizard.unregister()
@@ -682,20 +681,3 @@ else:
                 bpy.utils.unregister_class(cls)
             except Exception:
                 pass
-
-    """
-    For auto_loading, but right now we're doing simple loading to have
-    direct control for the order of class registration.
-    """
-    """
-    # from setup_wizard import auto_load
-    # auto_load.init()
-
-
-    # def register():
-    #     # auto_load.register()
-
-
-    # def unregister():
-    #     # auto_load.unregister()
-    """

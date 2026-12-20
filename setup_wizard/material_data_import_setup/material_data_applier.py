@@ -1604,35 +1604,6 @@ class V1_HoYoToonMaterialDataApplier(V3_MaterialDataApplier):
                 toggle_alpha_node.default_value = True
                 transparency_clip_node.default_value = 1.0
 
-    def is_tooltip_TexEnv(self, tooltip):
-        tooltip_keys = tooltip.split(' ')
-        if len(tooltip_keys) == 1:
-            return False
-
-        m_TexEnvs_key = tooltip_keys[1]
-        if m_TexEnvs_key.startswith('(') and m_TexEnvs_key.endswith(')'):
-            return True
-        return False
-
-    def get_TexEnv_Keys(self, tooltip):
-        tooltip_keys = tooltip.split(' ')
-        if len(tooltip_keys) == 1:
-            return False
-
-        key = tooltip_keys[0]
-        m_TexEnvs_key = tooltip_keys[1].replace('(', '').replace(')', '')
-        
-        return mTexEnvsKeys(key, m_TexEnvs_key)
-
-    def __manipulate_material_data_to_shader_value(self, material_data_key, material_json_value, node_interface_input, inputs_node=None):
-        input_object = inputs_node.inputs.get(node_interface_input.name) if inputs_node else node_interface_input
-
-        if type(input_object) is bpy.types.NodeSocketColor:
-            pass
-        elif type(input_object) is bpy.types.NodeSocketVector:
-            material_json_value = material_json_value[:3]
-        return material_json_value
-
     def has_normal_map(self, material_data_parser) -> bool:
         try:
             return bool(material_data_parser.m_texEnvs._BumpMap.get('m_Texture').get('Name'))

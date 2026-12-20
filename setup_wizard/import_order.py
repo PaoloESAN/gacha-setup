@@ -78,8 +78,8 @@ def invoke_next_step(
         file_path_to_cache=None, 
         game_type: str=GameType.GENSHIN_IMPACT.name):
     path_to_setup_wizard_folder = os.path.dirname(os.path.abspath(__file__))
-    file = open(f'{path_to_setup_wizard_folder}/config.json')
-    config = json.load(file)
+    with open(f'{path_to_setup_wizard_folder}/config.json', encoding='utf-8') as file:
+        config = json.load(file)
 
     if current_step_idx == 1:
         clear_cache()
@@ -114,6 +114,25 @@ def invoke_next_step(
         invoke_next_step(current_step_idx + 1)
 
 
+_CONFIG_UI_CACHE = {'mtime': None, 'data': None}
+
+
+def _load_config_ui():
+    path_to_setup_wizard_folder = os.path.dirname(os.path.abspath(__file__))
+    config_path = os.path.join(path_to_setup_wizard_folder, 'config_ui.json')
+    try:
+        mtime = os.path.getmtime(config_path)
+    except OSError:
+        mtime = None
+    if _CONFIG_UI_CACHE['data'] is not None and _CONFIG_UI_CACHE['mtime'] == mtime:
+        return _CONFIG_UI_CACHE['data']
+    with open(config_path, encoding='utf-8') as file:
+        data = json.load(file)
+    _CONFIG_UI_CACHE['mtime'] = mtime
+    _CONFIG_UI_CACHE['data'] = data
+    return data
+
+
 def invoke_next_step_ui(
         high_level_step_name, 
         current_step_index, 
@@ -145,10 +164,7 @@ def invoke_next_step_ui(
             game_type = GameType.GENSHIN_IMPACT.name
 
     print(f"[DEBUG] invoke_next_step_ui called: high_level_step_name='{high_level_step_name}', current_step_index={current_step_index}, game_type='{game_type}', file_directory='{file_directory}'")
-    path_to_setup_wizard_folder = os.path.dirname(os.path.abspath(__file__))
-
-    file = open(f'{path_to_setup_wizard_folder}/config_ui.json')
-    config = json.load(file)
+    config = _load_config_ui()
     ui_order = config.get(UI_ORDER_CONFIG_KEY, {})
     high_level_step_list = ui_order.get(high_level_step_name)
 
@@ -549,8 +565,6 @@ class ComponentFunctionFactory:
             return bpy.ops.zenless_zone_zero.setup_bloom
         elif component_name == 'set_up_armtwist_bone_constraints':
             return bpy.ops.genshin.set_up_armtwist_bone_constraints
-        elif component_name == 'clear_cache_operator':
-            return bpy.ops.genshin.clear_cache_operator
         elif component_name == 'change_bpy_context':
             return bpy.ops.genshin.change_bpy_context
         elif component_name == 'join_meshes_on_armature':

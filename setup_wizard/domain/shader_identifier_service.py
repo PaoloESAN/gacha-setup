@@ -221,7 +221,14 @@ class ShaderIdentifierService:
             return JaredNytsPunishingGrayRavenTextureNodeNames
         elif shader is ZenlessZoneZeroShaders.V1_ZENLESS_ZONE_ZERO_SHADER or shader is None:
             return ZenlessZoneZeroTextureNodeNames
-        elif shader in (NevernessToEvernessShaders.V1_NEVERNESS_TO_EVERNESS_SHADER, WutheringWavesShaders.V1_GUSTLING_WATERS_SHADER, ArknightsEndfieldShaders.V1_ARKNIGHTS_ENDFIELD_SHADER, HonkaiImpact3rdShaders.V1_BETTERHI3RD_SHADER, HonkaiNexusAnimaShaders.V1_HSR_COMPAT_SHADER):
+        elif shader in (
+            NevernessToEvernessShaders.V1_NEVERNESS_TO_EVERNESS_SHADER,
+            WutheringWavesShaders.V1_GUSTLING_WATERS_SHADER,
+            ArknightsEndfieldShaders.V1_ARKNIGHTS_ENDFIELD_SHADER,
+            HonkaiImpact3rdShaders.V1_BETTERHI3RD_SHADER,
+            HonkaiNexusAnimaShaders.V1_HSR_COMPAT_SHADER,
+            SilverPalaceShaders.V1_SILVER_PALACE_SHADER,
+        ):
             return None
         else:
             raise Exception(f'Unknown Shader: {shader}')
@@ -244,7 +251,14 @@ class ShaderIdentifierService:
             return JaredNyts_PunishingGrayRavenNodeNames  # Unused
         elif shader is ZenlessZoneZeroShaders.V1_ZENLESS_ZONE_ZERO_SHADER or shader is None:
             return ShaderNodeNames  # Unused
-        elif shader in (NevernessToEvernessShaders.V1_NEVERNESS_TO_EVERNESS_SHADER, WutheringWavesShaders.V1_GUSTLING_WATERS_SHADER, ArknightsEndfieldShaders.V1_ARKNIGHTS_ENDFIELD_SHADER, HonkaiImpact3rdShaders.V1_BETTERHI3RD_SHADER, HonkaiNexusAnimaShaders.V1_HSR_COMPAT_SHADER):
+        elif shader in (
+            NevernessToEvernessShaders.V1_NEVERNESS_TO_EVERNESS_SHADER,
+            WutheringWavesShaders.V1_GUSTLING_WATERS_SHADER,
+            ArknightsEndfieldShaders.V1_ARKNIGHTS_ENDFIELD_SHADER,
+            HonkaiImpact3rdShaders.V1_BETTERHI3RD_SHADER,
+            HonkaiNexusAnimaShaders.V1_HSR_COMPAT_SHADER,
+            SilverPalaceShaders.V1_SILVER_PALACE_SHADER,
+        ):
             return ShaderNodeNames
         else:
             raise Exception(f'Unknown Shader: {shader}')
@@ -465,63 +479,9 @@ class HonkaiNexusAnimaShaderIdentifierService(ShaderIdentifierService):
         for m in materials.values():
             if m and (m.name.startswith("HSR - ") or "hsr" in m.name.lower()):
                 return HonkaiNexusAnimaShaders.V1_HSR_COMPAT_SHADER
-
-
-class SilverPalaceShaderIdentifierService(ShaderIdentifierService):
-    V1_NAMES_OF_SP_MATERIALS = [
-        'SP - Body',
-        'SP - Face',
-        'SP - Hair',
-    ]
-    material_lists_to_search_through = {
-        SilverPalaceShaders.V1_SILVER_PALACE_SHADER: V1_NAMES_OF_SP_MATERIALS
-    }
-
-    def __init__(self):
-        super().__init__()
-
-    def identify_shader(self, materials, node_groups):
-        res = super().identify_shader(materials, node_groups)
-        if res is not None:
-            return res
-        for m in materials.values():
-            if m and m.name.startswith("SP - "):
-                return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
-        for ng in node_groups.values():
-            if ng and ng.name.startswith("SP - "):
-                return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
-        return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
-
         for ng in node_groups.values():
             if ng and ("star rail" in ng.name.lower() or "hsr" in ng.name.lower()):
                 return HonkaiNexusAnimaShaders.V1_HSR_COMPAT_SHADER
-
-
-class SilverPalaceShaderIdentifierService(ShaderIdentifierService):
-    V1_NAMES_OF_SP_MATERIALS = [
-        'SP - Body',
-        'SP - Face',
-        'SP - Hair',
-    ]
-    material_lists_to_search_through = {
-        SilverPalaceShaders.V1_SILVER_PALACE_SHADER: V1_NAMES_OF_SP_MATERIALS
-    }
-
-    def __init__(self):
-        super().__init__()
-
-    def identify_shader(self, materials, node_groups):
-        res = super().identify_shader(materials, node_groups)
-        if res is not None:
-            return res
-        for m in materials.values():
-            if m and m.name.startswith("SP - "):
-                return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
-        for ng in node_groups.values():
-            if ng and ng.name.startswith("SP - "):
-                return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
-        return SilverPalaceShaders.V1_SILVER_PALACE_SHADER
-
         return HonkaiNexusAnimaShaders.V1_HSR_COMPAT_SHADER
 
 

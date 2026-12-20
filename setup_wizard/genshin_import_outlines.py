@@ -33,22 +33,10 @@ class ZZZ_OT_SetUpOutlines(Operator, BasicSetupUIOperator):
     bl_label = 'Zenless Zone Zero: Set Up Outlines (UI)'
 
 
-class NTE_OT_SetUpOutlines(Operator, BasicSetupUIOperator):
-    '''Sets Up Outlines'''
-    bl_idname = 'neverness_to_everness.set_up_outlines'
-    bl_label = 'Neverness to Everness: Set Up Outlines (UI)'
-
-
 class WW_OT_SetUpOutlines(Operator, BasicSetupUIOperator):
     '''Sets Up Outlines'''
     bl_idname = 'wuthering_waves.set_up_outlines'
     bl_label = 'Wuthering Waves: Set Up Outlines (UI)'
-
-
-class AKE_OT_SetUpOutlines(Operator, BasicSetupUIOperator):
-    '''Sets Up Outlines'''
-    bl_idname = 'arknights_endfield.set_up_outlines'
-    bl_label = 'Arknights Endfield: Set Up Outlines (UI)'
 
 
 class PGR_OT_SetUpOutlines(Operator, BasicSetupUIOperator):
@@ -109,9 +97,7 @@ register, unregister = bpy.utils.register_classes_factory([
     GI_OT_SetUpOutlines,
     HSR_OT_SetUpOutlines,
     ZZZ_OT_SetUpOutlines,
-    NTE_OT_SetUpOutlines,
     WW_OT_SetUpOutlines,
-    AKE_OT_SetUpOutlines,
     PGR_OT_SetUpOutlines,
     HI3_OT_SetUpOutlines,
     HNA_OT_SetUpOutlines,

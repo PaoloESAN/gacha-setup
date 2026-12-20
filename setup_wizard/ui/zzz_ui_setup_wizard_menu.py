@@ -20,32 +20,6 @@ class ZZZ_PT_Setup_Wizard_UI_Layout(Panel, ZenlessZoneZeroUIRenderChecker):
     def poll(cls, context):
         return False
 
-    def _on_zzz_shader_type_update(self, context):
-        global _is_updating_zzz_props
-        if _is_updating_zzz_props:
-            return
-        val = getattr(self, "zzz_shader_type", "LEGACY")
-        try:
-            from setup_wizard.ui.character_settings_utils import resolve_settings_armature
-            arm = resolve_settings_armature(context)
-            if arm:
-                arm["zzz_shader_type"] = val
-                if arm.data:
-                    arm.data["zzz_shader_type"] = val
-        except Exception:
-            pass
-
-    bpy.types.Scene.zzz_shader_type = bpy.props.EnumProperty(
-        items=[
-            ("LEGACY", "Default Shader", "Use Default ZZZ Setup Shader"),
-            ("KYTHERA", "Toon Shader", "Use Kythera's ZZZ Toon Shader (Face Shader + General Shader)"),
-        ],
-        name="Shader",
-        description="Select shader setup for Zenless Zone Zero",
-        default="LEGACY",
-        update=_on_zzz_shader_type_update,
-    )
-
     def draw(self, context):
         layout = self.layout
         window_manager = context.window_manager
@@ -713,10 +687,11 @@ def update_zzz_kythera_props(self, context=None):
 
     from setup_wizard.character_rig_setup.lighting_panel_setup import _get_mix_socket
 
-    # 4. Also update Legacy shader node groups if present (when in THIS_PANEL mode)
+    # 4. Also update Legacy shader node groups scoped to the active character (when in THIS_PANEL mode)
     # Note: Legacy Rim Light (Group.001 / Mix.002) is independent of Lighting Type / Lighting Mode
     # and is controlled exclusively by update_zzz_legacy_rim_props.
-    for ng in bpy.data.node_groups:
+    scoped_node_groups = _collect_zzz_character_gmp_groups(context, arm)
+    for ng in scoped_node_groups:
         ng_low = ng.name.lower()
         if "global material properties" in ng_low:
             if "face" in ng_low:
@@ -747,6 +722,36 @@ def update_zzz_kythera_props(self, context=None):
         pass
 
 
+def _collect_zzz_character_gmp_groups(context=None, arm=None):
+    """Return Global Material Properties node groups referenced by the active ZZZ character only."""
+    found = []
+    seen = set()
+
+    def _visit_tree(tree):
+        if tree is None or tree.name in seen:
+            return
+        seen.add(tree.name)
+        if "global material properties" in tree.name.lower():
+            found.append(tree)
+        for node in getattr(tree, "nodes", ()) or ():
+            nt = getattr(node, "node_tree", None)
+            if nt is not None:
+                _visit_tree(nt)
+
+    try:
+        from setup_wizard.ui.character_settings_utils import get_character_materials, resolve_settings_armature
+        ctx = context if context is not None else bpy.context
+        target_arm = arm if arm is not None else resolve_settings_armature(ctx)
+        if target_arm is None:
+            return found
+        for mat in get_character_materials(ctx, target_arm):
+            if mat and getattr(mat, "use_nodes", False) and mat.node_tree:
+                _visit_tree(mat.node_tree)
+    except Exception:
+        pass
+    return found
+
+
 def update_zzz_legacy_rim_props(self, context=None):
     """Apply Legacy ZZZ Rim Light settings independently of Lighting Type / Lighting Mode."""
     global _is_updating_zzz_props
@@ -768,7 +773,7 @@ def update_zzz_legacy_rim_props(self, context=None):
 
     from setup_wizard.character_rig_setup.lighting_panel_setup import _get_mix_socket
 
-    for ng in bpy.data.node_groups:
+    for ng in _collect_zzz_character_gmp_groups(context):
         ng_low = ng.name.lower()
         if "global material properties" in ng_low and "face" not in ng_low:
             rim_node = ng.nodes.get("Group.001")
@@ -1268,8 +1273,35 @@ class ZZZ_PT_Rig_Character_Settings(Panel):
 
 
 
+def _on_zzz_shader_type_update(self, context):
+    global _is_updating_zzz_props
+    if _is_updating_zzz_props:
+        return
+    val = getattr(self, "zzz_shader_type", "LEGACY")
+    try:
+        from setup_wizard.ui.character_settings_utils import resolve_settings_armature
+        arm = resolve_settings_armature(context)
+        if arm:
+            arm["zzz_shader_type"] = val
+            if arm.data:
+                arm.data["zzz_shader_type"] = val
+    except Exception:
+        pass
+
+
 def register_zzz_properties():
     from bpy.props import EnumProperty, FloatProperty, FloatVectorProperty, BoolProperty
+
+    bpy.types.Scene.zzz_shader_type = EnumProperty(
+        items=[
+            ("LEGACY", "Default Shader", "Use Default ZZZ Setup Shader"),
+            ("KYTHERA", "Toon Shader", "Use Kythera's ZZZ Toon Shader (Face Shader + General Shader)"),
+        ],
+        name="Shader",
+        description="Select shader setup for Zenless Zone Zero",
+        default="LEGACY",
+        update=_on_zzz_shader_type_update,
+    )
 
     try:
         bpy.utils.register_class(ZZZ_OT_SelectLightingPanel)
@@ -1498,6 +1530,7 @@ def unregister_zzz_properties():
         pass
 
     props = [
+        "zzz_shader_type",
         "zzz_lighting_control_type",
         "zzz_light_mode",
         "zzz_ambient_tint",

@@ -1632,6 +1632,38 @@ def register_wuwa_properties():
     )
 
 
+def unregister_wuwa_properties():
+    for prop in (
+        "ww_tex_mode",
+        "ww_light_mode",
+        "ww_blush_value",
+        "ww_disgust_value",
+        "ww_metallic_value",
+        "ww_specular_value",
+        "ww_amb_color",
+        "ww_light_color",
+        "ww_shadow_color",
+        "ww_rim_color",
+        "ww_shadow_transition_range_value",
+        "ww_face_shadow_softness_value",
+        "ww_catch_shadows",
+        "ww_alpha_transparency",
+        "ww_use_fresnel",
+        "ww_fresnel_color",
+        "ww_fresnel_scale",
+        "ww_fresnel_strength",
+        "ww_outline_mode",
+        "ww_outline_color_1",
+        "ww_outline_color_2",
+        "ww_outline_thickness",
+    ):
+        if hasattr(bpy.types.Scene, prop):
+            try:
+                delattr(bpy.types.Scene, prop)
+            except Exception:
+                pass
+
+
 class WW_OT_ToggleAlphaTransparency(Operator):
     bl_idname = "wuthering_waves.toggle_alpha_transparency"
     bl_label = "Toggle Alpha Transparency"
@@ -1678,6 +1710,7 @@ def register():
 
 
 def unregister():
+    unregister_wuwa_properties()
     if wuwa_frame_change_handler in bpy.app.handlers.frame_change_post:
         bpy.app.handlers.frame_change_post.remove(wuwa_frame_change_handler)
     if wuwa_frame_change_handler in bpy.app.handlers.render_init:

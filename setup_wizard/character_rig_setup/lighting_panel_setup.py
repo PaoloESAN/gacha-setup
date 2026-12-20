@@ -32,55 +32,6 @@ class LightingPanelFileNamesFactory:
         return LightingPanelFileNames(lighting_panel_filepath, root_shape_filepath)
 
 
-# Genshin Shader >= v3.4
-class LightingPanel:
-    def __init__(self, lighting_panel_filepath):
-        self.lighting_panel_filepath = lighting_panel_filepath
-
-    def set_up_lighting_panel(self, light_vectors_modifier):
-        lighting_panel_attributes_exist = has_modifier_property(light_vectors_modifier, LightingPanelNames.LIGHT_VECTORS_MODIFIER_INPUT_NAME_TO_OBJECT_NAME[0][0])
-        if lighting_panel_attributes_exist:
-            if not bpy.data.objects.get(LightingPanelNames.Objects.LIGHTING_PANEL):
-                self.import_lighting_panel()
-                lighting_panel = bpy.data.objects.get(LightingPanelNames.Bones.LIGHTING_PANEL)
-                self.prevent_lighting_issues_when_scaling_character(lighting_panel)
-            self.connect_lighting_panel_nodes_to_global_material_properties()
-
-            for modifier_input_name, object_name in LightingPanelNames.LIGHT_VECTORS_MODIFIER_INPUT_NAME_TO_OBJECT_NAME:
-                try:
-                    val = get_modifier_property(light_vectors_modifier, modifier_input_name) or bpy.data.objects.get(object_name)
-                    set_modifier_property(light_vectors_modifier, modifier_input_name, val)
-                except KeyError:
-                    pass  # Skip if modifier input name does not exist, must do try-except because it may not have a value yet
-
-    def import_lighting_panel(self):
-        inner_path = 'Collection'
-        bpy.ops.wm.append(
-            filepath=os.path.join(self.lighting_panel_filepath, inner_path, LightingPanelNames.Collections.LIGHTING_PANEL),
-            directory=os.path.join(self.lighting_panel_filepath, inner_path),
-            files=[
-                {'name': LightingPanelNames.Collections.LIGHTING_PANEL},
-            ],
-        )
-        for obj in bpy.data.objects:
-            if "colorwheel" in obj.name.lower():
-                try:
-                    obj.hide_render = True
-                except Exception:
-                    pass
-
-    def prevent_lighting_issues_when_scaling_character(self, lighting_panel_armature):
-        if not lighting_panel_armature:
-            return
-
-        lighting_panel_pose_bone = lighting_panel_armature.pose.bones.get(LightingPanelNames.Bones.LIGHTING_PANEL)
-        lighting_panel_bone_data = lighting_panel_armature.data.bones.get(LightingPanelNames.Bones.LIGHTING_PANEL)
-
-        if lighting_panel_pose_bone:
-            lighting_panel_pose_bone.lock_scale = (True, True, True)
-        if lighting_panel_bone_data:
-            lighting_panel_bone_data.inherit_scale = 'NONE'
-
 def find_lighting_node(tree, name_or_label):
     if not tree or not hasattr(tree, "nodes"):
         return None
@@ -573,17 +524,6 @@ def armature_has_lighting_panel(arm) -> bool:
     return bool(arm.data.bones.get(LightingPanelNames.Bones.LIGHTING_PANEL))
 
 
-def character_supports_lighting_panel(arm=None, context=None, target_materials=None) -> bool:
-    """Returns True if the character rig has the 3D lighting panel bone."""
-    if arm is None and context is not None:
-        try:
-            from setup_wizard.ui.character_settings_utils import resolve_settings_armature
-            arm = resolve_settings_armature(context)
-        except Exception:
-            pass
-    return bool(arm and armature_has_lighting_panel(arm))
-
-
 def is_lighting_panel_visible(arm) -> bool:
     """Returns True if the Lighting Panel controls are currently visible."""
     if not arm or arm.type != 'ARMATURE' or not arm.data:
@@ -668,118 +608,6 @@ def move_into_collection(obj_or_name, collection_name, include_children=True):
     if include_children:
         for child in obj.children:
             move_into_collection(child, collection_name, include_children=True)
-
-
-class GlobalPropertiesNames:
-    class LightingPanelNodeNames:
-        FRESNEL_COLOR_NODE = 'Fresnel Color'
-        FRESNEL_SCALER_NODE = 'Value = Fresnel Scaler'
-        AMBIENT_COLOUR_NODE = 'Ambient'
-        SHARP_LIT_COLOUR_NODE = 'SharpLit'
-        SOFT_LIFT_COLOUR_NODE = 'SoftLit'
-        SHARP_SHADOW_COLOUR_NODE = 'SharpShadow'
-        SOFT_SHADOW_COLOUR_NODE = 'SoftShadow'
-        RIM_LIT_NODE = 'RimLit'
-        RIM_SHADOW_NODE = 'RimShadow'
-        RIM_LIT_MULT_NODE = 'RimLitMult'  # Backwards compatibility, GI Shader v3.4
-        RIM_SHADOW_MULT_NODE = 'RimShadowMult'  # Backwards compatibility, GI Shader v3.4
-        RIM_SCALE_NODE = 'Rim Scale'
-        TOGGLE_FRESNEL_NODE = 'ToggleFresnel'
-        FRESNEL_POWER_NODE = 'FresnelPower'
-        SHADOW_POSITION_NODE = 'ShadowPos'
-
-    class Inputs:
-        FRESNEL_COLOR = 'Fresnel Color'
-        FRESNEL_SCALER = 'Fresnel Scaler'
-        AMBIENT_COLOUR = 'Ambient Colour'
-        SHARP_LIT_COLOUR = 'Sharp Lit Colour'
-        SOFT_LIT_COLOUR = 'Soft Lit Colour'
-        SHARP_SHADOW_COLOUR = 'Sharp Shadow Colour'
-        SOFT_SHADOW_COLOUR = 'Soft Shadow Colour'
-        RIM_LIT = 'Rim Lit'
-        RIM_SHADOW = 'Rim Shadow'
-        RIM_SCALE = 'Rim Scale'
-        TOGGLE_FRESNEL = 'Toggle Fresnel'
-        FRESNEL_POWER = 'Fresnel Power'
-        SHADOW_POSITION = 'Shadow Position Offset'
-
-    NODES_TO_GLOBAL_PROPERTIES = {
-        LightingPanelNodeNames.FRESNEL_COLOR_NODE: {
-            'input': Inputs.FRESNEL_COLOR,
-            'output': 'Color',
-            'valid_output_names': ['Color',],
-        },
-        LightingPanelNodeNames.FRESNEL_SCALER_NODE: {
-            'input': Inputs.FRESNEL_SCALER,
-            'output': 'Blue',  # 'Value'
-            'valid_output_names': ['Blue',],  # 'Value'
-        },
-        LightingPanelNodeNames.AMBIENT_COLOUR_NODE: {
-            'input': Inputs.AMBIENT_COLOUR,
-            'output': 'Output',
-            'old_output_name': 'Color',
-            'valid_output_names': ['Output', 'Color',],
-        },
-        LightingPanelNodeNames.SHARP_LIT_COLOUR_NODE: {
-            'input': Inputs.SHARP_LIT_COLOUR,
-            'output': 'Output',
-            'old_output_name': 'Color',
-            'valid_output_names': ['Output', 'Color',],
-        },
-        LightingPanelNodeNames.SOFT_LIFT_COLOUR_NODE: {
-            'input': Inputs.SOFT_LIT_COLOUR,
-            'output': 'Output',
-            'old_output_name': 'Color',
-            'valid_output_names': ['Output', 'Color',],
-        },
-        LightingPanelNodeNames.SHARP_SHADOW_COLOUR_NODE: {
-            'input': Inputs.SHARP_SHADOW_COLOUR,
-            'output': 'Output',
-            'old_output_name': 'Color',
-            'valid_output_names': ['Output', 'Color',],
-        },
-        LightingPanelNodeNames.SOFT_SHADOW_COLOUR_NODE: {
-            'input': Inputs.SOFT_SHADOW_COLOUR,
-            'output': 'Output',
-            'old_output_name': 'Color',
-            'valid_output_names': ['Output', 'Color',],
-        },
-        LightingPanelNodeNames.RIM_LIT_NODE: {
-            'input': Inputs.RIM_LIT,
-            'output': 'Result',
-            'valid_output_names': ['Output',],
-        },
-        LightingPanelNodeNames.RIM_LIT_MULT_NODE: {  # Backwards compatibility, GI Shader v3.4
-            'input': Inputs.RIM_LIT,
-            'valid_output_names': ['Result',],
-        },
-        LightingPanelNodeNames.RIM_SHADOW_NODE: {
-            'input': Inputs.RIM_SHADOW,
-            'output': 'Result',
-            'valid_output_names': ['Output',],
-        },
-        LightingPanelNodeNames.RIM_SHADOW_MULT_NODE: {  # Backwards compatibility, GI Shader v3.4
-            'input': Inputs.RIM_SHADOW,
-            'valid_output_names': ['Result',],
-        },
-        LightingPanelNodeNames.RIM_SCALE_NODE: {
-            'input': Inputs.RIM_SCALE,
-            'output': 'Vector',
-            'valid_output_names': ['Vector',],
-        },
-        LightingPanelNodeNames.TOGGLE_FRESNEL_NODE: {
-            'input': Inputs.TOGGLE_FRESNEL,
-            'valid_output_names': ['Value',],
-        },
-        LightingPanelNodeNames.FRESNEL_POWER_NODE: {
-            'input': Inputs.FRESNEL_POWER,
-            'valid_output_names': ['Color',],
-        },
-        LightingPanelNodeNames.SHADOW_POSITION_NODE: {
-            'input': Inputs.SHADOW_POSITION,
-            'valid_output_names': ['Value',],
-        },
-    }
 
 
 def _get_mix_socket(node, name, socket_type):

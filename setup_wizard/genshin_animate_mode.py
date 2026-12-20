@@ -802,36 +802,42 @@ def set_genshin_animate_mode(enable: bool, arm=None, context=None):
     else:
         _set_gn_modifiers_visible(True, meshes=target_meshes)
         try:
-            from setup_wizard.ui.gi_ui_setup_wizard_menu import _apply_outlines_and_night_soul
-            from setup_wizard.utils.modifier_utils import get_modifier_property
-            outlines_on = True
-            ns_on = False
-            found_socket = False
-            for mesh in target_meshes:
-                for mod in getattr(mesh, "modifiers", []) or []:
-                    if mod.type == 'NODES' and mod.node_group and "outlines" in mod.node_group.name.lower():
-                        v24 = get_modifier_property(mod, "Socket_24")
-                        if v24 is None:
-                            v24 = get_modifier_property(mod, "Toggle Outlines")
-                        if v24 is not None:
-                            outlines_on = bool(v24)
-                            found_socket = True
-                        v23 = get_modifier_property(mod, "Socket_23")
-                        if v23 is None:
-                            v23 = get_modifier_property(mod, "Toggle Night Soul State")
-                        if v23 is not None:
-                            ns_on = bool(v23)
-                        break
-                if found_socket:
-                    break
-            if not found_socket:
-                scene = getattr(context, "scene", None) if context else getattr(bpy.context, "scene", None)
-                if scene:
-                    outlines_on = bool(getattr(scene, "gi_enable_outlines", True))
-                    ns_on = bool(getattr(scene, "gi_enable_night_soul", False))
-            _apply_outlines_and_night_soul(context or getattr(bpy, "context", None), outlines_on, ns_on, arm=arm)
+            from setup_wizard.ui.character_settings_utils import detect_armature_game
+            detected_game = detect_armature_game(arm) if arm is not None else None
         except Exception:
-            pass
+            detected_game = None
+        if detected_game in (None, "GENSHIN_IMPACT", "MILASTRA_WONDERLAND"):
+            try:
+                from setup_wizard.ui.gi_ui_setup_wizard_menu import _apply_outlines_and_night_soul
+                from setup_wizard.utils.modifier_utils import get_modifier_property
+                outlines_on = True
+                ns_on = False
+                found_socket = False
+                for mesh in target_meshes:
+                    for mod in getattr(mesh, "modifiers", []) or []:
+                        if mod.type == 'NODES' and mod.node_group and "outlines" in mod.node_group.name.lower():
+                            v24 = get_modifier_property(mod, "Socket_24")
+                            if v24 is None:
+                                v24 = get_modifier_property(mod, "Toggle Outlines")
+                            if v24 is not None:
+                                outlines_on = bool(v24)
+                                found_socket = True
+                            v23 = get_modifier_property(mod, "Socket_23")
+                            if v23 is None:
+                                v23 = get_modifier_property(mod, "Toggle Night Soul State")
+                            if v23 is not None:
+                                ns_on = bool(v23)
+                            break
+                    if found_socket:
+                        break
+                if not found_socket:
+                    scene = getattr(context, "scene", None) if context else getattr(bpy.context, "scene", None)
+                    if scene:
+                        outlines_on = bool(getattr(scene, "gi_enable_outlines", True))
+                        ns_on = bool(getattr(scene, "gi_enable_night_soul", False))
+                _apply_outlines_and_night_soul(context or getattr(bpy, "context", None), outlines_on, ns_on, arm=arm)
+            except Exception:
+                pass
 
         # FALLBACK / MIGRATION FOR LEGACY SCENES & OTHER OBJECTS:
         # If any other mesh in the scene has _Low materials:

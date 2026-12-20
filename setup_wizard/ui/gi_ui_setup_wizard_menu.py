@@ -36,16 +36,6 @@ class UI_Properties:
             default = True
         )
 
-        bpy.types.Scene.zzz_shader_type = bpy.props.EnumProperty(
-            items=[
-                ("LEGACY", "Default Shader", "Use Default ZZZ Setup Shader"),
-                ("KYTHERA", "Toon Shader", "Use Kythera's ZZZ Toon Shader (Face Shader + General Shader)"),
-            ],
-            name="Shader",
-            description="Select shader setup for Zenless Zone Zero",
-            default="LEGACY",
-        )
-
         bpy.types.Scene.enable_hair_clothes_physics = bpy.props.BoolProperty(
             name="Hair & Clothes Physics",
             description="Apply Damped Track physics to Hair and Clothes bone chains",
@@ -2540,7 +2530,7 @@ def unregister_gi_properties():
         bpy.app.handlers.depsgraph_update_post.remove(_on_character_selection_change)
 
     for prop in [
-        "gi_lighting_control_type", "gi_light_mode", "gi_use_fresnel", "gi_fresnel_color", "gi_fresnel_size", "gi_fresnel_power", "gi_fresnel_scaler",
+        "gi_lighting_control_type", "gi_light_mode", "gi_use_fresnel", "gi_fresnel_color", "gi_fresnel_power", "gi_fresnel_scaler",
         "gi_amb_color", "gi_sharp_lit_color", "gi_soft_lit_color",
         "gi_sharp_shadow_color", "gi_soft_shadow_color", "gi_shadow_position",
         "gi_catch_shadows", "gi_day_night", "gi_blush_strength",

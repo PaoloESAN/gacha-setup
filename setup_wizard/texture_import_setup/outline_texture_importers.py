@@ -238,7 +238,7 @@ class OutlineTextureImporterFactory:
         shader_identifier_service: ShaderIdentifierService = ShaderIdentifierServiceFactory.create(game_type)
         shader = shader_identifier_service.identify_shader(bpy.data.materials, bpy.data.node_groups)
         if shader is None and game_type == GameType.ZENLESS_ZONE_ZERO.name:
-            from setup_wizard.domain.game_shaders import ZenlessZoneZeroShaders
+            from setup_wizard.domain.shader_identifier_service import ZenlessZoneZeroShaders
             shader = ZenlessZoneZeroShaders.V1_ZENLESS_ZONE_ZERO_SHADER
         shader_node_names = shader_identifier_service.get_shader_node_names(shader)
 

@@ -21,7 +21,7 @@ class GI_OT_GenshinSetupWizardUI(Operator, BasicSetupUIOperator):
         NextStepInvoker().invoke(
             next_step_index,
             'invoke_next_step_ui', 
-            high_level_step_name=self.bl_idname if bpy.app.version >= (3,3,0) >= (3,3,0) \
+            high_level_step_name=self.bl_idname if bpy.app.version >= (3, 3, 0) \
                 else self.bl_idname + '_no_outlines',
             game_type=self.game_type,
         )
@@ -39,7 +39,7 @@ class HSR_OT_HonkaiStarRailSetupWizardUI(Operator, BasicSetupUIOperator):
         NextStepInvoker().invoke(
             next_step_index,
             'invoke_next_step_ui', 
-            high_level_step_name=self.bl_idname if bpy.app.version >= (3,3,0) >= (3,3,0) \
+            high_level_step_name=self.bl_idname if bpy.app.version >= (3, 3, 0) \
                 else self.bl_idname + '_no_outlines',
             game_type=self.game_type,
         )
@@ -57,7 +57,7 @@ class PGR_OT_SetupWizardUI(Operator, BasicSetupUIOperator):
         NextStepInvoker().invoke(
             next_step_index,
             'invoke_next_step_ui', 
-            high_level_step_name=self.bl_idname if bpy.app.version >= (3,3,0) >= (3,3,0) \
+            high_level_step_name=self.bl_idname if bpy.app.version >= (3, 3, 0) \
                 else self.bl_idname + '_no_outlines',
             game_type=self.game_type,
         )
@@ -75,7 +75,7 @@ class HI3_OT_SetupWizardUI(Operator, BasicSetupUIOperator):
         NextStepInvoker().invoke(
             next_step_index,
             'invoke_next_step_ui', 
-            high_level_step_name=self.bl_idname if bpy.app.version >= (3,3,0) >= (3,3,0) \
+            high_level_step_name=self.bl_idname if bpy.app.version >= (3, 3, 0) \
                 else self.bl_idname + '_no_outlines',
             game_type=self.game_type,
         )
@@ -93,7 +93,7 @@ class HNA_OT_SetupWizardUI(Operator, BasicSetupUIOperator):
         NextStepInvoker().invoke(
             next_step_index,
             'invoke_next_step_ui', 
-            high_level_step_name=self.bl_idname if bpy.app.version >= (3,3,0) >= (3,3,0) \
+            high_level_step_name=self.bl_idname if bpy.app.version >= (3, 3, 0) \
                 else self.bl_idname + '_no_outlines',
             game_type=self.game_type,
         )
@@ -228,16 +228,6 @@ def register():
     if not bpy.app.timers.is_registered(on_register):
         try:
             bpy.app.timers.register(on_register, first_interval=1)
-        except Exception:
-            pass
-
-
-def unregister():
-    if hasattr(bpy.types, 'CSW_OT_DependencyInstallNotice'):
-        bpy.utils.unregister_class(bpy.types.CSW_OT_DependencyInstallNotice)
-    if hasattr(bpy.types, "GI_OT_GenshinSetupWizard"):
-        try:
-            bpy.utils.unregister_class(GI_OT_GenshinSetupWizard)
         except Exception:
             pass
 
@@ -428,12 +418,10 @@ def setup_dependencies():
     import setup_wizard.genshin_replace_default_materials
     import setup_wizard.misc_final_steps
     import setup_wizard.set_up_head_driver
-    import setup_wizard.fix_mouth_outlines
     import setup_wizard.misc_operations
     import setup_wizard.join_meshes_on_armature.join_meshes_operator
     import setup_wizard.character_rig_setup.character_rigger_operator
     import setup_wizard.character_rig_setup.rootshape_filepath_setter_operator
-    import setup_wizard.optimization.emissive_optimizer
     import setup_wizard.genshin_compositing_node_setup
     import setup_wizard.change_bpy_context
     import setup_wizard.mesh_import_setup.chibi_face_setup
@@ -449,12 +437,10 @@ def setup_dependencies():
     importlib.reload(setup_wizard.genshin_replace_default_materials)
     importlib.reload(setup_wizard.misc_final_steps)
     importlib.reload(setup_wizard.set_up_head_driver)
-    importlib.reload(setup_wizard.fix_mouth_outlines)
     importlib.reload(setup_wizard.misc_operations)
     importlib.reload(setup_wizard.join_meshes_on_armature.join_meshes_operator)
     importlib.reload(setup_wizard.character_rig_setup.character_rigger_operator)
     importlib.reload(setup_wizard.character_rig_setup.rootshape_filepath_setter_operator)
-    importlib.reload(setup_wizard.optimization.emissive_optimizer)
     importlib.reload(setup_wizard.genshin_compositing_node_setup)
     importlib.reload(setup_wizard.change_bpy_context)
     importlib.reload(setup_wizard.mesh_import_setup.chibi_face_setup)
@@ -470,7 +456,6 @@ def setup_dependencies():
         setup_wizard.genshin_import_textures.GI_OT_GenshinImportTextures,
         setup_wizard.genshin_replace_default_materials.GI_OT_GenshinReplaceDefaultMaterials,
         setup_wizard.misc_final_steps.GI_OT_FixTransformations,
-        setup_wizard.fix_mouth_outlines.GI_OT_FixMouthOutlines,
         setup_wizard.set_up_head_driver.GI_OT_SetUpHeadDriver,
         setup_wizard.set_up_head_driver.ZZZ_OT_SetUpHeadDriver,
         setup_wizard.set_up_head_driver.WW_OT_SetUpHeadDriver,
@@ -494,7 +479,6 @@ def setup_dependencies():
         setup_wizard.character_rig_setup.character_rigger_operator.HOYOVERSE_OT_apply_hair_dress_physics,
         setup_wizard.character_rig_setup.character_rigger_operator.HOYOVERSE_OT_toggle_weapon_hand,
         setup_wizard.character_rig_setup.rootshape_filepath_setter_operator.GI_OT_RootShape_FilePath_Setter_Operator,
-        setup_wizard.optimization.emissive_optimizer.GI_OT_Emissive_Optimizer,
         setup_wizard.genshin_compositing_node_setup.GI_OT_CompositingNodeSetup,
         setup_wizard.genshin_compositing_node_setup.PGR_OT_SetUpCompositor,
         setup_wizard.genshin_compositing_node_setup.HYV_OT_HoyoversePostProcessingDefaultSettings,
@@ -525,25 +509,33 @@ def unregister():
     from setup_wizard.genshin_import_outline_lightmaps import GI_OT_GenshinImportOutlineLightmaps
     from setup_wizard.genshin_import_material_data import GI_OT_GenshinImportMaterialData
     from setup_wizard.misc_final_steps import GI_OT_FixTransformations
-    from setup_wizard.set_up_head_driver import GI_OT_SetUpHeadDriver, ZZZ_OT_SetUpHeadDriver, WW_OT_SetUpHeadDriver
+    from setup_wizard.set_up_head_driver import (
+        GI_OT_SetUpHeadDriver,
+        ZZZ_OT_SetUpHeadDriver,
+        WW_OT_SetUpHeadDriver,
+        AKE_OT_SetUpHeadDriver,
+    )
     from setup_wizard.misc_operations import GI_OT_SetColorManagementToStandard, HYV_OT_SetUpScreenSpaceReflections, \
         HYV_OT_VertexPaintFaceSeeThroughEffect, GI_OT_DeleteSpecificObjects, GI_OT_SetUpArmTwistBoneConstraints, \
         GI_OT_RenameShaderMaterials, ZZZ_OT_RenameCollectionAndRig, ZZZ_OT_MoveLightingPanelToCharacterCollection, \
         PGR_OT_PaintVertexColors, PGR_OT_PaintFaceShadowTexture, PGR_OT_PaintVertexEraseFaceAlpha
     from setup_wizard.join_meshes_on_armature.join_meshes_operator import GI_OT_JoinMeshesOnArmature
     from setup_wizard.character_rig_setup.character_rigger_operator import (
-        GI_OT_CharacterRiggerOperator,
-        GI_OT_ApplyHairClothesPhysicsOperator,
-        GI_OT_ApplyHairDressPhysicsOperator,
+        HOYOVERSE_OT_rig_character,
+        HOYOVERSE_OT_apply_hair_clothes_physics,
+        HOYOVERSE_OT_remove_hair_clothes_physics,
+        HOYOVERSE_OT_apply_hair_dress_physics,
+        HOYOVERSE_OT_toggle_weapon_hand,
     )
     from setup_wizard.character_rig_setup.rootshape_filepath_setter_operator import GI_OT_RootShape_FilePath_Setter_Operator
-    from setup_wizard.optimization.emissive_optimizer import GI_OT_Emissive_Optimizer
+    from setup_wizard.change_bpy_context import GI_OT_Change_BPY_Context
     from setup_wizard.genshin_compositing_node_setup import GI_OT_CompositingNodeSetup, \
         HYV_OT_HoyoversePostProcessingDefaultSettings, PGR_OT_SetUpCompositor
-    from setup_wizard.change_bpy_context import GI_OT_Change_BPY_Context
     from setup_wizard.mesh_import_setup.chibi_face_setup import PGR_OT_SetUpChibiFace, PGR_OT_ImportChibiFaceTexture
 
     for class_to_unregister in [
+        CSW_OT_DependencyInstallNotice,
+        GI_OT_GenshinSetupWizard,
         GI_OT_GenshinImportModel,
         GI_OT_DeleteEmpties,
         GI_OT_GenshinImportMaterials,
@@ -557,6 +549,7 @@ def unregister():
         GI_OT_SetUpHeadDriver,
         ZZZ_OT_SetUpHeadDriver,
         WW_OT_SetUpHeadDriver,
+        AKE_OT_SetUpHeadDriver,
         GI_OT_SetColorManagementToStandard,
         HYV_OT_SetUpScreenSpaceReflections,
         HYV_OT_VertexPaintFaceSeeThroughEffect,
@@ -569,12 +562,12 @@ def unregister():
         PGR_OT_PaintFaceShadowTexture,
         PGR_OT_PaintVertexEraseFaceAlpha,
         GI_OT_JoinMeshesOnArmature,
-        setup_wizard.character_rig_setup.character_rigger_operator.HOYOVERSE_OT_rig_character,
-        setup_wizard.character_rig_setup.character_rigger_operator.HOYOVERSE_OT_apply_hair_clothes_physics,
-        setup_wizard.character_rig_setup.character_rigger_operator.HOYOVERSE_OT_apply_hair_dress_physics,
-        setup_wizard.character_rig_setup.character_rigger_operator.HOYOVERSE_OT_toggle_weapon_hand,
+        HOYOVERSE_OT_rig_character,
+        HOYOVERSE_OT_apply_hair_clothes_physics,
+        HOYOVERSE_OT_remove_hair_clothes_physics,
+        HOYOVERSE_OT_apply_hair_dress_physics,
+        HOYOVERSE_OT_toggle_weapon_hand,
         GI_OT_RootShape_FilePath_Setter_Operator,
-        GI_OT_Emissive_Optimizer,
         GI_OT_CompositingNodeSetup,
         PGR_OT_SetUpCompositor,
         HYV_OT_HoyoversePostProcessingDefaultSettings,
@@ -584,8 +577,8 @@ def unregister():
     ]:
         try:
             bpy.utils.unregister_class(class_to_unregister)
-        except ValueError:
-            pass  # expected if class is already registered
+        except (ValueError, RuntimeError):
+            pass
 
 
 if __name__ == "__main__":
