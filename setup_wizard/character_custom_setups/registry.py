@@ -25,7 +25,10 @@ import os
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-import bpy
+try:
+    import bpy
+except ImportError:  # Allow pure-Python unit tests without bpy
+    bpy = None
 
 
 GACHA_CHAR_PROFILE_KEY = "gacha_character_profile"
@@ -72,10 +75,36 @@ _PROFILES: Dict[str, CharacterSetupProfile] = {}
 _PROFILES_LOADED = False
 
 
-def register_profile(profile: CharacterSetupProfile) -> CharacterSetupProfile:
+def register_profile(
+    profile: CharacterSetupProfile,
+    *,
+    extension_id: str = "builtin",
+    builtin: bool = True,
+) -> CharacterSetupProfile:
     """Registers a :class:`CharacterSetupProfile` by its unique ``id``."""
     _PROFILES[profile.id] = profile
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        get_registry_hub().character_profiles.register(
+            profile.id,
+            profile,
+            extension_id=extension_id,
+            builtin=builtin,
+        )
+    except Exception:
+        pass
     return profile
+
+
+def unregister_profile(profile_id: str, *, force: bool = False) -> bool:
+    """Removes a registered :class:`CharacterSetupProfile`."""
+    removed = _PROFILES.pop(profile_id, None) is not None
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        get_registry_hub().character_profiles.unregister(profile_id, force=force)
+    except Exception:
+        pass
+    return removed
 
 
 def _ensure_profiles_loaded() -> None:

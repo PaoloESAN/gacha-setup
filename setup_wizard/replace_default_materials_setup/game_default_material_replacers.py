@@ -3581,12 +3581,6 @@ class NevernessToEvernessDefaultMaterialReplacer(GameDefaultMaterialReplacer):
             print(f"[NTE Replace Default Materials] Rimlight patch notice: {ex_rim}")
 
         self.blender_operator.report({'INFO'}, 'Replaced default materials with NTE template materials from nteTodo.md...')
-        NextStepInvoker().invoke(
-            self.blender_operator.next_step_idx, 
-            self.blender_operator.invoker_type, 
-            high_level_step_name=self.blender_operator.high_level_step_name,
-            game_type=self.blender_operator.game_type,
-        )
 
 
 def _is_hair_slot(name_lower):
@@ -3765,12 +3759,6 @@ class WutheringWavesDefaultMaterialReplacer(GameDefaultMaterialReplacer):
             print(f"[WUWA] Notice syncing shader properties: {e}")
 
         self.blender_operator.report({'INFO'}, 'Replaced default materials with Wuthering Waves (Gustling Waters) materials.')
-        NextStepInvoker().invoke(
-            self.blender_operator.next_step_idx, 
-            self.blender_operator.invoker_type, 
-            high_level_step_name=self.blender_operator.high_level_step_name,
-            game_type=self.blender_operator.game_type,
-        )
 
     def darken_eye_colors(self, mesh):
         if not mesh.data or not hasattr(mesh.data, "polygons"):

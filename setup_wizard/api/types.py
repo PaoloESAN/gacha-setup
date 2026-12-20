@@ -1,0 +1,316 @@
+"""Pure-Python data structures for the Gacha Character Setup Wizard extension API.
+
+All definition objects are frozen dataclasses (with read-only MappingProxyType
+dictionaries) so built-in definitions cannot be mutated at runtime by extensions.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+
+
+def _freeze_mapping(mapping: Optional[Mapping[str, Any]]) -> Mapping[str, Any]:
+    if mapping is None:
+        return MappingProxyType({})
+    if isinstance(mapping, MappingProxyType):
+        return mapping
+    return MappingProxyType(dict(mapping))
+
+
+@dataclass(frozen=True)
+class GamePipelineHooks:
+    """Optional lifecycle callbacks for a registered game."""
+
+    on_after_import: Optional[Callable[[Any], None]] = None
+    on_after_materials: Optional[Callable[[Any], None]] = None
+    on_after_textures: Optional[Callable[[Any], None]] = None
+    on_after_outlines: Optional[Callable[[Any], None]] = None
+    on_after_rig: Optional[Callable[[Any], None]] = None
+    on_finish_setup: Optional[Callable[[Any], None]] = None
+
+
+@dataclass(frozen=True)
+class GameDefinition:
+    """Immutable definition of a built-in or extension game."""
+
+    id: str
+    display_name: str
+    category: str = "Extensions"
+    wizard_operator: str = ""
+    model_formats: Tuple[str, ...] = ("fbx",)
+    default_shader_id: str = ""
+    rig_profile_id: str = ""
+    face_rig_profile_id: str = ""
+    settings_schema_id: str = ""
+    pipeline_steps: Tuple[str, ...] = ()
+    compositor_mode: str = "none"
+    hooks: GamePipelineHooks = field(default_factory=GamePipelineHooks)
+    builtin: bool = False
+    metadata: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "model_formats", tuple(self.model_formats))
+        object.__setattr__(self, "pipeline_steps", tuple(self.pipeline_steps))
+        object.__setattr__(self, "metadata", _freeze_mapping(self.metadata))
+
+
+@dataclass(frozen=True)
+class ShaderDefinition:
+    """Immutable definition of a shader variant for a game."""
+
+    id: str
+    game_id: str
+    display_name: str
+    blend_path: str = ""
+    is_default: bool = False
+    min_blender_version: Tuple[int, int, int] = (4, 1, 0)
+    max_blender_version: Optional[Tuple[int, int, int]] = None
+    material_prefix: str = ""
+    defaults: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    supports_lights_plus: bool = True
+    light_dir_attribute: str = "lightDir"
+    builtin: bool = False
+    metadata: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "min_blender_version", tuple(self.min_blender_version))
+        if self.max_blender_version is not None:
+            object.__setattr__(self, "max_blender_version", tuple(self.max_blender_version))
+        object.__setattr__(self, "defaults", _freeze_mapping(self.defaults))
+        object.__setattr__(self, "metadata", _freeze_mapping(self.metadata))
+
+
+@dataclass(frozen=True)
+class MaterialRule:
+    """Declarative or callable rule classifying a raw material slot into a shader role."""
+
+    id: str
+    game_id: str
+    shader_id: str = ""
+    role: str = ""
+    priority: int = 100
+    match_material_patterns: Tuple[str, ...] = ()
+    match_mesh_patterns: Tuple[str, ...] = ()
+    match_shader_names: Tuple[str, ...] = ()
+    target_template: str = ""
+    matcher: Optional[Callable[..., bool]] = None
+    builtin: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "match_material_patterns", tuple(self.match_material_patterns))
+        object.__setattr__(self, "match_mesh_patterns", tuple(self.match_mesh_patterns))
+        object.__setattr__(self, "match_shader_names", tuple(self.match_shader_names))
+
+
+@dataclass(frozen=True)
+class TextureResolverSpec:
+    """Declarative slot-name mappings or callable resolver for texture binding."""
+
+    id: str
+    game_id: str
+    shader_id: str = ""
+    priority: int = 100
+    slot_mappings: Mapping[str, Tuple[str, ...]] = field(default_factory=lambda: MappingProxyType({}))
+    resolver: Optional[Callable[..., Any]] = None
+    builtin: bool = False
+
+    def __post_init__(self) -> None:
+        frozen_slots = {k: tuple(v) for k, v in (self.slot_mappings or {}).items()}
+        object.__setattr__(self, "slot_mappings", MappingProxyType(frozen_slots))
+
+
+DEFAULT_VISIBLE_BONE_COLLECTIONS: Tuple[str, ...] = (
+    "Face",
+    "Torso",
+    "Fingers",
+    "Arm.L (IK)",
+    "Arm.R (IK)",
+    "Leg.L (IK)",
+    "Leg.R (IK)",
+    "Root",
+    "Lighting",
+)
+
+
+@dataclass
+class RigConfig:
+    """Unified rig configuration applied uniformly across all humanoid rigs."""
+
+    widget_pack_id: str = "default_genshin"
+    use_arm_ik_poles: bool = False
+    use_leg_ik_poles: bool = False
+    arm_ik_fk_default: float = 0.0
+    leg_ik_fk_default: float = 0.0
+    allow_arm_ik_stretch: bool = False
+    allow_leg_ik_stretch: bool = False
+    arm_ik_parent: int = 1
+    leg_ik_parent: int = 1
+    pole_parent: int = 1
+    head_follow_default: float = 1.0
+    neck_follow_default: float = 1.0
+    use_head_tracker: bool = False
+    enable_finger_ik: bool = True
+    enable_auto_shoulders: bool = True
+    auto_shoulder_strength: float = 0.4
+    enable_wrist_twist: bool = True
+    add_children_of_constraints: bool = True
+    set_up_lighting_panel: bool = True
+    enable_hair_clothes_physics: bool = False
+    hair_physics_influence: float = 0.7
+    clothes_physics_influence: float = 0.4
+    default_visible_collections: Tuple[str, ...] = DEFAULT_VISIBLE_BONE_COLLECTIONS
+    widget_overrides: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "widget_pack_id": self.widget_pack_id,
+            "use_arm_ik_poles": bool(self.use_arm_ik_poles),
+            "use_leg_ik_poles": bool(self.use_leg_ik_poles),
+            "arm_ik_fk_default": float(self.arm_ik_fk_default),
+            "leg_ik_fk_default": float(self.leg_ik_fk_default),
+            "allow_arm_ik_stretch": bool(self.allow_arm_ik_stretch),
+            "allow_leg_ik_stretch": bool(self.allow_leg_ik_stretch),
+            "arm_ik_parent": int(self.arm_ik_parent),
+            "leg_ik_parent": int(self.leg_ik_parent),
+            "pole_parent": int(self.pole_parent),
+            "head_follow_default": float(self.head_follow_default),
+            "neck_follow_default": float(self.neck_follow_default),
+            "use_head_tracker": bool(self.use_head_tracker),
+            "enable_finger_ik": bool(self.enable_finger_ik),
+            "enable_auto_shoulders": bool(self.enable_auto_shoulders),
+            "auto_shoulder_strength": float(self.auto_shoulder_strength),
+            "enable_wrist_twist": bool(self.enable_wrist_twist),
+            "add_children_of_constraints": bool(self.add_children_of_constraints),
+            "set_up_lighting_panel": bool(self.set_up_lighting_panel),
+            "enable_hair_clothes_physics": bool(self.enable_hair_clothes_physics),
+            "hair_physics_influence": float(self.hair_physics_influence),
+            "clothes_physics_influence": float(self.clothes_physics_influence),
+            "default_visible_collections": list(self.default_visible_collections),
+            "widget_overrides": {k: dict(v) for k, v in self.widget_overrides.items()},
+        }
+
+    @classmethod
+    def from_dict(cls, data: Optional[Mapping[str, Any]]) -> "RigConfig":
+        if not data:
+            return cls()
+        known = {f for f in cls.__dataclass_fields__}  # type: ignore[attr-defined]
+        kwargs: Dict[str, Any] = {}
+        for key, value in data.items():
+            if key not in known:
+                continue
+            if key == "default_visible_collections":
+                kwargs[key] = tuple(str(x) for x in value) if isinstance(value, (list, tuple)) else DEFAULT_VISIBLE_BONE_COLLECTIONS
+            elif key == "widget_overrides":
+                kwargs[key] = {str(k): dict(v) for k, v in value.items()} if isinstance(value, Mapping) else {}
+            else:
+                kwargs[key] = value
+        return cls(**kwargs)
+
+
+@dataclass(frozen=True)
+class RigProfileSpec:
+    """Metadata describing how a game's body and face rigs are constructed."""
+
+    id: str
+    game_id: str
+    display_name: str
+    engine: str = "humanoid"
+    metarig_builder: str = "expy_kit"
+    face_rig_engine: str = ""
+    bone_map: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    builtin: bool = False
+    metadata: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "bone_map", _freeze_mapping(self.bone_map))
+        object.__setattr__(self, "metadata", _freeze_mapping(self.metadata))
+
+
+@dataclass(frozen=True)
+class WidgetPackSpec:
+    """Bone-shape pack shared across humanoid rigs (defaults to Genshin RootShape.blend)."""
+
+    id: str
+    display_name: str
+    source_type: str = "blend"  # "blend" | "procedural"
+    blend_path: str = ""
+    role_map: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    generator: Optional[Callable[..., Any]] = None
+    builtin: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "role_map", _freeze_mapping(self.role_map))
+
+
+@dataclass(frozen=True)
+class ShaderDefaultOverride:
+    """Override for a single shader socket/property with optional lock protection."""
+
+    id: str
+    game_id: str
+    shader_id: str
+    target_socket: str
+    value: Any
+    locked: bool = False
+    priority: int = 100
+    source: str = "user"  # "user" | "extension" | "profile"
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "game_id": self.game_id,
+            "shader_id": self.shader_id,
+            "target_socket": self.target_socket,
+            "value": list(self.value) if isinstance(self.value, tuple) else self.value,
+            "locked": bool(self.locked),
+            "priority": int(self.priority),
+            "source": self.source,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "ShaderDefaultOverride":
+        return cls(
+            id=str(data["id"]),
+            game_id=str(data.get("game_id", "")),
+            shader_id=str(data.get("shader_id", "")),
+            target_socket=str(data["target_socket"]),
+            value=data.get("value"),
+            locked=bool(data.get("locked", False)),
+            priority=int(data.get("priority", 100)),
+            source=str(data.get("source", "user")),
+        )
+
+
+@dataclass(frozen=True)
+class SettingsSectionSpec:
+    """Declarative section injected into a game's Character Settings panel."""
+
+    id: str
+    game_id: str
+    title: str
+    icon: str = "PREFERENCES"
+    order: int = 100
+    controls: Tuple[Mapping[str, Any], ...] = ()
+    draw_callback: Optional[Callable[[Any, Any, Any], None]] = None
+    builtin: bool = False
+
+    def __post_init__(self) -> None:
+        frozen_controls = tuple(_freeze_mapping(c) for c in (self.controls or ()))
+        object.__setattr__(self, "controls", frozen_controls)
+
+
+@dataclass(frozen=True)
+class GameSettingsSchema:
+    """Declarative Character Settings layout schema for a game."""
+
+    id: str
+    game_id: str
+    tabs: Tuple[str, ...] = ("CHARACTER", "BONE_LAYERS")
+    sections: Tuple[SettingsSectionSpec, ...] = ()
+    builtin: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "tabs", tuple(self.tabs))
+        object.__setattr__(self, "sections", tuple(self.sections))

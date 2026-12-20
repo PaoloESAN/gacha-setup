@@ -1,0 +1,109 @@
+"""Persistent user configuration store living outside the addon directory.
+
+Stores:
+- ``rig_config.json``: Global default ``RigConfig`` and named presets.
+- ``shader_defaults.json``: Protected user shader default overrides (``locked=True``)
+  and per-game user-selected default shader IDs.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from setup_wizard.api.types import RigConfig, ShaderDefaultOverride
+
+
+def get_default_user_config_dir() -> Path:
+    try:
+        import bpy  # lazy import to keep module pure-Python
+
+        cfg = bpy.utils.user_resource("CONFIG")
+        if cfg:
+            return Path(cfg) / "setup_wizard"
+    except Exception:
+        pass
+    return Path.home() / ".setup_wizard"
+
+
+class UserConfigStore:
+    """Reads and writes user overrides safely outside the addon install folder."""
+
+    def __init__(self, config_dir: Optional[Path] = None) -> None:
+        self.config_dir = Path(config_dir) if config_dir is not None else get_default_user_config_dir()
+
+    @property
+    def rig_config_path(self) -> Path:
+        return self.config_dir / "rig_config.json"
+
+    @property
+    def shader_defaults_path(self) -> Path:
+        return self.config_dir / "shader_defaults.json"
+
+    def _read_json_safe(self, path: Path) -> Dict[str, Any]:
+        if not path.is_file():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _write_json(self, path: Path, payload: Dict[str, Any]) -> None:
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    # -- RigConfig & presets --
+    def load_rig_config(self) -> RigConfig:
+        data = self._read_json_safe(self.rig_config_path)
+        return RigConfig.from_dict(data.get("active"))
+
+    def save_rig_config(self, cfg: RigConfig) -> None:
+        data = self._read_json_safe(self.rig_config_path)
+        data["active"] = cfg.to_dict()
+        self._write_json(self.rig_config_path, data)
+
+    def list_rig_presets(self) -> Dict[str, RigConfig]:
+        data = self._read_json_safe(self.rig_config_path)
+        raw_presets = data.get("presets", {})
+        if not isinstance(raw_presets, dict):
+            return {}
+        return {name: RigConfig.from_dict(vals) for name, vals in raw_presets.items()}
+
+    def save_rig_preset(self, name: str, cfg: RigConfig) -> None:
+        data = self._read_json_safe(self.rig_config_path)
+        presets = data.setdefault("presets", {})
+        presets[str(name)] = cfg.to_dict()
+        self._write_json(self.rig_config_path, data)
+
+    # -- Shader defaults & preferred shader selection --
+    def load_shader_defaults(self) -> List[ShaderDefaultOverride]:
+        data = self._read_json_safe(self.shader_defaults_path)
+        raw_list = data.get("overrides", [])
+        if not isinstance(raw_list, list):
+            return []
+        result: List[ShaderDefaultOverride] = []
+        for item in raw_list:
+            if isinstance(item, dict) and "id" in item and "target_socket" in item:
+                result.append(ShaderDefaultOverride.from_dict(item))
+        return result
+
+    def save_shader_defaults(self, overrides: List[ShaderDefaultOverride]) -> None:
+        data = self._read_json_safe(self.shader_defaults_path)
+        data["overrides"] = [ov.to_dict() for ov in overrides]
+        self._write_json(self.shader_defaults_path, data)
+
+    def get_preferred_shader(self, game_id: str) -> Optional[str]:
+        data = self._read_json_safe(self.shader_defaults_path)
+        preferred = data.get("preferred_shaders", {})
+        if not isinstance(preferred, dict):
+            return None
+        val = preferred.get(str(game_id).strip().upper())
+        return str(val) if val else None
+
+    def set_preferred_shader(self, game_id: str, shader_id: str) -> None:
+        data = self._read_json_safe(self.shader_defaults_path)
+        preferred = data.setdefault("preferred_shaders", {})
+        preferred[str(game_id).strip().upper()] = str(shader_id)
+        self._write_json(self.shader_defaults_path, data)

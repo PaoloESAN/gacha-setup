@@ -565,7 +565,23 @@ else:
         except Exception:
             pass
 
+    _EXTENSION_LOADER = None
+
     def register():
+        global _EXTENSION_LOADER
+        try:
+            from setup_wizard.core.builtins import register_builtin_definitions
+            register_builtin_definitions()
+        except Exception as e:
+            print(f"[GACHA SETUP] Notice registering built-in definitions: {e}")
+        try:
+            from setup_wizard.extensions.loader import ExtensionLoader
+            _EXTENSION_LOADER = ExtensionLoader()
+            for status in _EXTENSION_LOADER.load_all():
+                if not status.loaded:
+                    print(f"[GACHA SETUP] Extension '{status.extension_id}' failed to load: {status.error}")
+        except Exception as e:
+            print(f"[GACHA SETUP] Notice loading local extensions: {e}")
         UI_Properties.create_custom_ui_properties()
         from setup_wizard.ui.character_library import register as register_character_library
         register_character_library()
@@ -637,6 +653,13 @@ else:
 
 
     def unregister():
+        global _EXTENSION_LOADER
+        if _EXTENSION_LOADER is not None:
+            try:
+                _EXTENSION_LOADER.unload_all()
+            except Exception:
+                pass
+            _EXTENSION_LOADER = None
         from setup_wizard.ui.character_library import unregister as unregister_character_library
         unregister_character_library()
         from setup_wizard.ui.character_settings_tabs import unregister as unregister_character_tabs

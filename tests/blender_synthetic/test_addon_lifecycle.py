@@ -20,6 +20,16 @@ assert hasattr(bpy.ops.genshin, "setup_wizard_ui"), "genshin.setup_wizard_ui mis
 assert hasattr(bpy.ops.neverness_to_everness, "set_up_outlines"), "nte set_up_outlines missing"
 assert hasattr(bpy.ops.arknights_endfield, "set_up_outlines"), "ake set_up_outlines missing"
 
+# 1b. Verify Phase 1 built-in registries & extension API inside Blender
+from setup_wizard import api as sw_api
+hub = sw_api.get_registry_hub()
+assert len(hub.games) == 11, f"Expected 11 built-in games, got {len(hub.games)}: {hub.games.ids()}"
+assert "default_genshin" in hub.widget_packs, "default_genshin WidgetPack missing"
+sw_api.register_game(sw_api.GameDefinition(id="SYNTH_EXT_GAME", display_name="Synth Ext"), extension_id="synth_ext")
+assert "SYNTH_EXT_GAME" in hub.games
+sw_api.unregister_extension("synth_ext")
+assert "SYNTH_EXT_GAME" not in hub.games
+
 # 2. Unregister — verify no leaked Scene.ww_* or Scene.zzz_shader_type properties
 setup_wizard.unregister()
 leaked_ww = [name for name in dir(bpy.types.Scene) if name.startswith("ww_")]

@@ -1,22 +1,15 @@
-"""Built-in character custom setup profiles.
+"""Built-in character custom setup profiles (auto-discovered via pkgutil).
 
 Adding a new character-specific setup:
   1. Create a new module in this folder (e.g. ``wuwa_mychar.py`` or ``hsr_mychar.py``).
-  2. Call ``register_profile(CharacterSetupProfile(...))`` in that module.
-  3. Import the module below so it auto-registers on startup.
+  2. Call ``register_profile(CharacterSetupProfile(...))`` at module level.
+  It will be discovered and registered automatically on startup.
 """
 
-from setup_wizard.character_custom_setups.profiles import (  # noqa: F401
-    genshin_asmoday,
-    genshin_danica,
-    genshin_durin,
-    genshin_ennaios,
-    genshin_linnea,
-    genshin_mitya,
-    genshin_nicole,
-    hsr_himeko,
-    hsr_sparkle,
-    wuwa_denia,
-    wuwa_galbrena,
-    zzz_miyabi,
-)
+import importlib
+import pkgutil
+
+for _finder, _mod_name, _is_pkg in sorted(pkgutil.iter_modules(__path__), key=lambda x: x[1]):
+    if _mod_name.startswith("_"):
+        continue
+    importlib.import_module(f"{__name__}.{_mod_name}")
