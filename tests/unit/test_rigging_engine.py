@@ -375,3 +375,46 @@ def test_post_rigify_passes_contracts_and_no_local_duplicates():
             if isinstance(node, ast.FunctionDef) and node.name in forbidden_defs
         )
         assert not found, f"{path.name} locally re-defines shared post-rigify helpers: {found}"
+
+
+@pytest.mark.unit
+def test_direct_metarig_maps_and_no_expykit_required():
+    import ast
+    from pathlib import Path
+    from setup_wizard.api.registries import RegistryHub
+    from setup_wizard.core.builtins import register_builtin_definitions
+    from setup_wizard.rigging import (
+        RIGIFY_FACE_BONES,
+        RIGIFY_METARIG_TO_DEFORM_MAP,
+        convert_bone_names_to_rigify_deform,
+        extract_direct_rigify_metarig,
+    )
+
+    assert callable(convert_bone_names_to_rigify_deform)
+    assert callable(extract_direct_rigify_metarig)
+    assert len(RIGIFY_METARIG_TO_DEFORM_MAP) >= 50
+    for expected in ("spine", "spine.006", "upper_arm.L", "hand.R", "thigh.L", "foot.R", "thumb.01.L", "f_pinky.03.R", "jaw"):
+        assert expected in RIGIFY_METARIG_TO_DEFORM_MAP
+        assert RIGIFY_METARIG_TO_DEFORM_MAP[expected] == f"DEF-{expected}"
+
+    assert isinstance(RIGIFY_FACE_BONES, tuple)
+    assert len(RIGIFY_FACE_BONES) >= 85
+    assert "eye.L" in RIGIFY_FACE_BONES and "jaw" in RIGIFY_FACE_BONES
+
+    # Ensure zero top-level bpy / mathutils imports in direct_metarig.py
+    dm_path = Path(__file__).resolve().parents[2] / "setup_wizard" / "rigging" / "direct_metarig.py"
+    tree = ast.parse(dm_path.read_text(encoding="utf-8"), filename=str(dm_path))
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            assert not any(a.name in ("bpy", "mathutils") or a.name.startswith(("bpy.", "mathutils.")) for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            assert not (mod in ("bpy", "mathutils") or mod.startswith(("bpy.", "mathutils.")))
+
+    # All built-in humanoid RigProfileSpecs now declare direct_rigify
+    hub = RegistryHub()
+    register_builtin_definitions(hub)
+    humanoid_profiles = [p for p in hub.rig_profiles.values() if p.engine == "humanoid"]
+    assert len(humanoid_profiles) >= 9
+    for prof in humanoid_profiles:
+        assert prof.metarig_builder == "direct_rigify", f"{prof.id} still uses {prof.metarig_builder}"

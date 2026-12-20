@@ -322,10 +322,9 @@ def _uninstall_addon_module(mod_name, mod_obj=None):
 def on_register():
     installed = []
     try:
-        # Character setup uses ExpyKit on every supported Blender version.
+        # Native DirectRigifyMetarigBuilder replaces Expy-Kit across all games.
         addons_to_check = {
             'rigify': ('rigify', ''),
-            'expy': ('Expy-Kit-main', 'Expy-Kit-v052.zip'),
             'ueformat': ('io_scene_ueformat', 'ueformat-blender-2.1.1.zip'),
         }
 

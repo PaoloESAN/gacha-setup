@@ -39,7 +39,7 @@ def register(hub=None) -> None:
         hub=hub,
     )
     sw_api.register_rig_profile(
-        RigProfileSpec("sp_humanoid", "SILVER_PALACE", "Silver Palace Humanoid", "humanoid", "expy_kit", "shape_keys_panel", builtin=True),
+        RigProfileSpec("sp_humanoid", "SILVER_PALACE", "Silver Palace Humanoid", "humanoid", "direct_rigify", "shape_keys_panel", builtin=True),
         extension_id="builtin",
         hub=hub,
     )

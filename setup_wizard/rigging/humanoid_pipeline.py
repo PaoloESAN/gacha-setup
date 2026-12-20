@@ -38,7 +38,12 @@ class DirectRigifyMetarigBuilder:
     def build_metarig(self, ctx: Any, profile: RigProfileSpec) -> Any:
         if callable(self.builder):
             return self.builder(ctx, profile)
-        return None
+        from setup_wizard.rigging.direct_metarig import extract_direct_rigify_metarig
+
+        return extract_direct_rigify_metarig(
+            getattr(ctx, "armature", None),
+            context=getattr(ctx, "blender_context", None),
+        )
 
 
 @dataclass

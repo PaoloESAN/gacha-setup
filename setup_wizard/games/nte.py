@@ -37,7 +37,7 @@ def register(hub=None) -> None:
         hub=hub,
     )
     sw_api.register_rig_profile(
-        RigProfileSpec("nte_humanoid", "NEVERNESS_TO_EVERNESS", "NTE Humanoid", "humanoid", "expy_kit", "shape_keys_panel", builtin=True),
+        RigProfileSpec("nte_humanoid", "NEVERNESS_TO_EVERNESS", "NTE Humanoid", "humanoid", "direct_rigify", "shape_keys_panel", builtin=True),
         extension_id="builtin",
         hub=hub,
     )

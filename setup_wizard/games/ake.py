@@ -37,7 +37,7 @@ def register(hub=None) -> None:
         hub=hub,
     )
     sw_api.register_rig_profile(
-        RigProfileSpec("ake_humanoid", "ARKNIGHTS_ENDFIELD", "AKE Humanoid", "humanoid", "expy_kit", "isaac_3d+shape_keys_panel", builtin=True),
+        RigProfileSpec("ake_humanoid", "ARKNIGHTS_ENDFIELD", "AKE Humanoid", "humanoid", "direct_rigify", "isaac_3d+shape_keys_panel", builtin=True),
         extension_id="builtin",
         hub=hub,
     )

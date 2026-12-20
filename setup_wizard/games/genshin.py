@@ -50,7 +50,7 @@ def register(hub=None) -> None:
         hub=hub,
     )
     sw_api.register_rig_profile(
-        RigProfileSpec("gi_humanoid", "GENSHIN_IMPACT", "GI Humanoid", "humanoid", "expy_kit", "genshin_face_plate", builtin=True),
+        RigProfileSpec("gi_humanoid", "GENSHIN_IMPACT", "GI Humanoid", "humanoid", "direct_rigify", "genshin_face_plate", builtin=True),
         extension_id="builtin",
         hub=hub,
     )

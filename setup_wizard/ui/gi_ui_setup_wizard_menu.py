@@ -110,11 +110,10 @@ class OperatorFactory:
         ui_object: UILayout,
         game_type: str = GameType.GENSHIN_IMPACT.name,
     ):
-        expy_kit_installed = rig_conversion_available()
         rigify_installed = any('rigify' in k.lower() for k in bpy.context.preferences.addons.keys())
 
         column = ui_object.column()
-        column.enabled = True if expy_kit_installed and rigify_installed else False
+        column.enabled = bool(rigify_installed)
         OperatorFactory.create(
             column,
             'hoyoverse.set_up_character_rig',
@@ -124,10 +123,7 @@ class OperatorFactory:
         )
         if not column.enabled:
             column = ui_object.column()
-            if not expy_kit_installed:
-                column.label(text='Rig conversion add-on required', icon='ERROR')
-            if not rigify_installed:
-                column.label(text='Rigify required', icon='ERROR')
+            column.label(text='Rigify required', icon='ERROR')
 
 
 GI_LIGHT_PRESETS = {

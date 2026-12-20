@@ -2483,8 +2483,7 @@ def patch_expykit_operators():
 
 
 def rig_conversion_available():
-    from setup_wizard.utils.optional_addons import addon_installed
-    return addon_installed('expy')
+    return True
 
 
 def rig_conversion_operator(operation):
@@ -2498,39 +2497,20 @@ def ensure_rigify_enabled():
         addon_utils.enable('rigify', default_set=True, persistent=False)
 
 
-@uses_addon('expy')
 def safe_expykit_extract_metarig(rig_preset="Rigify_Metarig.py", assign_metarig=True, offset_elbow=None, no_breast=None):
-    """
-    Executes ExpyKit's metarig extractor with a 3D View context override
-    to prevent crashes in background/isolated mode where context.space_data is None.
-    """
-    ensure_rigify_enabled()
-    patch_expykit_operators()
-    kwargs = dict(rig_preset=rig_preset, assign_metarig=assign_metarig)
-    if offset_elbow is not None:
-        kwargs['offset_elbow'] = offset_elbow
-    # no_breast is retained for existing callers; ExpyKit has no such option.
-    ov = get_view3d_override()
-    if ov and hasattr(bpy.context, "temp_override"):
-        with bpy.context.temp_override(**ov):
-            return rig_conversion_operator('extract_metarig')(**kwargs)
-    return rig_conversion_operator('extract_metarig')(**kwargs)
+    """Build a Rigify human metarig directly without requiring the external Expy-Kit add-on."""
+    from setup_wizard.rigging.direct_metarig import extract_direct_rigify_metarig
 
-
-@uses_addon('expy')
-def safe_expykit_convert_bone_names(src_preset="Rigify_Metarig.py", trg_preset="Rigify_Deform.py"):
-    """
-    Executes ExpyKit bone conversion with a 3D View context override.
-    """
-    patch_expykit_operators()
-    ov = get_view3d_override()
-    if ov and hasattr(bpy.context, "temp_override"):
-        with bpy.context.temp_override(**ov):
-            return rig_conversion_operator('convert_bone_names')(
-                src_preset=src_preset, trg_preset=trg_preset
-            )
-    return rig_conversion_operator('convert_bone_names')(
-        src_preset=src_preset, trg_preset=trg_preset
+    return extract_direct_rigify_metarig(
+        assign_metarig=bool(assign_metarig),
+        offset_elbow=0.0 if offset_elbow is None else float(offset_elbow),
     )
+
+
+def safe_expykit_convert_bone_names(src_preset="Rigify_Metarig.py", trg_preset="Rigify_Deform.py"):
+    """Rename Rigify metarig-named bones to ``DEF-*`` directly without Expy-Kit."""
+    from setup_wizard.rigging.direct_metarig import convert_bone_names_to_rigify_deform
+
+    return convert_bone_names_to_rigify_deform()
 
 

@@ -222,7 +222,7 @@ class RigProfileSpec:
     game_id: str
     display_name: str
     engine: str = "humanoid"
-    metarig_builder: str = "expy_kit"
+    metarig_builder: str = "direct_rigify"
     face_rig_engine: str = ""
     bone_map: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     builtin: bool = False

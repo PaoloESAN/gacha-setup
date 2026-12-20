@@ -25,6 +25,12 @@ from setup_wizard.rigging.config import (
     apply_rig_config_to_armature,
     resolve_active_rig_config,
 )
+from setup_wizard.rigging.direct_metarig import (
+    RIGIFY_FACE_BONES,
+    RIGIFY_METARIG_TO_DEFORM_MAP,
+    convert_bone_names_to_rigify_deform,
+    extract_direct_rigify_metarig,
+)
 from setup_wizard.rigging.humanoid_pipeline import (
     DirectRigifyMetarigBuilder,
     ExpyKitMetarigBuilder,
@@ -76,6 +82,8 @@ __all__ = [
     "HSR_RIG_PROFILE",
     "HumanoidRigPipeline",
     "PGR_RIG_PROFILE",
+    "RIGIFY_FACE_BONES",
+    "RIGIFY_METARIG_TO_DEFORM_MAP",
     "ROLE_BONE_PATTERNS",
     "RigPipelineResult",
     "SP_UE5_TO_BIP001_MAP",
@@ -93,11 +101,13 @@ __all__ = [
     "cleanup_rig_log_and_isolate_wgts",
     "compute_finger_curl_sign_analytical",
     "configure_initial_layer_visibility",
+    "convert_bone_names_to_rigify_deform",
     "deselect_all_pose_bones",
     "detect_head_bone_name",
     "detect_head_track_axis",
     "drive_lighting_colorwheels",
     "ensure_root_trio_edit",
+    "extract_direct_rigify_metarig",
     "is_already_rigged",
     "merge_vertex_groups_fast",
     "prune_dangling_bone_constraints",

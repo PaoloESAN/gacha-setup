@@ -38,7 +38,7 @@ def register(hub=None) -> None:
         hub=hub,
     )
     sw_api.register_rig_profile(
-        RigProfileSpec("pgr_humanoid", "PUNISHING_GRAY_RAVEN", "PGR Humanoid", "humanoid", "expy_kit", "wuwa_on_model", builtin=True),
+        RigProfileSpec("pgr_humanoid", "PUNISHING_GRAY_RAVEN", "PGR Humanoid", "humanoid", "direct_rigify", "wuwa_on_model", builtin=True),
         extension_id="builtin",
         hub=hub,
     )

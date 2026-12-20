@@ -188,24 +188,13 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
             self.invoke_next_step()
             return {'FINISHED'}
 
-        if self.game_type in (GameType.WUTHERING_WAVES.name, GameType.NEVERNESS_TO_EVERNESS.name, GameType.ZENLESS_ZONE_ZERO.name, GameType.SILVER_PALACE.name):
-            if not rigify_installed:
-                self.report(
-                    {'WARNING'},
-                    'Rigging skipped. Rigify add-on is required.'
-                )
-                self.invoke_next_step()
-                return {'FINISHED'}
-        else:
-            if not expy_kit_installed or not rigify_installed:
-                self.report(
-                    {'WARNING'},
-                    'Rigging skipped. Expy-Kit and Rigify are required.\n'
-                    f'Rig conversion: {"Installed" if expy_kit_installed else "Missing"}\n'
-                    f'Rigify: {"Installed" if rigify_installed else "Missing"}'
-                )
-                self.invoke_next_step()
-                return {'FINISHED'}
+        if not rigify_installed:
+            self.report(
+                {'WARNING'},
+                'Rigging skipped. Rigify add-on is required.'
+            )
+            self.invoke_next_step()
+            return {'FINISHED'}
 
         # Snapshot pre-rigging scene state so a failed rig can cleanly fall back to Disable Rigging
         pre_objects = set(bpy.data.objects)
