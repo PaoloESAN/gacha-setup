@@ -228,6 +228,27 @@ def launch_job(
     log_path = job_dir / "isolated_blender.log"
 
     job = snapshot_settings(context.scene, game_type=game_type)
+    from setup_wizard.services.isolation.job_payload import (
+        collect_extension_context,
+        resolve_wizard_operator,
+    )
+    from setup_wizard.extensions.loader import get_default_extensions_dir
+
+    enabled_addons = []
+    try:
+        enabled_addons = list(bpy.context.preferences.addons.keys())
+    except Exception:
+        pass
+    ext_ctx = collect_extension_context(
+        extension_dirs=[str(get_default_extensions_dir())],
+        enabled_addon_modules=enabled_addons,
+        rigger_settings=job.get("rigger_settings"),
+    )
+    try:
+        wizard_op = resolve_wizard_operator(game_type or job.get("game_type", ""))
+    except KeyError:
+        wizard_op = ""
+
     job.update(
         {
             "character_directory": character_dir,
@@ -238,6 +259,8 @@ def launch_job(
             "gacha_addon_parent": addon_parent,
             "status_path": str(status_path),
             "result_path": str(result_path),
+            "wizard_operator": wizard_op,
+            **ext_ctx,
         }
     )
     if extra_job_data:

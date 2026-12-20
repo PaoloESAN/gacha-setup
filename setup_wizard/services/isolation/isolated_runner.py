@@ -105,6 +105,9 @@ def clear_all_objects():
 
 def ensure_gacha_registered():
     os.environ["GACHA_SETUP_ISOLATED_WORKER"] = "1"
+    user_cfg_dir = JOB.get("user_config_dir", "")
+    if user_cfg_dir:
+        os.environ["GACHA_SETUP_USER_CONFIG_DIR"] = str(user_cfg_dir)
     addon_parent = JOB.get("gacha_addon_parent", "")
     module_name = JOB.get("gacha_module", "setup_wizard")
 
@@ -145,6 +148,30 @@ def ensure_gacha_registered():
         except Exception as exc:
             print(f"[GACHA SETUP WORKER] Rigify enable notice: {exc!r}", flush=True)
 
+    # Forward external extension addons and local extension packs into the isolated worker
+    for ext_mod in JOB.get("extension_addon_modules", ()) or ():
+        if not ext_mod or ext_mod == module_name:
+            continue
+        try:
+            addon_utils.enable(ext_mod, default_set=False, persistent=False)
+            print(f"[GACHA SETUP WORKER] Enabled extension addon: {ext_mod}", flush=True)
+        except Exception as exc:
+            print(f"[GACHA SETUP WORKER] Extension addon '{ext_mod}' notice: {exc!r}", flush=True)
+
+    local_ext_dirs = JOB.get("local_extension_dirs", ()) or ()
+    if local_ext_dirs:
+        try:
+            ext_loader_mod = importlib.import_module(module_name + ".extensions.loader")
+            loader = ext_loader_mod.ExtensionLoader(search_dirs=local_ext_dirs)
+            for status in loader.load_all():
+                if not status.loaded:
+                    print(
+                        f"[GACHA SETUP WORKER] Local extension '{status.extension_id}' failed: {status.error}",
+                        flush=True,
+                    )
+        except Exception as exc:
+            print(f"[GACHA SETUP WORKER] Local extension loader notice: {exc!r}", flush=True)
+
     detected = tuple(setup_wizard.bl_info.get("version", (0, 0, 0)))
     write_status(
         "GACHA_READY",
@@ -155,6 +182,12 @@ def ensure_gacha_registered():
 
 def apply_settings():
     scene = bpy.context.scene
+
+    if JOB.get("rig_config"):
+        try:
+            scene["gacha_active_rig_config_json"] = json.dumps(JOB["rig_config"], ensure_ascii=False)
+        except Exception:
+            pass
 
     if hasattr(scene, "game_type_dropdown"):
         try:
@@ -410,7 +443,8 @@ def run_setup():
         config = json.loads(
             Path(import_order.__file__).with_name("config_ui.json").read_text(encoding="utf-8")
         )
-        wizard_name = GAME_TO_WIZARD[game]
+        from setup_wizard.services.isolation.job_payload import resolve_wizard_operator
+        wizard_name = JOB.get("wizard_operator") or resolve_wizard_operator(game)
         prefix, suffix = wizard_name.split(".", 1)
         order = config.get("ui_order", {})
         steps = order.get(wizard_name) or order.get(prefix.upper() + "_OT_" + suffix)
@@ -467,7 +501,7 @@ def run_setup():
                             file_directory=character_dir,
                             next_step_idx=1,
                             invoker_type="invoke_next_step_ui",
-                            high_level_step_name=GAME_TO_WIZARD[game],
+                            high_level_step_name=wizard_name,
                             game_type=game,
                         )
                     else:
@@ -475,7 +509,7 @@ def run_setup():
                             0,
                             "invoke_next_step_ui",
                             file_path_to_cache=character_dir,
-                            high_level_step_name=GAME_TO_WIZARD[game],
+                            high_level_step_name=wizard_name,
                             game_type=game,
                         )
 

@@ -1042,6 +1042,23 @@ def _invoke_fileselect_clear_filename(operator, context):
     return {'RUNNING_MODAL'}
 
 
+def _extract_archive_if_needed(operator, context, tag="SETUP"):
+    """Extract a .zip/.7z archive selected on ``operator.filepath``, returning True on success."""
+    from setup_wizard.utils.archive_extractor import is_archive_file, extract_character_archive
+
+    if not is_archive_file(operator.filepath):
+        return True
+    try:
+        char_dir, m_file = extract_character_archive(operator.filepath)
+        operator.filepath = m_file or char_dir
+        context.scene["setup_wizard_temp_extract_dir"] = char_dir
+        print(f"[{tag}] Extracted archive to {char_dir}")
+        return True
+    except Exception as e_ext:
+        operator.report({"ERROR"}, f"Failed to extract archive: {e_ext}")
+        return False
+
+
 class NTE_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
     """Sets Up Character for Neverness to Everness"""
 
@@ -1066,16 +1083,8 @@ class NTE_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
         if not self.filepath:
             return {"CANCELLED"}
 
-        from setup_wizard.utils.archive_extractor import is_archive_file, extract_character_archive
-        if is_archive_file(self.filepath):
-            try:
-                char_dir, m_file = extract_character_archive(self.filepath)
-                self.filepath = m_file or char_dir
-                context.scene["setup_wizard_temp_extract_dir"] = char_dir
-                print(f"[NTE SETUP] Extracted archive to {char_dir}")
-            except Exception as e_ext:
-                self.report({"ERROR"}, f"Failed to extract archive: {e_ext}")
-                return {"CANCELLED"}
+        if not _extract_archive_if_needed(self, context, tag="NTE SETUP"):
+            return {"CANCELLED"}
 
         uemodel_paths = find_all_uemodel_files(self.filepath, include_siblings=True)
         if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
@@ -1200,16 +1209,8 @@ class WW_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
         if not self.filepath:
             return {"CANCELLED"}
 
-        from setup_wizard.utils.archive_extractor import is_archive_file, extract_character_archive
-        if is_archive_file(self.filepath):
-            try:
-                char_dir, m_file = extract_character_archive(self.filepath)
-                self.filepath = m_file or char_dir
-                context.scene["setup_wizard_temp_extract_dir"] = char_dir
-                print(f"[WW SETUP] Extracted archive to {char_dir}")
-            except Exception as e_ext:
-                self.report({"ERROR"}, f"Failed to extract archive: {e_ext}")
-                return {"CANCELLED"}
+        if not _extract_archive_if_needed(self, context, tag="WW SETUP"):
+            return {"CANCELLED"}
 
         folder = self.filepath if os.path.isdir(self.filepath) else os.path.dirname(self.filepath)
         uemodel_path = find_largest_uemodel_file(self.filepath)
@@ -1588,16 +1589,8 @@ class AKE_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
         if not self.filepath:
             return {"CANCELLED"}
 
-        from setup_wizard.utils.archive_extractor import is_archive_file, extract_character_archive
-        if is_archive_file(self.filepath):
-            try:
-                char_dir, m_file = extract_character_archive(self.filepath)
-                self.filepath = m_file or char_dir
-                context.scene["setup_wizard_temp_extract_dir"] = char_dir
-                print(f"[AKE SETUP] Extracted archive to {char_dir}")
-            except Exception as e_ext:
-                self.report({"ERROR"}, f"Failed to extract archive: {e_ext}")
-                return {"CANCELLED"}
+        if not _extract_archive_if_needed(self, context, tag="AKE SETUP"):
+            return {"CANCELLED"}
 
         folder = self.filepath if os.path.isdir(self.filepath) else os.path.dirname(self.filepath)
         fbx_path = None

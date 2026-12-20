@@ -9,6 +9,7 @@ Stores:
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -16,6 +17,9 @@ from setup_wizard.api.types import RigConfig, ShaderDefaultOverride
 
 
 def get_default_user_config_dir() -> Path:
+    env_dir = os.environ.get("GACHA_SETUP_USER_CONFIG_DIR")
+    if env_dir:
+        return Path(env_dir)
     try:
         import bpy  # lazy import to keep module pure-Python
 

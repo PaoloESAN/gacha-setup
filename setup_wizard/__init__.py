@@ -575,6 +575,11 @@ else:
         except Exception as e:
             print(f"[GACHA SETUP] Notice registering built-in definitions: {e}")
         try:
+            from setup_wizard.importing.handlers import register_builtin_format_handlers
+            register_builtin_format_handlers()
+        except Exception as e:
+            print(f"[GACHA SETUP] Notice registering built-in format handlers: {e}")
+        try:
             from setup_wizard.extensions.loader import ExtensionLoader
             _EXTENSION_LOADER = ExtensionLoader()
             for status in _EXTENSION_LOADER.load_all():
