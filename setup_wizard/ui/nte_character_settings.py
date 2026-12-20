@@ -359,19 +359,37 @@ def _draw_sockets(layout, node, names):
         draw_animatable_socket(layout, sock, name)
 
 
+_NTE_RIMLIGHT_PATCH_QUEUED = False
+
+
+def _deferred_sync_nte():
+    arm, mats = get_character_materials(bpy.context)
+    _sync_nte_scene_props(bpy.context.scene, bpy.context, arm, mats)
+
+
+def _deferred_patch_nte_rimlight():
+    try:
+        from setup_wizard.optimization.blender_rimlight_patch import patch_all_rimlight_groups_for_blender
+        patch_all_rimlight_groups_for_blender()
+    except Exception:
+        pass
+
+
 def draw_nte_character_settings(layout, context):
+    global _NTE_RIMLIGHT_PATCH_QUEUED
+    from setup_wizard.ui.character_settings_utils import has_active_character_changed
+    from setup_wizard.ui.settings_engine.bindings import (
+        draw_animate_mode_button,
+        draw_hair_clothes_physics_section,
+        schedule_deferred_panel_pull,
+    )
     scene = context.scene
     arm, mats = get_character_materials(context)
-    _sync_nte_scene_props(scene, context, arm, mats)
+    if has_active_character_changed(context):
+        schedule_deferred_panel_pull("nte_panel_pull", _deferred_sync_nte)
 
     # 0. Animate Mode (fast playback: lightweight materials, no outlines)
-    from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
-    is_anim = is_genshin_animate_mode(arm, context=context)
-    layout.operator(
-        "genshin.toggle_animate_mode",
-        text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
-        icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF",
-    )
+    draw_animate_mode_button(layout, context, arm)
 
     nodes = _global_nodes(mats)
     tree = nodes[0].node_tree if nodes else None
@@ -405,12 +423,10 @@ def draw_nte_character_settings(layout, context):
     # 2. Lights+
     draw_lights_plus(layout, context)
 
-    # Ensure Rim Light patch is applied on official Blender (no-op on Goo Engine, cached after first run)
-    try:
-        from setup_wizard.optimization.blender_rimlight_patch import patch_all_rimlight_groups_for_blender
-        patch_all_rimlight_groups_for_blender()
-    except Exception:
-        pass
+    # Ensure Rim Light patch runs outside draw() once per session
+    if not _NTE_RIMLIGHT_PATCH_QUEUED:
+        _NTE_RIMLIGHT_PATCH_QUEUED = True
+        schedule_deferred_panel_pull("nte_rimlight_patch", _deferred_patch_nte_rimlight, redraw=False)
 
     # 3. Shadow Position, Rim Light, Fresnel
     if tree and out:
@@ -443,8 +459,7 @@ def draw_nte_character_settings(layout, context):
             col_ol.prop(arm, "nte_outline_thickness", text="Outline Thickness", slider=True)
 
     # 5. Hair & Clothes Physics
-    from setup_wizard.ui.hi3_character_settings import _draw_physics
-    _draw_physics(layout, context)
+    draw_hair_clothes_physics_section(layout, context)
 
 
 def register_nte_properties():

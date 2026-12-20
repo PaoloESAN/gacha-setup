@@ -299,6 +299,29 @@ for b in rig.data.bones:
         assert all(c in ("Other", "Others") for c in colls), f"{b.name}: MCH bone in wrong collections {colls}"
         assert not any(c.is_visible for c in b.collections), f"{b.name}: MCH bone in visible collection {colls}"
 
+# Strict hygiene audit: 0 invalid/dangling drivers & 0 dangling bone constraints
+valid_bones = set(rig.pose.bones.keys())
+_pb_re = re.compile(r'pose\.bones\[(?:"([^"]+)"|\'([^\']+)\')\]')
+for owner in (rig, rig.data):
+    ad = getattr(owner, "animation_data", None)
+    if ad is None:
+        continue
+    for fc in ad.drivers:
+        assert fc.is_valid, f"Invalid driver on {owner.name}: {fc.data_path}"
+        for m in _pb_re.finditer(fc.data_path or ""):
+            bn = m.group(1) or m.group(2)
+            assert bn in valid_bones, f"Driver targets missing bone '{bn}': {fc.data_path}"
+for pb in rig.pose.bones:
+    for con in pb.constraints:
+        if con.type == "ARMATURE":
+            for tgt in con.targets:
+                if tgt.target == rig and tgt.subtarget:
+                    assert tgt.subtarget in valid_bones, f"{pb.name}.{con.name}: dangling armature target '{tgt.subtarget}'"
+        elif getattr(con, "target", None) == rig:
+            sub = getattr(con, "subtarget", "")
+            if sub:
+                assert sub in valid_bones, f"{pb.name}.{con.name}: dangling constraint target '{sub}'"
+
 print(f"ROOTSHAPES_AUDIT_PASS rig={rig.name} checked={checked}")
 """
     audit_script = tmp_path / "audit_rootshapes.py"

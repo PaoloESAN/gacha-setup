@@ -12,6 +12,8 @@ from setup_wizard.domain.shader_material_names import ShaderMaterialNames, V2_Fe
 from setup_wizard.domain.shader_node_names import ShaderNodeNames
 
 from setup_wizard.domain.game_types import GameType
+from setup_wizard.materials.defaults_store import is_socket_locked, set_socket_value_safe
+from setup_wizard.materials.scope import find_scoped_node_group, iter_scoped_materials
 from setup_wizard.texture_import_setup.texture_node_names import V4_GenshinImpactTextureNodeNames
 
 
@@ -64,10 +66,8 @@ class MaterialDefaultValueSetter:
             f'{body_part} Shadow Ramp',
             'Shadow Ramp',
         ]
-        for shadow_ramp_node_name in possible_shadow_ramp_node_group_names:
-            shadow_ramp_node_group = bpy.data.node_groups.get(shadow_ramp_node_name)
-            if shadow_ramp_node_group:
-                shadow_ramp_node = shadow_ramp_node_group.nodes.get(f'{body_part}_Shadow_Ramp')
+        shadow_ramp_node_group = find_scoped_node_group(possible_shadow_ramp_node_group_names)
+        shadow_ramp_node = shadow_ramp_node_group.nodes.get(f'{body_part}_Shadow_Ramp') if shadow_ramp_node_group else None
 
         if not shadow_ramp_node_group or not shadow_ramp_node:
             return
@@ -78,7 +78,7 @@ class MaterialDefaultValueSetter:
         if body_shader_node:
             shader_use_shadow_ramp_input = body_shader_node.inputs.get(self.shader_node_names.USE_SHADOW_RAMP)
             if shader_use_shadow_ramp_input:
-                shader_use_shadow_ramp_input.default_value = default_value
+                set_socket_value_safe(material, shader_use_shadow_ramp_input, default_value, respect_locks=True)
 
     def set_up_lightmap_ao_default_value(self, body_part, material, default_missing=0, default_exists=1):
         lightmap_uv0 = material.node_tree.nodes.get(f'{body_part}_Lightmap_UV0')
@@ -97,7 +97,7 @@ class MaterialDefaultValueSetter:
         if body_shader_node:
             shader_use_lightmap_ao_input = body_shader_node.inputs.get(self.shader_node_names.USE_LIGHTMAP_AO)
             if shader_use_lightmap_ao_input:
-                shader_use_lightmap_ao_input.default_value = default_value
+                set_socket_value_safe(material, shader_use_lightmap_ao_input, default_value, respect_locks=True)
 
     def set_up_normal_map_default_value(self, material, default_missing=0, default_exists=1):
         if not material or not material.use_nodes or not material.node_tree:
@@ -121,7 +121,7 @@ class MaterialDefaultValueSetter:
         if body_shader_node:
             shader_use_normal_map_input = body_shader_node.inputs.get(socket_name)
             if shader_use_normal_map_input:
-                shader_use_normal_map_input.default_value = default_value
+                set_socket_value_safe(material, shader_use_normal_map_input, default_value, respect_locks=True)
 
     def set_up_veil_material_default_value(self, material, default_value=1.0):
         if not material or not material.use_nodes or not material.node_tree:
@@ -139,7 +139,7 @@ class MaterialDefaultValueSetter:
             if body_shader_node:
                 use_mat2_input = body_shader_node.inputs.get('Use Material 2')
                 if use_mat2_input:
-                    use_mat2_input.default_value = default_value
+                    set_socket_value_safe(material, use_mat2_input, default_value, respect_locks=True)
 
     def set_up_hair_material(self, material):
         raise NotImplementedError("This method should be implemented in subclasses that require hair material setup.")
@@ -151,7 +151,7 @@ class GenshinImpactMaterialDefaultValueSetter(MaterialDefaultValueSetter):
 
     def set_default_values(self):
         materials_to_check = [
-            material for material in bpy.data.materials if material.use_nodes and material.node_tree and (
+            material for material in iter_scoped_materials() if material.use_nodes and material.node_tree and (
                 (self.material_names.MATERIAL_PREFIX and material.name.startswith(self.material_names.MATERIAL_PREFIX)) or
                 (self.material_names.MATERIAL_PREFIX_AFTER_RENAME and material.name.startswith(self.material_names.MATERIAL_PREFIX_AFTER_RENAME))
             )
@@ -234,7 +234,7 @@ class HonkaiStarRailMaterialDefaultValueSetter(MaterialDefaultValueSetter):
         return
 
     def set_default_values(self):
-        for material in bpy.data.materials:
+        for material in iter_scoped_materials():
             if not material or not material.node_tree:
                 continue
             mat_name = material.name.lower()
@@ -273,7 +273,7 @@ class PunishingGrayRavenMaterialDefaultValueSetter(MaterialDefaultValueSetter):
 
     def set_default_values(self):
         from setup_wizard.ui.pgr_character_settings import _global_nodes, _set_rim_scale
-        materials = [mat for mat in bpy.data.materials if mat.name.startswith('PGR - ')]
+        materials = [mat for mat in iter_scoped_materials() if mat.name.startswith('PGR - ')]
         for tree in {node.node_tree for node in _global_nodes(materials)}:
             if not tree.get('_pgr_rim_scale_default_v1'):
                 _set_rim_scale(tree, 0.0)
@@ -406,7 +406,7 @@ class ArknightsEndfieldMaterialDefaultValueSetter(MaterialDefaultValueSetter):
                     except Exception:
                         pass
 
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials():
             if not mat.use_nodes or not mat.node_tree:
                 continue
             mat_name = mat.name.lower()

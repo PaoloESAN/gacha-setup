@@ -2,10 +2,172 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Dict, Optional, Sequence
 
 from setup_wizard.api.registries import RegistryHub, get_registry_hub
-from setup_wizard.ui.settings_engine.schema import LEGACY_ARMATURE_KEYS
+from setup_wizard.ui.settings_engine.schema import (
+    ControlSpec,
+    LEGACY_ARMATURE_KEYS,
+    ObjectPropRef,
+    OperatorActionRef,
+)
+
+_PENDING_DEFERRED_PULLS: Dict[str, Callable[[], None]] = {}
+_DEFERRED_PULL_TIMER_ACTIVE = False
+
+
+def _flush_deferred_panel_pulls():
+    global _DEFERRED_PULL_TIMER_ACTIVE
+    _DEFERRED_PULL_TIMER_ACTIVE = False
+    pending = list(_PENDING_DEFERRED_PULLS.items())
+    _PENDING_DEFERRED_PULLS.clear()
+    any_redraw = False
+    for _key, (callback, redraw) in pending:
+        try:
+            callback()
+        except Exception:
+            pass
+        if redraw:
+            any_redraw = True
+    if any_redraw:
+        try:
+            import bpy
+
+            wm = getattr(bpy.context, "window_manager", None)
+            for win in getattr(wm, "windows", ()) or ():
+                screen = getattr(win, "screen", None)
+                for area in getattr(screen, "areas", ()) or ():
+                    if getattr(area, "type", None) == "VIEW_3D":
+                        area.tag_redraw()
+        except Exception:
+            pass
+    return None
+
+
+def schedule_deferred_panel_pull(
+    key: str,
+    callback: Callable[[], None],
+    *,
+    redraw: bool = True,
+) -> bool:
+    """Queue a deduplicated one-shot timer callback so ``Panel.draw()`` never mutates ID/Scene data."""
+    global _DEFERRED_PULL_TIMER_ACTIVE
+    if key in _PENDING_DEFERRED_PULLS:
+        return False
+    try:
+        import bpy
+    except ImportError:
+        return False
+    _PENDING_DEFERRED_PULLS[key] = (callback, bool(redraw))
+    if not _DEFERRED_PULL_TIMER_ACTIVE:
+        try:
+            bpy.app.timers.register(_flush_deferred_panel_pulls, first_interval=0.0)
+            _DEFERRED_PULL_TIMER_ACTIVE = True
+        except Exception:
+            _PENDING_DEFERRED_PULLS.pop(key, None)
+            return False
+    return True
+
+
+def draw_animate_mode_button(
+    layout: Any,
+    context: Any,
+    arm: Any,
+    *,
+    operator_id: str = "genshin.toggle_animate_mode",
+    is_active: Optional[bool] = None,
+) -> bool:
+    """Draw the unified Enable/Disable Animate Mode operator button."""
+    if is_active is None:
+        try:
+            from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
+
+            is_anim = bool(is_genshin_animate_mode(arm, context=context))
+        except Exception:
+            is_anim = False
+    else:
+        is_anim = bool(is_active)
+    layout.operator(
+        operator_id,
+        text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
+        icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF",
+    )
+    return is_anim
+
+
+def draw_hair_clothes_physics_section(layout: Any, context: Any) -> bool:
+    """Draw the unified Hair & Clothes Physics box."""
+    box_physics = layout.box()
+    box_physics.label(text="Hair & Clothes Physics", icon="PHYSICS")
+    col_physics = box_physics.column(align=True)
+    try:
+        from setup_wizard.character_rig_setup.rig_ui_utils import has_hair_clothes_physics
+
+        physics_present = bool(has_hair_clothes_physics(context))
+    except Exception:
+        physics_present = False
+    if physics_present:
+        col_physics.prop(context.scene, "gi_hair_physics_influence", text="Hair Physics", slider=True)
+        col_physics.prop(context.scene, "gi_clothes_physics_influence", text="Clothes Physics", slider=True)
+        box_physics.column(align=True).operator(
+            "hoyoverse.remove_hair_clothes_physics",
+            text="Remove Physics",
+            icon="PANEL_CLOSE",
+        )
+    else:
+        col_physics.operator(
+            "hoyoverse.apply_hair_clothes_physics",
+            text="Apply Physics",
+            icon="FILE_REFRESH",
+        )
+    return physics_present
+
+
+def draw_lighting_control_selector(
+    layout: Any,
+    scene: Any,
+    prop_name: str,
+    *,
+    label: str = "Lighting Type:",
+) -> bool:
+    """Draw the Light Panel vs This Panel selector and return True when ``PANEL`` mode is active."""
+    col_type = layout.column(align=False)
+    col_type.label(text=label)
+    row_btn = col_type.row(align=True)
+    row_btn.prop(scene, prop_name, expand=True)
+    return getattr(scene, prop_name, "PANEL") == "PANEL"
+
+
+def draw_controls(
+    layout: Any,
+    specs: Sequence[ControlSpec],
+    *,
+    context: Any = None,
+    arm: Any = None,
+    node: Any = None,
+) -> int:
+    """Declaratively render a sequence of ``ControlSpec`` entries."""
+    drawn = 0
+    for spec in specs:
+        ctype = spec.control_type
+        if ctype == "label":
+            layout.label(text=spec.label, icon=spec.icon or "NONE")
+            drawn += 1
+        elif ctype == "operator" and isinstance(spec.target, OperatorActionRef):
+            op = layout.operator(spec.target.bl_idname, text=spec.label, icon=spec.icon or "NONE")
+            for k, v in spec.target.kwargs.items():
+                if hasattr(op, k):
+                    setattr(op, k, v)
+            drawn += 1
+        elif ctype == "prop":
+            if isinstance(spec.target, ObjectPropRef) and arm is not None:
+                layout.prop(arm, spec.target.prop_name, text=spec.label, slider=spec.slider)
+                drawn += 1
+            elif node is not None and hasattr(spec.target, "socket_names"):
+                sock = find_unlinked_socket(node, spec.target.socket_names)
+                if draw_animatable_socket(layout, sock, spec.label, slider=spec.slider):
+                    drawn += 1
+    return drawn
 
 
 def read_armature_prop_compat(
@@ -40,6 +202,7 @@ def draw_registered_extension_sections(
     game_id: str,
     *,
     hub: Optional[RegistryHub] = None,
+    include_profile_ui: bool = True,
 ) -> int:
     """Draw any extension-registered SettingsSectionSpecs (and character profile UI) for ``game_id``."""
     target_hub = hub or get_registry_hub()
@@ -55,11 +218,12 @@ def draw_registered_extension_sections(
                 box.label(text=f"Error: {exc}", icon="ERROR")
         drawn += 1
 
-    try:
-        from setup_wizard.character_custom_setups.registry import draw_character_profile_ui
-        draw_character_profile_ui(layout, context, game_type=game_id)
-    except Exception:
-        pass
+    if include_profile_ui:
+        try:
+            from setup_wizard.character_custom_setups.registry import draw_character_profile_ui
+            draw_character_profile_ui(layout, context, game_type=game_id)
+        except Exception:
+            pass
     return drawn
 
 

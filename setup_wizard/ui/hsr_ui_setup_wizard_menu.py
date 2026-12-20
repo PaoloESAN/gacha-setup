@@ -256,8 +256,9 @@ def update_hsr_stellartoon_props(self, context=None):
         })
 
     # 2. Find target GlobalProperties node group(s)
+    from setup_wizard.materials.scope import iter_scoped_materials, iter_scoped_node_groups
     target_trees = set()
-    mats_to_update = target_materials if target_materials else [m for m in bpy.data.materials if getattr(m, "use_nodes", False) and m.node_tree]
+    mats_to_update = target_materials if target_materials else [m for m in iter_scoped_materials(context) if getattr(m, "use_nodes", False) and m.node_tree]
     for mat in mats_to_update:
         if getattr(mat, "use_nodes", False) and mat.node_tree:
             for node in mat.node_tree.nodes:
@@ -266,9 +267,13 @@ def update_hsr_stellartoon_props(self, context=None):
                         target_trees.add(node.node_tree)
 
     if not target_trees:
-        for ng in bpy.data.node_groups:
+        for ng in iter_scoped_node_groups(context):
             if "globalproperties" in ng.name.lower():
                 target_trees.add(ng)
+        if not target_trees:
+            fallback_gp = bpy.data.node_groups.get("GlobalProperties")
+            if fallback_gp is not None:
+                target_trees.add(fallback_gp)
 
     # 3. Update inside each target GlobalProperties node group
     for tree in target_trees:
@@ -464,7 +469,11 @@ def update_hsr_outline_color(self, context):
         arm["hsr_outline_color_mix"] = float(self.hsr_outline_color_mix)
     color = tuple(self.hsr_outline_color) + (1.0,)
     mix_val = float(self.hsr_outline_color_mix)
-    mats_to_update = mats if mats else [m for m in bpy.data.materials if getattr(m, "use_nodes", False) and m.node_tree]
+    from setup_wizard.materials.scope import iter_scoped_materials, iter_scoped_outline_materials
+    mats_to_update = mats if mats else [
+        m for m in (iter_scoped_materials(context) + iter_scoped_outline_materials(context))
+        if getattr(m, "use_nodes", False) and m.node_tree
+    ]
     for ovr in _ensure_outline_override_nodes(mats_to_update):
         if "Override Color" in ovr.inputs:
             ovr.inputs["Override Color"].default_value = color
@@ -865,10 +874,17 @@ class HSR_PT_Rig_Character_Settings(Panel):
         layout = self.layout
         scene = context.scene
 
-        try:
-            pull_hsr_panel_values(scene, context)
-        except Exception:
-            pass
+        from setup_wizard.ui.settings_engine.bindings import (
+            draw_animate_mode_button,
+            draw_hair_clothes_physics_section,
+            schedule_deferred_panel_pull,
+        )
+        from setup_wizard.ui.character_settings_utils import has_active_character_changed
+        if has_active_character_changed(context):
+            schedule_deferred_panel_pull(
+                "hsr_panel_pull",
+                lambda: pull_hsr_panel_values(bpy.context.scene, bpy.context, force=True),
+            )
 
         arm = None
         try:
@@ -878,13 +894,7 @@ class HSR_PT_Rig_Character_Settings(Panel):
             pass
 
         # 0. Animate Mode (fast playback: lightweight materials, no outlines)
-        from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
-        is_anim = is_genshin_animate_mode(arm, context=context)
-        layout.operator(
-            "genshin.toggle_animate_mode",
-            text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
-            icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF"
-        )
+        draw_animate_mode_button(layout, context, arm)
 
         # 1. Lighting Type (Light Panel vs This Panel) & Lighting Mode / Presets
         from setup_wizard.character_rig_setup.lighting_panel_setup import armature_has_lighting_panel
@@ -934,21 +944,7 @@ class HSR_PT_Rig_Character_Settings(Panel):
         col_outlines.prop(scene, "hsr_outline_thickness", text="Outline Thickness", slider=True)
 
         # 6. Hair & Clothes Physics
-        box_physics = layout.box()
-        box_physics.label(text="Hair & Clothes Physics", icon="PHYSICS")
-        col_physics = box_physics.column(align=True)
-        try:
-            from setup_wizard.character_rig_setup.rig_ui_utils import has_hair_clothes_physics
-            physics_present = has_hair_clothes_physics(context)
-        except Exception:
-            physics_present = False
-
-        if physics_present:
-            col_physics.prop(scene, "gi_hair_physics_influence", text="Hair Physics", slider=True)
-            col_physics.prop(scene, "gi_clothes_physics_influence", text="Clothes Physics", slider=True)
-            box_physics.column(align=True).operator("hoyoverse.remove_hair_clothes_physics", text="Remove Physics", icon="PANEL_CLOSE")
-        else:
-            col_physics.operator("hoyoverse.apply_hair_clothes_physics", text="Apply Physics", icon="FILE_REFRESH")
+        draw_hair_clothes_physics_section(layout, context)
 
 
 def register_hsr_properties():

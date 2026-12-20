@@ -70,6 +70,21 @@ class GI_OT_GenshinImportMaterialData(Operator, ImportHelper, CustomOperatorProp
                 if self.game_type == 'GENSHIN_IMPACT':
                     from setup_wizard.utils.neuvillette_wings import configure_neuvillette_wings
                     configure_neuvillette_wings()
+                try:
+                    from setup_wizard.core.user_store import UserConfigStore
+                    from setup_wizard.materials.scope import finalize_character_shader_defaults
+
+                    shader_id = UserConfigStore().get_preferred_shader(self.game_type) or ""
+                    finalize_character_shader_defaults(
+                        self.game_type,
+                        shader_id,
+                        context,
+                        isolate=True,
+                        copy_unowned=False,
+                        locked_only=False,
+                    )
+                except Exception as exc:
+                    print(f"[SETUP WIZARD] Notice isolating/finalizing shader defaults ({self.game_type}): {exc}")
                 NextStepInvoker().invoke(
                     self.next_step_idx, 
                     self.invoker_type, 

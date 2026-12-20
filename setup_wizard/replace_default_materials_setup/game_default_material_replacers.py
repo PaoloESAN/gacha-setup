@@ -16,6 +16,12 @@ from setup_wizard.import_order import CHARACTER_MODEL_FOLDER_FILE_PATH, NextStep
 
 
 from setup_wizard.domain.game_types import GameType
+from setup_wizard.materials.scope import (
+    iter_scoped_material_names,
+    iter_scoped_materials,
+    iter_scoped_node_groups,
+    iter_template_materials,
+)
 from setup_wizard.domain.shader_identifier_service import GenshinImpactShaders, HonkaiStarRailShaders, ShaderIdentifierService, \
     ShaderIdentifierServiceFactory
 from setup_wizard.domain.shader_material_names import StellarToonShaderMaterialNames, V3_BonnyFestivityGenshinImpactMaterialNames, V2_FestivityGenshinImpactMaterialNames, \
@@ -283,8 +289,8 @@ def is_specific_character(character_name: str, mesh=None, material=None, *, allo
         pass
 
     if material is None and mesh is None:
-        for m in bpy.data.materials:
-            if target in m.name.lower():
+        for mname in iter_scoped_material_names():
+            if target in mname.lower():
                 return True
         for o in bpy.data.objects:
             if target in o.name.lower():
@@ -336,7 +342,7 @@ def apply_character_shader_overrides(material=None, mesh=None, char_name=None):
 
         for part, socket_overrides in parts_config.items():
             mats = [material] if material else [
-                m for m in bpy.data.materials
+                m for m in iter_scoped_materials()
                 if getattr(m, 'use_nodes', False) and m.node_tree and part in m.name.lower()
             ]
             for mat in mats:
@@ -496,7 +502,7 @@ def setup_durin_pupil_materials(mesh, new_pupil_mat, material_names=None):
                 hair_img = img
                 break
         if not hair_img:
-            for mat in bpy.data.materials:
+            for mat in iter_scoped_materials():
                 if 'hair' in mat.name.lower() and getattr(mat, 'node_tree', None):
                     for n in mat.node_tree.nodes:
                         if n.type == 'TEX_IMAGE' and n.image and 'diffuse' in n.image.name.lower():
@@ -624,7 +630,7 @@ def remove_set_depth_nodes_from_highlight_material(material=None):
     after it has been imported and assigned to its corresponding object.
     """
     mats_to_check = [material] if material else [
-        m for m in bpy.data.materials
+        m for m in iter_scoped_materials()
         if m and getattr(m, "use_nodes", False) and m.node_tree and 'highlight' in m.name.lower()
     ]
     for mat in mats_to_check:
@@ -1259,6 +1265,15 @@ class GenshinImpactDefaultMaterialReplacer(GameDefaultMaterialReplacer):
         return new_material
 
     def __transfer_diffuse_texture(self, old_material, new_material):
+        if old_material and new_material and hasattr(new_material, 'get'):
+            old_name = getattr(old_material, 'name', '')
+            if old_name:
+                if not new_material.get('_original_material_name'):
+                    new_material['_original_material_name'] = old_name
+                orig_list = list(new_material.get('_original_material_names', ()) or ())
+                if old_name not in orig_list:
+                    orig_list.append(old_name)
+                    new_material['_original_material_names'] = orig_list
         if not old_material or not old_material.use_nodes or not new_material or not new_material.use_nodes:
             return
             
@@ -1547,6 +1562,15 @@ class HonkaiStarRailDefaultMaterialReplacer(GameDefaultMaterialReplacer):
         self.shader_material_names = material_names
 
     def __transfer_diffuse_texture(self, old_material, new_material):
+        if old_material and new_material and hasattr(new_material, 'get'):
+            old_name = getattr(old_material, 'name', '')
+            if old_name:
+                if not new_material.get('_original_material_name'):
+                    new_material['_original_material_name'] = old_name
+                orig_list = list(new_material.get('_original_material_names', ()) or ())
+                if old_name not in orig_list:
+                    orig_list.append(old_name)
+                    new_material['_original_material_names'] = orig_list
         if not old_material or not old_material.use_nodes or not new_material or not new_material.use_nodes:
             return
             
@@ -1791,7 +1815,7 @@ class StellarToonDefaultMaterialReplacer(HonkaiStarRailDefaultMaterialReplacer):
             patch_all_rimlight_groups_for_blender()
         except Exception:
             pass
-        for ng in bpy.data.node_groups:
+        for ng in iter_scoped_node_groups():
             if "globalproperties" in ng.name.lower():
                 gnode = ng.nodes.get("Group")
                 if gnode and "Scale" in gnode.inputs:
@@ -2245,7 +2269,8 @@ class ZenlessZoneZeroDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                             new_mat.use_fake_user = True
                             slot.material = new_mat
 
-            weapon_mats = [m for m in bpy.data.materials if m.name.startswith("ZZZ Shader") and "weapon" in m.name.lower()]
+            _tpl_mats = iter_template_materials() or iter_scoped_materials()
+            weapon_mats = [m for m in _tpl_mats if m.name.startswith("ZZZ Shader") and "weapon" in m.name.lower()]
             main_weapon_mat = weapon_mats[0] if weapon_mats else bpy.data.materials.get("ZZZ Shader Weapon")
             for mesh in meshes:
                 m_lower = mesh.name.lower()
@@ -2265,8 +2290,9 @@ class ZenlessZoneZeroDefaultMaterialReplacer(GameDefaultMaterialReplacer):
             if highlight_template:
                 highlight_template.surface_render_method = 'BLENDED'
             # Find Kythera face and main shader template materials dynamically
+            _kythera_candidates = iter_template_materials() or iter_scoped_materials()
             face_template = None
-            for mat in bpy.data.materials:
+            for mat in _kythera_candidates:
                 if not mat.node_tree:
                     continue
                 m_low = mat.name.lower()
@@ -2278,7 +2304,7 @@ class ZenlessZoneZeroDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                     break
 
             if not face_template:
-                for mat in bpy.data.materials:
+                for mat in _kythera_candidates:
                     if not mat.node_tree or mat.name.startswith("ZZZ MAT_") or mat.name.endswith("Outlines"):
                         continue
                     if any(n.type == 'GROUP' and n.node_tree and "face" in n.node_tree.name.lower() and ("kythera" in n.node_tree.name.lower() or "kyteraz" in n.node_tree.name.lower() or "zzz" in n.node_tree.name.lower()) for n in mat.node_tree.nodes):
@@ -2286,7 +2312,7 @@ class ZenlessZoneZeroDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                         break
 
             shader_template = None
-            for mat in bpy.data.materials:
+            for mat in _kythera_candidates:
                 if not mat.node_tree:
                     continue
                 m_low = mat.name.lower()
@@ -2298,7 +2324,7 @@ class ZenlessZoneZeroDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                     break
 
             if not shader_template:
-                for mat in bpy.data.materials:
+                for mat in _kythera_candidates:
                     if not mat.node_tree or 'highlight' in mat.name.lower() or 'eye shadow' in mat.name.lower() or mat.name.startswith("ZZZ MAT_") or mat.name.endswith("Outlines"):
                         continue
                     if any(n.type == 'GROUP' and n.node_tree and "face" not in n.node_tree.name.lower() and ("kythera" in n.node_tree.name.lower() or "kyteraz" in n.node_tree.name.lower() or "zzz" in n.node_tree.name.lower()) for n in mat.node_tree.nodes):
@@ -2626,7 +2652,7 @@ def ensure_hair_white_texture(folder=None, image_files=None):
         return
 
     # 1. Process all node groups matching 异环-头发
-    for ng in bpy.data.node_groups:
+    for ng in iter_scoped_node_groups():
         ng_name_low = ng.name.lower()
         if '异环-头发' in ng.name or 'hair' in ng_name_low or '前发' in ng.name or '后发' in ng.name:
             for node in ng.nodes:
@@ -2641,8 +2667,8 @@ def ensure_hair_white_texture(folder=None, image_files=None):
                     if is_vector_input_connected or is_white_node or is_not_main_diff_mask:
                         node.image = img
 
-    # 2. Process all hair materials in bpy.data.materials
-    for mat in bpy.data.materials:
+    # 2. Process all hair materials in scoped character materials
+    for mat in iter_scoped_materials():
         if not mat.use_nodes or not mat.node_tree:
             continue
         mat_name_low = mat.name.lower()
@@ -3509,7 +3535,7 @@ class NevernessToEvernessDefaultMaterialReplacer(GameDefaultMaterialReplacer):
                 face_d_path = os.path.join(folder, face_d_img_file)
                 face_d_img = load_or_get_image(face_d_path, face_d_img_file)
                 if face_d_img:
-                    for mat in bpy.data.materials:
+                    for mat in iter_scoped_materials():
                         if mat.use_nodes and mat.node_tree and 'gaoguang' in mat.name.lower():
                             for node in mat.node_tree.nodes:
                                 if node.type == 'TEX_IMAGE':

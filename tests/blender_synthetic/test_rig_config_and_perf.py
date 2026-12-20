@@ -61,6 +61,17 @@ arm.pose.bones["torso"]["head_follow"] = 1.0
 arm.pose.bones["torso"]["neck_follow"] = 1.0
 arm.pose.bones["plate-settings"]["Toggle Shoulder Constraints"] = 1.0
 
+# Inject a dangling bone constraint (deleted 'palm.L') and a broken driver (missing 'WinkA-R-Invis')
+bad_con = arm.pose.bones["hips"].constraints.new("COPY_TRANSFORMS")
+bad_con.target = arm
+bad_con.subtarget = "palm.L"
+bad_fc = arm.driver_add('pose.bones["hips"].location', 0)
+bad_var = bad_fc.driver.variables.new()
+bad_var.name = "missing"
+bad_var.type = "SINGLE_PROP"
+bad_var.targets[0].id = arm
+bad_var.targets[0].data_path = 'pose.bones["WinkA-R-Invis"].constraints["Copy Location"].influence'
+
 # Attach fake 32-vert Rigify default WGT-* shapes to hips/chest/neck to ensure they are replaced!
 for bname in ("hips", "chest", "neck"):
     wgt_mesh = bpy.data.meshes.new(f"WGT-SynthRig_{bname}_data")
@@ -221,6 +232,10 @@ for bn in ("eyetrack", "eyetrack_L", "eyetrack_R"):
     assert of_arm.pose.bones[bn].custom_shape is None
 for bn in ("EyeTracker", "Eye.L", "Eye.R"):
     assert [c.name for c in of_data.bones[bn].collections] == ["Face"], f"{bn} must stay in Face"
+
+# 6. Verify hygiene pruned dangling constraint and invalid driver on SynthRig
+assert not any(getattr(c, "subtarget", "") == "palm.L" for c in arm.pose.bones["hips"].constraints)
+assert not (arm.animation_data and any("WinkA-R-Invis" in str(t.data_path) for fc in arm.animation_data.drivers for v in fc.driver.variables for t in v.targets))
 
 with open(RESULT_JSON_PATH, "w", encoding="utf-8") as fh:
     json.dump({"status": "PASS", "loaded_collections": [c.name for c in loaded_colls]}, fh)

@@ -14,6 +14,8 @@ from setup_wizard.domain.character_types import CharacterType
 from setup_wizard.domain.game_types import GameType
 from setup_wizard.domain.outline_material_data import OutlineMaterialGroup
 from setup_wizard.domain.shader_material_names import V3_BonnyFestivityGenshinImpactMaterialNames, V4_PrimoToonGenshinImpactMaterialNames, V1_HoYoToonGenshinImpactMaterialNames
+from setup_wizard.materials.defaults_store import set_socket_value_safe
+from setup_wizard.materials.scope import iter_scoped_materials
 from setup_wizard.utils.modifier_utils import set_modifier_property
 
 
@@ -180,16 +182,19 @@ class MaterialDataApplier(ABC):
         except Exception:
             return False
 
+    def _write_socket(self, owner_id, socket, value) -> bool:
+        return set_socket_value_safe(owner_id, socket, value, respect_locks=True)
+
     def set_toggle_lightmap_ao(self, toggle_lightmap_ao_input, value: bool) -> None:
         if toggle_lightmap_ao_input:
-            toggle_lightmap_ao_input.default_value = value
+            self._write_socket(getattr(self, 'material', None), toggle_lightmap_ao_input, value)
 
     def is_not_using_eye_stencil(self) -> bool:
-        return not [material for material in bpy.data.materials if material.name.endswith('_Mat_Pupil')]
+        return not [material for material in iter_scoped_materials() if material.name.endswith('_Mat_Pupil')]
 
     def set_use_eye_stencil(self, use_eye_stencil_input, value: bool) -> None:
         if use_eye_stencil_input:
-            use_eye_stencil_input.default_value = value
+            self._write_socket(getattr(self, 'material', None), use_eye_stencil_input, value)
 
     def __init__(self, material_data_parser, outline_material_group: OutlineMaterialGroup, outlines_node_tree_node_name):
         self.material_data_parser = material_data_parser
@@ -594,7 +599,7 @@ class MaterialDataApplier(ABC):
         if center_color is None and edge_color is None:
             return
 
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials():
             if not mat.name.lower().endswith('highlight') or not mat.use_nodes or not mat.node_tree:
                 continue
             for node in mat.node_tree.nodes:
@@ -1612,14 +1617,14 @@ class V1_HoYoToonMaterialDataApplier(V3_MaterialDataApplier):
 
     def set_toggle_normal_map(self, toggle_normal_map_input, value: bool) -> None:
         if toggle_normal_map_input:
-            toggle_normal_map_input.default_value = value
+            self._write_socket(getattr(self, 'material', None), toggle_normal_map_input, value)
 
     def is_not_using_eye_stencil(self) -> bool:
-        return not [material for material in bpy.data.materials if material.name.endswith('_Mat_Pupil')]
+        return not [material for material in iter_scoped_materials() if material.name.endswith('_Mat_Pupil')]
 
     def set_use_eye_stencil(self, use_eye_stencil_input, value: bool) -> None:
         if use_eye_stencil_input:
-            use_eye_stencil_input.default_value = value
+            self._write_socket(getattr(self, 'material', None), use_eye_stencil_input, value)
 
     def is_old_stocking_shading(self, material_data_key, material_data_value) -> bool:
         TOGGLE_STOCKING_MATERIAL_DATA_KEY = '_UseCharacterStockings'

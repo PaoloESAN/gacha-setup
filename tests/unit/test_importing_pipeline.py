@@ -115,3 +115,23 @@ def test_unified_importer_populates_context_and_fires_hooks(tmp_path):
     assert ctx.armature["gacha_game"] == "MOCK_GAME"
     assert ctx.meshes == [mesh]
     assert events == [("import", "hero.glb"), ("game", "Hero"), ("profile", "Hero")]
+
+
+@pytest.mark.unit
+def test_builtin_format_handlers_registered_and_extensible(tmp_path):
+    from setup_wizard.importing.handlers import register_builtin_format_handlers
+
+    reg = FormatHandlerRegistry()
+    register_builtin_format_handlers(reg)
+    for fid in ("uemodel", "fbx", "pmx", "modular_fbx"):
+        h = reg.get(fid)
+        assert h is not None
+        assert h.builtin is True
+
+    reg.register(FormatHandler("glb", (".glb",), priority=30), extension_id="gltf_ext")
+    (tmp_path / "hero.fbx").write_bytes(b"fbx")
+    (tmp_path / "hero.glb").write_bytes(b"glb")
+    handler, path = reg.resolve(tmp_path, selected_file=tmp_path / "hero.glb")
+    assert handler.format_id == "glb"
+    assert handler.builtin is False
+    assert path.name == "hero.glb"

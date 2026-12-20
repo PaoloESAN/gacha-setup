@@ -227,3 +227,90 @@ def test_general_prefs_roundtrip_and_utilities_registry(tmp_path):
 
     sw_api.unregister_extension("my_ext", hub=hub)
     assert "my_ext_util" not in hub.utilities
+
+
+@pytest.mark.unit
+def test_settings_engine_shared_blocks_and_deferred_pull(monkeypatch):
+    import sys
+    import types
+    from types import SimpleNamespace
+    from setup_wizard.ui.settings_engine import bindings
+    from setup_wizard.ui.settings_engine.schema import (
+        ControlSpec,
+        ObjectPropRef,
+        OperatorActionRef,
+    )
+
+    class _RecLayout:
+        def __init__(self):
+            self.ops = []
+            self.props = []
+            self.labels = []
+
+        def box(self):
+            return self
+
+        def column(self, align=False):
+            return self
+
+        def row(self, align=False):
+            return self
+
+        def label(self, text="", icon="NONE"):
+            self.labels.append((text, icon))
+
+        def operator(self, bl_idname, text="", icon="NONE"):
+            op = SimpleNamespace(bl_idname=bl_idname, text=text, icon=icon, amount=None)
+            self.ops.append(op)
+            return op
+
+        def prop(self, obj, prop_name, text="", slider=False, expand=False):
+            self.props.append((prop_name, text, slider))
+
+    layout = _RecLayout()
+    ctx = SimpleNamespace(scene=SimpleNamespace(gi_hair_physics_influence=0.5, gi_clothes_physics_influence=0.5, light_mode="PANEL"))
+    arm = SimpleNamespace(name="HeroRig")
+
+    assert bindings.draw_animate_mode_button(layout, ctx, arm, is_active=False) is False
+    assert bindings.draw_animate_mode_button(layout, ctx, arm, operator_id="wuthering_waves.toggle_animate_mode", is_active=True) is True
+    assert layout.ops[0].bl_idname == "genshin.toggle_animate_mode"
+    assert layout.ops[0].text == "Enable Animate Mode"
+    assert layout.ops[1].bl_idname == "wuthering_waves.toggle_animate_mode"
+    assert layout.ops[1].text == "Disable Animate Mode"
+
+    assert bindings.draw_lighting_control_selector(layout, ctx.scene, "light_mode") is True
+
+    fake_rig_ui = types.ModuleType("setup_wizard.character_rig_setup.rig_ui_utils")
+    fake_rig_ui.has_hair_clothes_physics = lambda _c: True
+    monkeypatch.setitem(sys.modules, "setup_wizard.character_rig_setup.rig_ui_utils", fake_rig_ui)
+    assert bindings.draw_hair_clothes_physics_section(layout, ctx) is True
+    assert any(p[0] == "gi_hair_physics_influence" for p in layout.props)
+    assert any(o.bl_idname == "hoyoverse.remove_hair_clothes_physics" for o in layout.ops)
+
+    drawn = bindings.draw_controls(
+        layout,
+        [
+            ControlSpec("lbl", "Header", None, control_type="label", icon="INFO"),
+            ControlSpec("op", "Run", OperatorActionRef("ext.run", {"amount": 3}), control_type="operator"),
+            ControlSpec("pr", "Val", ObjectPropRef("custom_val"), control_type="prop", slider=True),
+        ],
+        context=ctx,
+        arm=arm,
+    )
+    assert drawn == 3
+    assert layout.ops[-1].amount == 3
+
+    # Deferred pull deduplication
+    registered = []
+    fake_bpy = types.ModuleType("bpy")
+    fake_bpy.app = SimpleNamespace(timers=SimpleNamespace(register=lambda fn, first_interval=0.0: registered.append(fn)))
+    fake_bpy.context = SimpleNamespace(window_manager=SimpleNamespace(windows=[]))
+    monkeypatch.setitem(sys.modules, "bpy", fake_bpy)
+    bindings._PENDING_DEFERRED_PULLS.clear()
+    bindings._DEFERRED_PULL_TIMER_ACTIVE = False
+    calls = []
+    assert bindings.schedule_deferred_panel_pull("k1", lambda: calls.append("a")) is True
+    assert bindings.schedule_deferred_panel_pull("k1", lambda: calls.append("b")) is False
+    assert len(registered) == 1
+    registered[0]()
+    assert calls == ["a"]

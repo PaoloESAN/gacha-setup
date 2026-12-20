@@ -211,3 +211,193 @@ def test_five_layer_defaults_precedence_and_lock_protection(tmp_path):
     # Unlocked write must be rejected
     assert set_socket_value_safe(fake_id, sock, 0.99, respect_locks=True) is False
     assert sock.default_value == pytest.approx(0.12)
+
+
+@pytest.mark.unit
+def test_scope_resolution_and_copy_unowned_isolation():
+    from types import SimpleNamespace
+    from setup_wizard.materials.isolation import OWNER_ARMATURE_PROP, isolate_character_shader_resources
+    from setup_wizard.materials.scope import (
+        apply_extension_material_rules,
+        apply_extension_texture_resolvers,
+        resolve_active_character_scope,
+    )
+
+    class _MockTree(dict):
+        def __init__(self, name, nodes=()):
+            super().__init__()
+            self.name = name
+            self.nodes = list(nodes)
+
+        def copy(self):
+            return _MockTree(f"{self.name}.001", list(self.nodes))
+
+    shared_ng = _MockTree("Global Material Properties")
+    mat_a = SimpleNamespace(name="CharA_Mat", use_nodes=True, node_tree=SimpleNamespace(nodes=[SimpleNamespace(type="GROUP", node_tree=shared_ng)]))
+    mat_b = SimpleNamespace(name="CharB_Mat", use_nodes=True, node_tree=SimpleNamespace(nodes=[SimpleNamespace(type="GROUP", node_tree=shared_ng)]))
+
+    arm_a = SimpleNamespace(name="CharARig", type="ARMATURE", parent=None, modifiers=[])
+    arm_b = SimpleNamespace(name="CharBRig", type="ARMATURE", parent=None, modifiers=[])
+    mesh_a = SimpleNamespace(name="CharA_Body", type="MESH", parent=arm_a, modifiers=[], material_slots=[SimpleNamespace(material=mat_a)])
+    mesh_b = SimpleNamespace(name="CharB_Body", type="MESH", parent=arm_b, modifiers=[], material_slots=[SimpleNamespace(material=mat_b)])
+    helper = SimpleNamespace(name="WGT-root", type="MESH", parent=None, modifiers=[], material_slots=[])
+
+    ctx = SimpleNamespace(
+        active_object=arm_a,
+        selected_objects=[arm_a],
+        scene=SimpleNamespace(objects=[arm_a, mesh_a, arm_b, mesh_b, helper]),
+    )
+    scope_a = resolve_active_character_scope(ctx)
+    assert scope_a.armature is arm_a
+    assert scope_a.meshes == [mesh_a]
+    assert scope_a.materials == [mat_a]
+    assert scope_a.node_groups == [shared_ng]
+
+    # copy_unowned=False stamps CharA in place and clones for CharB
+    iso_a = isolate_character_shader_resources(arm_a, [mesh_a], copy_unowned=False)
+    assert iso_a == [shared_ng]
+    assert shared_ng[OWNER_ARMATURE_PROP] == "CharARig"
+    assert mat_a.node_tree.nodes[0].node_tree is shared_ng
+
+    iso_b = isolate_character_shader_resources(arm_b, [mesh_b], copy_unowned=False)
+    assert len(iso_b) == 1
+    assert mat_b.node_tree.nodes[0].node_tree is not shared_ng
+    assert mat_b.node_tree.nodes[0].node_tree[OWNER_ARMATURE_PROP] == "CharBRig"
+
+    # Empty hub short-circuits cleanly without touching Blender
+    empty_hub = RegistryHub()
+    assert apply_extension_material_rules("GENSHIN_IMPACT", "", scope_a, hub=empty_hub) == 0
+    assert apply_extension_texture_resolvers("GENSHIN_IMPACT", "", scope_a, character_dir="", hub=empty_hub) == 0
+
+
+@pytest.mark.unit
+def test_scoped_material_names_and_template_registry():
+    from types import SimpleNamespace
+    from setup_wizard.materials.scope import (
+        _RECORDED_TEMPLATE_MATERIAL_NAMES,
+        iter_scoped_material_names,
+        record_template_materials,
+    )
+
+    class _StampedMat:
+        def __init__(self, name, orig="", origs=()):
+            self.name = name
+            self._meta = {"_original_material_name": orig, "_original_material_names": list(origs)}
+
+        def get(self, key, default=None):
+            return self._meta.get(key, default)
+
+    mat = _StampedMat("HoYoverse - Genshin Body", orig="Beyd_Avatar_Body", origs=["Beyd_Avatar_Body", "NPC_Body"])
+    arm = SimpleNamespace(name="CharRig", type="ARMATURE", parent=None, modifiers=[])
+    mesh = SimpleNamespace(name="Body", type="MESH", parent=arm, modifiers=[], material_slots=[SimpleNamespace(material=mat)])
+    ctx = SimpleNamespace(active_object=arm, selected_objects=[arm], scene=SimpleNamespace(objects=[arm, mesh]))
+
+    names = iter_scoped_material_names(ctx)
+    assert "HoYoverse - Genshin Body" in names
+    assert "Beyd_Avatar_Body" in names
+    assert "NPC_Body" in names
+
+    saved = list(_RECORDED_TEMPLATE_MATERIAL_NAMES)
+    try:
+        record_template_materials(["Kythera Test Mat", "Kythera Test Mat", "ZZZ Test Mat"])
+        assert "Kythera Test Mat" in _RECORDED_TEMPLATE_MATERIAL_NAMES
+        assert _RECORDED_TEMPLATE_MATERIAL_NAMES.count("Kythera Test Mat") == 1
+        assert "ZZZ Test Mat" in _RECORDED_TEMPLATE_MATERIAL_NAMES
+    finally:
+        _RECORDED_TEMPLATE_MATERIAL_NAMES[:] = saved
+
+
+@pytest.mark.unit
+def test_configure_outline_modifier_respects_locks_and_counts_updates(monkeypatch):
+    import sys
+    import types
+    from setup_wizard.materials.defaults_store import mark_socket_locked
+    from setup_wizard.materials.outlines_gn import (
+        configure_outline_modifier,
+        set_outline_modifier_property_safe,
+    )
+
+    written = {}
+    fake_mod_utils = types.ModuleType("setup_wizard.utils.modifier_utils")
+    fake_mod_utils.has_modifier_property = lambda mod, key: key in mod.sockets
+    fake_mod_utils.set_modifier_property = lambda mod, key, val: written.__setitem__(key, val)
+    monkeypatch.setitem(sys.modules, "setup_wizard.utils.modifier_utils", fake_mod_utils)
+
+    class _FakeID(dict):
+        def __init__(self, sockets=()):
+            super().__init__()
+            self.sockets = set(sockets)
+            self.type = "NODES"
+            self.node_group = None
+
+    mesh = _FakeID()
+    ng = _FakeID()
+    mod = _FakeID(sockets=("Outline Thickness", "Toggle Screen Space Scaling", "Outline 1 Material", "NS Outline Thickness"))
+    mod.node_group = ng
+    mark_socket_locked(mesh, "Toggle Screen Space Scaling")
+
+    mat_ol = object()
+    count = configure_outline_modifier(
+        mesh,
+        mod,
+        thickness=0.33,
+        toggles={"Toggle Screen Space Scaling": True},
+        material_bindings={"Outline 1 Material": mat_ol},
+        extra_properties={"NS Outline Thickness": 4.0},
+    )
+    assert count == 3
+    assert written["Outline Thickness"] == pytest.approx(0.33)
+    assert "Toggle Screen Space Scaling" not in written
+    assert written["Outline 1 Material"] is mat_ol
+    assert written["NS Outline Thickness"] == pytest.approx(4.0)
+
+    assert set_outline_modifier_property_safe(mesh, mod, "Toggle Screen Space Scaling", False) is False
+    assert set_outline_modifier_property_safe(mesh, mod, "Outline Thickness", 0.5) is True
+    assert written["Outline Thickness"] == pytest.approx(0.5)
+
+
+@pytest.mark.unit
+def test_scoped_outline_materials_and_template_node_groups():
+    from types import SimpleNamespace
+    from setup_wizard.materials.scope import (
+        _RECORDED_TEMPLATE_NODE_GROUP_NAMES,
+        iter_scoped_outline_materials,
+        record_template_node_groups,
+        resolve_active_character_scope,
+    )
+
+    body_mat = SimpleNamespace(name="Hero_Body", use_nodes=False, node_tree=None)
+    ol_mat = SimpleNamespace(name="Hero_Body Outlines", use_nodes=False, node_tree=None)
+    gn_tree = SimpleNamespace(name="Hero Outlines GN")
+
+    class _FakeMod(dict):
+        def __init__(self, **kw):
+            super().__init__(**kw)
+            self.type = "NODES"
+            self.node_group = gn_tree
+            self.properties = None
+
+    mod = _FakeMod(Input_5=ol_mat)
+    arm = SimpleNamespace(name="HeroRig", type="ARMATURE", parent=None, modifiers=[])
+    mesh = SimpleNamespace(
+        name="Hero_Body",
+        type="MESH",
+        parent=arm,
+        modifiers=[mod],
+        material_slots=[SimpleNamespace(material=body_mat)],
+    )
+    ctx = SimpleNamespace(active_object=arm, selected_objects=[arm], scene=SimpleNamespace(objects=[arm, mesh]))
+
+    scope = resolve_active_character_scope(ctx)
+    assert gn_tree in scope.node_groups
+
+    outlines = iter_scoped_outline_materials(ctx, include_templates=False)
+    assert outlines == [ol_mat]
+
+    saved = list(_RECORDED_TEMPLATE_NODE_GROUP_NAMES)
+    try:
+        record_template_node_groups(["Kythera's ZZZ Face Vectors", "Kythera's ZZZ Face Vectors", "WW - Outlines"])
+        assert _RECORDED_TEMPLATE_NODE_GROUP_NAMES.count("Kythera's ZZZ Face Vectors") == 1
+        assert "WW - Outlines" in _RECORDED_TEMPLATE_NODE_GROUP_NAMES
+    finally:
+        _RECORDED_TEMPLATE_NODE_GROUP_NAMES[:] = saved

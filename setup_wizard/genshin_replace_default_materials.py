@@ -38,6 +38,32 @@ class GI_OT_GenshinReplaceDefaultMaterials(Operator, CustomOperatorProperties):
         default_material_replacer_service = DefaultMaterialReplacerService(game_default_material_replacer)
         default_material_replacer_service.replace_default_materials()
 
+        # Apply extension MaterialRule swaps and 5-layer shader defaults strictly to active character
+        try:
+            from setup_wizard.core.user_store import UserConfigStore
+            from setup_wizard.import_order import get_active_character_directory
+            from setup_wizard.materials.scope import (
+                apply_extension_material_rules,
+                finalize_character_shader_defaults,
+                resolve_active_character_scope,
+            )
+
+            shader_id = UserConfigStore().get_preferred_shader(self.game_type) or ""
+            char_dir = getattr(self, "import_path", "") or get_active_character_directory() or ""
+            scope = resolve_active_character_scope(context)
+            apply_extension_material_rules(self.game_type, shader_id, scope, character_dir=char_dir)
+            finalize_character_shader_defaults(
+                self.game_type,
+                shader_id,
+                context,
+                armature=scope.armature,
+                meshes=scope.meshes,
+                isolate=False,
+                locked_only=False,
+            )
+        except Exception as exc:
+            print(f"[SETUP WIZARD] Notice applying extension material rules/defaults ({self.game_type}): {exc}")
+
         NextStepInvoker().invoke(
             self.next_step_idx, 
             self.invoker_type, 

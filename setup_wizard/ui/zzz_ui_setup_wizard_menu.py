@@ -115,8 +115,30 @@ ZZZ_LIGHT_PRESETS = {
 _is_updating_zzz_props = False
 
 
+def _detect_zzz_shader_groups(context=None, arm=None):
+    """Return ``(has_legacy, has_kythera)`` without global ``bpy.data.node_groups`` sweeps."""
+    from setup_wizard.materials.scope import iter_scoped_node_groups, iter_template_node_groups
+
+    groups = list(iter_scoped_node_groups(context, armature=arm))
+    seen = {id(g) for g in groups}
+    for ng in iter_template_node_groups():
+        if id(ng) not in seen:
+            groups.append(ng)
+            seen.add(id(ng))
+    if not groups:
+        fallback = bpy.data.node_groups.get("Global Material Properties")
+        if fallback is not None:
+            groups.append(fallback)
+    has_legacy = any("global material properties" in ng.name.lower() for ng in groups)
+    has_kythera = any(
+        "kythera" in ng.name.lower() or "face shader" in ng.name.lower() for ng in groups
+    )
+    return has_legacy, has_kythera
+
+
 def _is_zzz_legacy_active(context=None):
     """Return True if the active ZZZ character uses the Legacy shader rather than Kythera."""
+    arm = None
     try:
         from setup_wizard.ui.character_settings_utils import resolve_settings_armature
         arm = resolve_settings_armature(context)
@@ -128,8 +150,7 @@ def _is_zzz_legacy_active(context=None):
                 return False
     except Exception:
         pass
-    has_legacy = any("global material properties" in ng.name.lower() for ng in bpy.data.node_groups)
-    has_kythera = any("kythera" in ng.name.lower() or "face shader" in ng.name.lower() for ng in bpy.data.node_groups)
+    has_legacy, has_kythera = _detect_zzz_shader_groups(context, arm=arm)
     if has_legacy and not has_kythera:
         return True
     scene = bpy.context.scene if context is None else getattr(context, "scene", bpy.context.scene)
@@ -265,9 +286,10 @@ def update_zzz_kythera_props(self, context=None):
     except Exception:
         target_materials = []
 
-    # 2. Update in node groups definitions ONLY if no character is selected
+    # 2. Update in scoped/template node groups definitions ONLY if no character is selected
     if not target_materials:
-        for ng in bpy.data.node_groups:
+        from setup_wizard.materials.scope import iter_scoped_node_groups, iter_template_node_groups
+        for ng in (iter_scoped_node_groups(context) or iter_template_node_groups()):
             ng_low = ng.name.lower()
             if "kythera" in ng_low or "rim light" in ng_low or "lit/shadow" in ng_low or "face shader" in ng_low:
                 if hasattr(ng, "interface"):
@@ -545,7 +567,8 @@ def update_zzz_lighting_control_type(self, context=None):
                 _is_updating_zzz_props = False
 
         update_zzz_kythera_props(self, context)
-        if any("global material properties" in ng.name.lower() for ng in bpy.data.node_groups):
+        has_legacy, _ = _detect_zzz_shader_groups(context)
+        if has_legacy:
             update_zzz_legacy_rim_props(self, context)
 
 
@@ -849,10 +872,17 @@ class ZZZ_PT_Rig_Character_Settings(Panel):
         layout = self.layout
         scene = context.scene
 
-        try:
-            pull_zzz_panel_values(scene, context)
-        except Exception:
-            pass
+        from setup_wizard.ui.settings_engine.bindings import (
+            draw_animate_mode_button,
+            draw_hair_clothes_physics_section,
+            schedule_deferred_panel_pull,
+        )
+        from setup_wizard.ui.character_settings_utils import has_active_character_changed
+        if has_active_character_changed(context):
+            schedule_deferred_panel_pull(
+                "zzz_panel_pull",
+                lambda: pull_zzz_panel_values(bpy.context.scene, bpy.context, force=True),
+            )
 
         arm = None
         try:
@@ -862,13 +892,7 @@ class ZZZ_PT_Rig_Character_Settings(Panel):
             pass
 
         # 0. Animate Mode (fast playback: lightweight materials, no outlines)
-        from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
-        is_anim = is_genshin_animate_mode(arm, context=context)
-        layout.operator(
-            "genshin.toggle_animate_mode",
-            text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
-            icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF"
-        )
+        draw_animate_mode_button(layout, context, arm)
 
         from setup_wizard.character_rig_setup.lighting_panel_setup import (
             armature_has_lighting_panel,
@@ -878,8 +902,7 @@ class ZZZ_PT_Rig_Character_Settings(Panel):
         arm_shader_type = (arm.get("zzz_shader_type") or (arm.data.get("zzz_shader_type") if arm.data else None)) if arm else None
         if not arm_shader_type:
             arm_shader_type = getattr(scene, "zzz_shader_type", "LEGACY")
-        has_legacy = any("global material properties" in ng.name.lower() for ng in bpy.data.node_groups)
-        has_kythera = any("kythera" in ng.name.lower() for ng in bpy.data.node_groups) or any("face shader" in ng.name.lower() for ng in bpy.data.node_groups)
+        has_legacy, has_kythera = _detect_zzz_shader_groups(context, arm=arm)
         is_legacy = (arm_shader_type == "LEGACY") or (bpy.app.version < (5, 2, 0) and not has_kythera) or (has_legacy and not has_kythera)
 
         if has_lp:
@@ -906,21 +929,7 @@ class ZZZ_PT_Rig_Character_Settings(Panel):
                 _draw_zzz_legacy_rim_light(layout, scene)
 
         # Hair & Clothes Physics
-        box_physics = layout.box()
-        box_physics.label(text="Hair & Clothes Physics", icon="PHYSICS")
-        col_physics = box_physics.column(align=True)
-        try:
-            from setup_wizard.character_rig_setup.rig_ui_utils import has_hair_clothes_physics
-            physics_present = has_hair_clothes_physics(context)
-        except Exception:
-            physics_present = False
-
-        if physics_present:
-            col_physics.prop(scene, "gi_hair_physics_influence", text="Hair Physics", slider=True)
-            col_physics.prop(scene, "gi_clothes_physics_influence", text="Clothes Physics", slider=True)
-            box_physics.column(align=True).operator("hoyoverse.remove_hair_clothes_physics", text="Remove Physics", icon="PANEL_CLOSE")
-        else:
-            col_physics.operator("hoyoverse.apply_hair_clothes_physics", text="Apply Physics", icon="FILE_REFRESH")
+        draw_hair_clothes_physics_section(layout, context)
 
 
 

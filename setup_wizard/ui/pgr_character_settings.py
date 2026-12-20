@@ -210,13 +210,11 @@ class PGR_PT_CharacterSettings(Panel):
         layout = self.layout
 
         # 0. Animate Mode (fast playback: lightweight materials, no outlines)
-        from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
-        is_anim = is_genshin_animate_mode(arm, context=context)
-        layout.operator(
-            "genshin.toggle_animate_mode",
-            text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
-            icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF"
+        from setup_wizard.ui.settings_engine.bindings import (
+            draw_animate_mode_button,
+            draw_hair_clothes_physics_section,
         )
+        draw_animate_mode_button(layout, context, arm)
 
         if nodes and any(n.node_tree.get('_pgr_settings_owner') != arm.name
                          or not n.node_tree.get('_pgr_rim_scale_default_v1') for n in nodes):
@@ -257,5 +255,4 @@ class PGR_PT_CharacterSettings(Panel):
         else:
             layout.label(text='Set up PGR materials first', icon='INFO')
         # Reuse the same physics controls as WuWa and HI3.
-        from setup_wizard.ui.hi3_character_settings import _draw_physics
-        _draw_physics(layout, context)
+        draw_hair_clothes_physics_section(layout, context)

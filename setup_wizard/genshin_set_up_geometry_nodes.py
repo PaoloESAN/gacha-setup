@@ -27,6 +27,19 @@ class GI_OT_SetUpGeometryNodes(Operator, CustomOperatorProperties):
             geometry_nodes_service = GameGeometryNodesSetupService(game_geometry_nodes_setup)
             geometry_nodes_service.setup_geometry_nodes()
 
+            try:
+                from setup_wizard.materials.scope import finalize_character_shader_defaults
+                finalize_character_shader_defaults(
+                    self.game_type,
+                    "",
+                    context,
+                    armature=target if target and target.type == 'ARMATURE' else None,
+                    meshes=[target] if target and target.type == 'MESH' else None,
+                    locked_only=True,
+                )
+            except Exception as ex_defaults:
+                print(f"[GEOMETRY NODES] Locked defaults notice: {ex_defaults}")
+
             from setup_wizard.utils.unrigged_light_direction import setup_unrigged_light_direction
             setup_unrigged_light_direction(context, self.game_type, target_object=target)
 

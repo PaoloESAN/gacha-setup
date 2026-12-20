@@ -424,13 +424,18 @@ class ZenlessZoneZeroMaterialImporterFacade(GameMaterialImporter):
                 with bpy.data.libraries.load(target_blend_file, link=False) as (data_from, data_to):
                     data_to.materials = [m for m in data_from.materials if m not in bpy.data.materials]
                     data_to.node_groups = [ng for ng in data_from.node_groups if ng not in bpy.data.node_groups]
+                from setup_wizard.materials.scope import record_template_materials, record_template_node_groups
+                record_template_materials(data_from.materials)
+                record_template_node_groups(data_from.node_groups)
 
                 for mat in data_to.materials:
                     if mat:
                         mat.use_fake_user = True
+                record_template_materials([m.name for m in data_to.materials if m])
                 for ng in data_to.node_groups:
                     if ng:
                         ng.use_fake_user = True
+                record_template_node_groups([ng.name for ng in data_to.node_groups if ng])
                 self.blender_operator.report({'INFO'}, f"Imported Kythera ZZZ Shader Materials from `{target_blend_file}`")
             except Exception as ex:
                 print(f"[ZZZ Material Importer Notice] libraries.load fallback: {ex}")
@@ -462,6 +467,8 @@ class ZenlessZoneZeroMaterialImporterFacade(GameMaterialImporter):
                 for mat in data_to.materials:
                     if mat:
                         mat.use_fake_user = True
+                from setup_wizard.materials.scope import record_template_materials
+                record_template_materials([m.name for m in data_to.materials if m])
             except Exception as ex:
                 print(f"[ZZZ Outline Material Import Notice]: {ex}")
 
@@ -926,12 +933,15 @@ class ArknightsEndfieldMaterialImporterFacade(GameMaterialImporter):
                 data_to.node_groups = [ng for ng in data_from.node_groups if ng not in bpy.data.node_groups]
                 data_to.objects = [o for o in data_from.objects if o in [x['name'] for x in self.AKE_CONTROL_OBJECTS] and o not in bpy.data.objects]
 
+            from setup_wizard.materials.scope import record_template_materials, record_template_node_groups
             for m in data_to.materials:
                 if m:
                     m.use_fake_user = True
             for ng in data_to.node_groups:
                 if ng:
                     ng.use_fake_user = True
+            record_template_materials([m.name for m in data_to.materials if m])
+            record_template_node_groups([ng.name for ng in data_to.node_groups if ng])
 
             dots_mat = bpy.data.materials.get('Dots Stroke')
             if dots_mat:
@@ -1185,8 +1195,11 @@ class SilverPalaceMaterialImporterFacade(GameMaterialImporter):
             data_to.materials = [m for m in data_from.materials if m in mat_names and m not in bpy.data.materials]
             data_to.node_groups = [ng for ng in data_from.node_groups if ng not in bpy.data.node_groups]
 
-        for m in bpy.data.materials:
-            if m.name in mat_names:
+        from setup_wizard.materials.scope import record_template_materials, record_template_node_groups
+        record_template_materials(mat_names)
+        record_template_node_groups([ng.name for ng in data_to.node_groups if ng])
+        for m in data_to.materials:
+            if m:
                 m.use_fake_user = True
 
         cache_enabled = self.context.window_manager.cache_enabled

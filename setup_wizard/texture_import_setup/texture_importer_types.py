@@ -20,6 +20,12 @@ from setup_wizard.texture_import_setup.original_texture_locator_utils import Ori
 from setup_wizard.utils.texture_utils import fix_missing_textures, load_or_get_image
 from setup_wizard.utils.shader_output_utils import surface_shader_output
 from setup_wizard.texture_import_setup.genshin_texture_binding import find_genshin_texture_nodes, texture_role
+from setup_wizard.materials.scope import (
+    iter_scoped_material_names,
+    iter_scoped_materials,
+    iter_scoped_node_groups,
+    iter_template_materials,
+)
 
 
 def get_or_create_white_texture(name="White_Shadow_Ramp"):
@@ -108,7 +114,7 @@ def is_vodyanitsa_character(directory=None, files=None):
     except Exception:
         pass
     try:
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials():
             try:
                 if 'vodyanitsa' in mat.name.lower():
                     return True
@@ -772,7 +778,7 @@ class GenshinTextureImporter:
             return 'shadow' in n_id or 'ramp' in n_id
 
         # 1. Target node groups (e.g. "Body Shadow Ramp", "Hair Shadow Ramp", "Shader Textures")
-        for ng in bpy.data.node_groups:
+        for ng in iter_scoped_node_groups():
             if not hasattr(ng, 'nodes'):
                 continue
             ng_low = ng.name.lower()
@@ -803,7 +809,7 @@ class GenshinTextureImporter:
                                     n.image = img
 
         # 2. Target materials
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials():
             if not getattr(mat, 'use_nodes', False) or not mat.node_tree:
                 continue
             m_low = mat.name.lower()
@@ -899,7 +905,7 @@ class GenshinTextureImporter:
             pass
 
         # 3. Direct node in Face material or any other material
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials():
             if 'face' in mat.name.lower() and mat.use_nodes and mat.node_tree:
                 for node in mat.node_tree.nodes:
                     if node.name == 'Face_Lightmap' or (node.type == 'TEX_IMAGE' and 'face_lightmap' in node.name.lower()):
@@ -1091,9 +1097,9 @@ class GenshinTextureImporter:
         return night_soul_outlines_material
 
     def setup_dress_textures(self, texture_name, texture_img, character_type: TextureImporterType):
-        shader_dress_materials = [material for material in bpy.data.materials if
+        shader_dress_materials = [material for material in iter_scoped_materials() if
                                   ('Genshin Dress' in material.name or 'Dress' in material.name) and 'Outlines' not in material.name and not material.name.endswith('_Mat')]
-        shader_cloak_materials = [material for material in bpy.data.materials
+        shader_cloak_materials = [material for material in iter_scoped_materials()
                                   if 'Genshin Arm' in material.name or 'Genshin Cloak' in material.name]
 
         tex_name_lower = texture_name.lower()
@@ -1105,7 +1111,7 @@ class GenshinTextureImporter:
             target_node_names = [texture_name, 'Main_Diffuse', 'Diffuse (sRGB) (Channel Packed)', 'Diffuse UV1 (sRGB) (Channel Packed)']
 
         if shader_cloak_materials:
-            matching_orig = [material for material in bpy.data.materials if material.name.endswith(shader_cloak_materials[0].name.split(' ')[-1])]
+            matching_orig = [material for material in iter_scoped_materials() if material.name.endswith(shader_cloak_materials[0].name.split(' ')[-1])]
             if matching_orig:
                 original_cloak_material = matching_orig[0]
                 actual_cloak_material = get_actual_material_name_for_dress(original_cloak_material.name, character_type.name)
@@ -1370,19 +1376,19 @@ class GenshinTextureImporter:
                 target_mat = bpy.data.materials.get(f'{self.material_names.MATERIAL_PREFIX}StarCloak') or \
                              bpy.data.materials.get(f'{self.material_names.MATERIAL_PREFIX}Cloak') or \
                              bpy.data.materials.get(f'{self.material_names.MATERIAL_PREFIX}VFX') or \
-                             next((m for m in bpy.data.materials if 'starcloak' in m.name.lower() or 'cloak' in m.name.lower() or 'vfx' in m.name.lower()), None)
+                             next((m for m in iter_scoped_materials() if 'starcloak' in m.name.lower() or 'cloak' in m.name.lower() or 'vfx' in m.name.lower()), None)
             elif hasattr(self, 'material_names') and hasattr(self.material_names, 'MATERIAL_PREFIX'):
                 target_mat = bpy.data.materials.get(f'{self.material_names.MATERIAL_PREFIX}{mat_part}')
 
             if not target_mat:
                 # Prefer shader materials over original FBX materials (ex. Mavuika Leather).
-                for mat in bpy.data.materials:
+                for mat in iter_scoped_materials():
                     if mat.use_nodes and 'outlines' not in mat.name.lower() and 'outline' not in mat.name.lower():
                         if is_mat_part_match(mat.name, mat_part) and self._is_genshin_shader_material(mat):
                             target_mat = mat
                             break
                 if not target_mat:
-                    for mat in bpy.data.materials:
+                    for mat in iter_scoped_materials():
                         if mat.use_nodes and 'outlines' not in mat.name.lower() and 'outline' not in mat.name.lower():
                             if is_mat_part_match(mat.name, mat_part):
                                 target_mat = mat
@@ -1393,7 +1399,7 @@ class GenshinTextureImporter:
                              bpy.data.materials.get('HoYoverse - Genshin New Pupil') or \
                              bpy.data.materials.get('miHoYo - Genshin New Pupil') or \
                              bpy.data.materials.get(getattr(self.material_names, 'PUPIL', f'{self.material_names.MATERIAL_PREFIX}Pupil')) or \
-                             next((m for m in bpy.data.materials if 'pupil' in m.name.lower() and 'outlines' not in m.name.lower()), None)
+                             next((m for m in iter_scoped_materials() if 'pupil' in m.name.lower() and 'outlines' not in m.name.lower()), None)
 
             if not target_mat and mat_part.lower() == 'brow':
                 target_mat = bpy.data.materials.get(f'{self.material_names.MATERIAL_PREFIX}Brow') or \
@@ -1405,13 +1411,13 @@ class GenshinTextureImporter:
                              bpy.data.materials.get(f'{self.material_names.MATERIAL_PREFIX}VFX')
 
             if not target_mat:
-                for mat in bpy.data.materials:
+                for mat in iter_scoped_materials():
                     if mat.use_nodes and 'outlines' not in mat.name.lower() and 'outline' not in mat.name.lower():
                         if raw_name.lower() in mat.name.lower() and self._is_genshin_shader_material(mat):
                             target_mat = mat
                             break
                 if not target_mat:
-                    for mat in bpy.data.materials:
+                    for mat in iter_scoped_materials():
                         if mat.use_nodes and 'outlines' not in mat.name.lower() and 'outline' not in mat.name.lower():
                             if raw_name.lower() in mat.name.lower():
                                 target_mat = mat
@@ -1675,7 +1681,7 @@ class GenshinTextureImporter:
                 target_mats = [target_mat] if target_mat else []
                 from setup_wizard.utils.aether_gun_pupil import is_aether_gun, TAG as AETHER_GUN_PUPIL
                 if is_aether_gun(material_name=raw_name):
-                    target_mats.extend(m for m in bpy.data.materials if m.get(AETHER_GUN_PUPIL) and m not in target_mats)
+                    target_mats.extend(m for m in iter_scoped_materials() if m.get(AETHER_GUN_PUPIL) and m not in target_mats)
                 new_pupil_mat = bpy.data.materials.get('HoYoverse - Genshin New Pupil') or \
                                 bpy.data.materials.get(getattr(self.material_names, 'NEW_PUPIL', None))
                 if new_pupil_mat and new_pupil_mat not in target_mats:
@@ -1684,7 +1690,7 @@ class GenshinTextureImporter:
                     self.set_new_pupil_material_textures(tmat, pupil_imgs, pupil_ramp_img, None)
                 if h_img:
                     hl_mats = [
-                        m for m in bpy.data.materials
+                        m for m in iter_scoped_materials()
                         if m.use_nodes and 'highlight' in m.name.lower() and 'outlines' not in m.name.lower()
                     ]
                     if not hl_mats:
@@ -1731,7 +1737,7 @@ class GenshinTextureImporter:
                     self.set_up_night_soul_mask_texture(target_mat, nyx_mask_img)
                     # Propagate body mask to other body-like materials (Leather, Clothes, SkillObj)
                     if any(k in target_mat.name.lower() for k in ['body', 'face']):
-                        for mat in bpy.data.materials:
+                        for mat in iter_scoped_materials():
                             if mat.use_nodes and 'outlines' not in mat.name.lower():
                                 self.set_up_night_soul_mask_texture(mat, nyx_mask_img)
                     self.set_up_night_soul_outlines_material()
@@ -1789,7 +1795,7 @@ class GenshinTextureImporter:
         has_any_mask = any(
             (m.node_tree.nodes.get('Main_NYXmask') and m.node_tree.nodes['Main_NYXmask'].image) or
             (m.node_tree.nodes.get('Face_NYXmask') and m.node_tree.nodes['Face_NYXmask'].image)
-            for m in bpy.data.materials if m.use_nodes and m.node_tree
+            for m in iter_scoped_materials() if m.use_nodes and m.node_tree
         )
         if not has_any_mask:
             for fname, fpath in image_files:
@@ -1797,7 +1803,7 @@ class GenshinTextureImporter:
                     continue
                 mask_img = resolve_img(os.path.splitext(fname)[0])
                 if mask_img:
-                    for mat in bpy.data.materials:
+                    for mat in iter_scoped_materials():
                         if mat.use_nodes:
                             self.set_up_night_soul_mask_texture(mat, mask_img)
                     self.set_up_night_soul_outlines_material()
@@ -1847,7 +1853,7 @@ class GenshinTextureImporter:
                     else TextureType.BODY
                 )
                 target_materials = [
-                    mat for mat in bpy.data.materials
+                    mat for mat in iter_scoped_materials()
                     if mat.use_nodes
                     and 'outlines' not in mat.name.lower()
                     and 'outline' not in mat.name.lower()
@@ -1882,13 +1888,13 @@ class GenshinTextureImporter:
         # Match equipment / weapon textures directly
         if f_lower.startswith(('equip_', 'equipskin_')) or 'equip' in f_lower:
             equip_materials = [
-                mat for mat in bpy.data.materials
+                mat for mat in iter_scoped_materials()
                 if mat.use_nodes and 'outlines' not in mat.name.lower() and 'outline' not in mat.name.lower() and ('body' in mat.name.lower() or 'equip' in mat.name.lower())
                 and self._is_genshin_shader_material(mat)
             ]
             if not equip_materials:
                 equip_materials = [
-                    mat for mat in bpy.data.materials
+                    mat for mat in iter_scoped_materials()
                     if mat.use_nodes and 'outlines' not in mat.name.lower() and 'pupil' not in mat.name.lower() and 'face' not in mat.name.lower()
                     and self._is_genshin_shader_material(mat)
                 ]
@@ -1929,7 +1935,7 @@ class GenshinTextureImporter:
                             return False
 
                 matching_materials = [
-                    mat for mat in bpy.data.materials
+                    mat for mat in iter_scoped_materials()
                     if mat.use_nodes and 'outlines' not in mat.name.lower() and 'outline' not in mat.name.lower() and is_mat_part_match(mat.name, part)
                     and self._is_genshin_shader_material(mat)
                 ]
@@ -1953,7 +1959,7 @@ class GenshinTextureImporter:
         return matched_any
 
     def get_original_dress_material(self, shader_dress_material):
-        for material in bpy.data.materials:
+        for material in iter_scoped_materials():
             is_not_original_material = (self.material_names.MATERIAL_PREFIX and material.name.startswith(self.material_names.MATERIAL_PREFIX)) or \
                                        (self.material_names.MATERIAL_PREFIX_AFTER_RENAME and material.name.startswith(self.material_names.MATERIAL_PREFIX_AFTER_RENAME))
             if is_not_original_material:
@@ -2232,7 +2238,7 @@ class GenshinTextureImporter:
                 'marionettenew' in dir_str.lower() or
                 any('marionettenew' in obj.name.lower() for obj in bpy.data.objects) or
                 any('marionettenew' in f.lower() for f in getattr(self, 'files', [])) or
-                any('marionettenew' in m.name.lower() for m in bpy.data.materials)
+                any('marionettenew' in n.lower() for n in iter_scoped_material_names())
             )
 
             if has_ramp and is_marionette_new:
@@ -2301,7 +2307,7 @@ class GenshinTextureImporter:
 
 def _disable_missing_eye_lightmap_ao():
     """Disable Lightmap AO toggles on eye/pupil materials that have no Lightmap image bound."""
-    for mat in bpy.data.materials:
+    for mat in iter_scoped_materials():
         if not mat or not mat.use_nodes or not mat.node_tree:
             continue
         m_low = mat.name.lower()
@@ -2347,7 +2353,7 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
             for f in files_in_dir
         )
         if not is_milastra and self.import_textures_from_json(directory):
-            for mat in bpy.data.materials:
+            for mat in iter_scoped_materials():
                 if mat.use_nodes and not any(k in mat.name.lower() for k in ['outlines', 'outline', 'face', 'pupil', 'brow', 'eye']):
                     sync_material_category_textures(mat)
             _disable_missing_eye_lightmap_ao()
@@ -2437,8 +2443,8 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
                             pupil_diffuse_images['1'] = img_obj
 
             has_multiple_pupil_diffuse = len(set(pupil_diffuse_images.values())) > 1
-            is_milastra_scene = any(m.name.startswith('Beyd_Avatar_') for m in bpy.data.materials)
-            has_new_pupil_setup = has_multiple_pupil_diffuse or is_sandrone or any('new pupil' in m.name.lower() or m.name in DURIN_EYE_MATERIAL_NAMES for m in bpy.data.materials)
+            is_milastra_scene = any(n.startswith('Beyd_Avatar_') for n in iter_scoped_material_names())
+            has_new_pupil_setup = has_multiple_pupil_diffuse or is_sandrone or any('new pupil' in m.name.lower() or m.name in DURIN_EYE_MATERIAL_NAMES for m in iter_scoped_materials())
             if is_milastra_scene:
                 # Milastra uses a single Pupil material with Diffuse + Lightmap, never Genshin's New Pupil.
                 has_new_pupil_setup = False
@@ -2459,7 +2465,7 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
                         return True
                     return 'new pupil' in n_low and not m.name.endswith('.001') and 'two' not in n_low
                 target_pupil_mats = [
-                    m for m in bpy.data.materials
+                    m for m in iter_scoped_materials()
                     if m.use_nodes and _is_pupil_texture_target(m)
                 ]
                 if not target_pupil_mats:
@@ -2487,7 +2493,7 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
 
                 # Outer layer: Genshin Highlight material receives highlight texture
                 hl_mats = [
-                    m for m in bpy.data.materials
+                    m for m in iter_scoped_materials()
                     if m.use_nodes and 'highlight' in m.name.lower() and 'outlines' not in m.name.lower()
                 ]
                 if not hl_mats:
@@ -2548,7 +2554,7 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
                 pupil_material = bpy.data.materials.get(f'{self.material_names.PUPIL}') or \
                                  bpy.data.materials.get('HoYoverse - Genshin Pupil') or \
                                  bpy.data.materials.get('HoYoverse - Pupil') or \
-                                 next((m for m in bpy.data.materials if 'Pupil' in m.name and 'Outlines' not in m.name), None)
+                                 next((m for m in iter_scoped_materials() if 'Pupil' in m.name and 'Outlines' not in m.name), None)
                 skirt_material = bpy.data.materials.get(f'{self.material_names.SKIRT}')
                 star_cloak_material = bpy.data.materials.get(f'{self.material_names.STAR_CLOAK}')
                 ribbon_material = bpy.data.materials.get(f'{self.material_names.MATERIAL_PREFIX}Ribbon') or \
@@ -2636,7 +2642,7 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
                                 p_mat = bpy.data.materials.get(p_name)
                                 if p_mat:
                                     self.set_highlight_mask_texture(p_mat, img)
-                        for mat in bpy.data.materials:
+                        for mat in iter_scoped_materials():
                             if 'pupil' in mat.name.lower() and 'outlines' not in mat.name.lower() and 'new pupil' not in mat.name.lower():
                                 self.set_highlight_mask_texture(mat, img)
                 elif "Pupil" in file and "Diffuse" in file:
@@ -2718,7 +2724,7 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
                     self.set_nyx_color_ramp_texture(img)
                     self.set_up_night_soul_outlines_material()
                 elif self._is_night_soul_mask_file(file):
-                    for material in bpy.data.materials.values():
+                    for material in iter_scoped_materials():
                         self.set_up_night_soul_mask_texture(material, img)
                 elif is_night_soul_noise_file(file):
                     self.set_nyx_noise_texture(img)
@@ -2726,7 +2732,7 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
                     self.set_stocking_texture(img)
                 elif f_lower.startswith(('equip_', 'equipskin_')) or (is_equip and ('diffuse' in f_lower or 'lightmap' in f_lower or 'normal' in f_lower or 'shadow_ramp' in f_lower)):
                     weapon_materials = [
-                        mat for mat in bpy.data.materials
+                        mat for mat in iter_scoped_materials()
                         if mat.use_nodes and 'outlines' not in mat.name.lower() and ('body' in mat.name.lower() or 'equip' in mat.name.lower())
                     ] or [body_material or selected_body_material]
                     if 'lightmap' in f_lower:
@@ -2797,7 +2803,7 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
 
         # Fallback: for any material with unassigned lightmaps, assign a dedicated
         # Non-Color copy of the diffuse texture (never share the datablock).
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials():
             if mat.use_nodes and not any(k in mat.name.lower() for k in ['outlines', 'outline', 'face', 'pupil', 'brow', 'eye']):
                 lm_nodes = find_all_image_nodes_by_category(mat.node_tree, 'lightmap')
                 unassigned_lm = [n for n in lm_nodes if not n.image]
@@ -2809,7 +2815,7 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
                         for n in unassigned_lm:
                             n.image = lm_copy
 
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials():
             if mat.use_nodes and not any(k in mat.name.lower() for k in ['outlines', 'outline', 'face', 'pupil', 'brow', 'eye']):
                 sync_material_category_textures(mat)
         _disable_missing_eye_lightmap_ao()
@@ -2817,7 +2823,7 @@ class GenshinAvatarTextureImporter(GenshinTextureImporter):
         if is_equip:
             white_ramp = get_or_create_white_texture("White_Shadow_Ramp")
             self.set_shadow_ramp_texture(TextureType.BODY, white_ramp)
-            for mat in bpy.data.materials:
+            for mat in iter_scoped_materials():
                 if mat.use_nodes and 'outlines' not in mat.name.lower():
                     set_use_alpha_on_material(mat, 1.0)
 
@@ -2963,7 +2969,7 @@ class GenshinNPCTextureImporter(GenshinTextureImporter):
             for f in files_in_dir
         )
         if not is_milastra and self.import_textures_from_json(directory):
-            for mat in bpy.data.materials:
+            for mat in iter_scoped_materials():
                 if mat.use_nodes and not any(k in mat.name.lower() for k in ['outlines', 'outline', 'face', 'pupil', 'brow', 'eye']):
                     sync_material_category_textures(mat)
             return
@@ -2990,7 +2996,7 @@ class GenshinNPCTextureImporter(GenshinTextureImporter):
             print(f'Importing texture {file} using {self.__class__.__name__}')
             if self.is_texture_identifiers_in_texture_name(['Item', 'Diffuse'], file):
                 item_materials = [
-                    material for material in bpy.data.materials
+                    material for material in iter_scoped_materials()
                     if self._is_genshin_shader_material(material)
                     and 'outline' not in material.name.lower()
                     and material.name.split('_Mat')[0].replace(self.shader_material_names.MATERIAL_PREFIX, '') in file
@@ -3001,7 +3007,7 @@ class GenshinNPCTextureImporter(GenshinTextureImporter):
 
             elif self.is_texture_identifiers_in_texture_name(['Item', 'Lightmap'], file):
                 item_materials = [
-                    material for material in bpy.data.materials
+                    material for material in iter_scoped_materials()
                     if self._is_genshin_shader_material(material)
                     and 'outline' not in material.name.lower()
                     and material.name.split('_Mat')[0].replace(self.shader_material_names.MATERIAL_PREFIX, '') in file
@@ -3011,7 +3017,7 @@ class GenshinNPCTextureImporter(GenshinTextureImporter):
 
             elif self.is_texture_identifiers_in_texture_name(['Item', 'Normal'], file):
                 item_materials = [
-                    material for material in bpy.data.materials
+                    material for material in iter_scoped_materials()
                     if self._is_genshin_shader_material(material)
                     and 'outline' not in material.name.lower()
                     and material.name.split('_Mat')[0].replace(self.shader_material_names.MATERIAL_PREFIX, '') in file
@@ -3075,46 +3081,46 @@ class GenshinNPCTextureImporter(GenshinTextureImporter):
                     self.set_diffuse_texture(TextureType.HAIR, star_cloak_material, img)
 
             elif self.is_texture_identifiers_in_texture_name(['Hat', 'Diffuse'], file):
-                hat_materials = [material for material in bpy.data.materials if 'Hat' in material.name and
+                hat_materials = [material for material in iter_scoped_materials() if 'Hat' in material.name and
                                  self.shader_material_names.MATERIAL_PREFIX in material.name]
                 if hat_materials:
                     hat_material = hat_materials[0]
                     self.set_diffuse_texture(TextureType.BODY, hat_material, img)
             elif self.is_texture_identifiers_in_texture_name(['Hat', 'Lightmap'], file):
-                hat_materials = [material for material in bpy.data.materials if 'Hat' in material.name and
+                hat_materials = [material for material in iter_scoped_materials() if 'Hat' in material.name and
                                  self.shader_material_names.MATERIAL_PREFIX in material.name]
                 if hat_materials:
                     hat_material = hat_materials[0]
                     self.set_lightmap_texture(TextureType.BODY, hat_material, img)
 
             elif self.is_texture_identifiers_in_texture_name(['Screw', 'Diffuse'], file):
-                screw_materials = [material for material in bpy.data.materials if 'Screw' in material.name and
+                screw_materials = [material for material in iter_scoped_materials() if 'Screw' in material.name and
                                  self.shader_material_names.MATERIAL_PREFIX in material.name]
                 if screw_materials:
                     screw_material = screw_materials[0]
                     self.set_diffuse_texture(TextureType.BODY, screw_material, img)
 
             elif self.is_texture_identifiers_in_texture_name(['Screw', 'Lightmap'], file):
-                screw_materials = [material for material in bpy.data.materials if 'Screw' in material.name and
+                screw_materials = [material for material in iter_scoped_materials() if 'Screw' in material.name and
                                  self.shader_material_names.MATERIAL_PREFIX in material.name]
                 if screw_materials:
                     screw_material = screw_materials[0]
                     self.set_lightmap_texture(TextureType.BODY, screw_material, img)
 
             elif self.is_texture_identifiers_in_texture_name(['Dress', 'Diffuse'], file):
-                dress_materials = [material for material in bpy.data.materials if 'Dress' in material.name and
+                dress_materials = [material for material in iter_scoped_materials() if 'Dress' in material.name and
                                  self.shader_material_names.MATERIAL_PREFIX in material.name]
                 if dress_materials:
                     self.set_diffuse_texture(TextureType.BODY, dress_materials[0], img)
 
             elif self.is_texture_identifiers_in_texture_name(['Dress', 'Lightmap'], file):
-                dress_materials = [material for material in bpy.data.materials if 'Dress' in material.name and
+                dress_materials = [material for material in iter_scoped_materials() if 'Dress' in material.name and
                                  self.shader_material_names.MATERIAL_PREFIX in material.name]
                 if dress_materials:
                     self.set_lightmap_texture(TextureType.BODY, dress_materials[0], img)
 
             elif self.is_texture_identifiers_in_texture_name(['Dress', 'Normalmap'], file):
-                dress_materials = [material for material in bpy.data.materials if 'Dress' in material.name and
+                dress_materials = [material for material in iter_scoped_materials() if 'Dress' in material.name and
                                  self.shader_material_names.MATERIAL_PREFIX in material.name]
                 if dress_materials:
                     self.set_normalmap_texture(TextureType.BODY, dress_materials[0], img)
@@ -3123,21 +3129,21 @@ class GenshinNPCTextureImporter(GenshinTextureImporter):
                 self.set_shadow_ramp_texture(TextureType.BODY, img)
 
             elif self.is_texture_identifiers_in_texture_name(['Others', 'Diffuse'], re.sub(r'^NPC_Others_', 'NPC_', file, flags=re.IGNORECASE)):
-                others_materials = [material for material in bpy.data.materials if 'Others' in material.name and
+                others_materials = [material for material in iter_scoped_materials() if 'Others' in material.name and
                                  self.shader_material_names.MATERIAL_PREFIX in material.name]
                 if others_materials:
                     others_material = others_materials[0]
                     self.set_diffuse_texture(TextureType.BODY, others_material, img)
 
             elif self.is_texture_identifiers_in_texture_name(['Others', 'Lightmap'], re.sub(r'^NPC_Others_', 'NPC_', file, flags=re.IGNORECASE)):
-                others_materials = [material for material in bpy.data.materials if 'Others' in material.name and
+                others_materials = [material for material in iter_scoped_materials() if 'Others' in material.name and
                                  self.shader_material_names.MATERIAL_PREFIX in material.name]
                 if others_materials:
                     others_material = others_materials[0]
                     self.set_lightmap_texture(TextureType.BODY, others_material, img)
 
             elif any(k in f_low for k in ['eyehighlight', 'eyelight', 'eye_highlight', 'eye_light']) or ('highlight' in f_low and ('diffuse' in f_low or 'mask' in f_low)):
-                has_new_pupil = any('new pupil' in m.name.lower() or m.name in DURIN_EYE_MATERIAL_NAMES for m in bpy.data.materials)
+                has_new_pupil = any('new pupil' in m.name.lower() or m.name in DURIN_EYE_MATERIAL_NAMES for m in iter_scoped_materials())
                 if has_new_pupil:
                     hl_mat = bpy.data.materials.get(getattr(self.material_names, 'HIGHLIGHT', f'{self.material_names.MATERIAL_PREFIX}Highlight')) or \
                              bpy.data.materials.get('HoYoverse - Genshin Highlight') or \
@@ -3150,7 +3156,7 @@ class GenshinNPCTextureImporter(GenshinTextureImporter):
                             p_mat = bpy.data.materials.get(p_name)
                             if p_mat:
                                 self.set_highlight_mask_texture(p_mat, img)
-                    for mat in bpy.data.materials:
+                    for mat in iter_scoped_materials():
                         if 'pupil' in mat.name.lower() and 'outlines' not in mat.name.lower() and 'new pupil' not in mat.name.lower():
                             self.set_highlight_mask_texture(mat, img)
             elif self.import_part_texture_to_matching_materials(file, img):
@@ -3188,7 +3194,7 @@ class GenshinMonsterTextureImporter(GenshinTextureImporter):
             for f in files_in_dir
         )
         if not is_milastra and self.import_textures_from_json(directory):
-            for mat in bpy.data.materials:
+            for mat in iter_scoped_materials():
                 if mat.use_nodes and not any(k in mat.name.lower() for k in ['outlines', 'outline', 'face', 'pupil', 'brow', 'eye']):
                     sync_material_category_textures(mat)
             return
@@ -3438,7 +3444,7 @@ class HonkaiStarRailTextureImporter(GenshinTextureImporter):
         if ng and node_name in ng.nodes:
             ng.nodes[node_name].image = img
         else:
-            for group in bpy.data.node_groups:
+            for group in iter_scoped_node_groups():
                 node = group.nodes.get(node_name) or group.nodes.get("Face_Lightmap") or group.nodes.get("Lightmap")
                 if node and hasattr(node, "image"):
                     node.image = img
@@ -3869,7 +3875,7 @@ class HonkaiStarRailAvatarTextureImporter(HonkaiStarRailTextureImporter):
                         # no plain BODY/BODY1/BODY2 material; use any Body material so
                         # the shared Stockings group still gets the texture.
                         prefix = getattr(self.material_names, 'MATERIAL_PREFIX', '')
-                        for mat in bpy.data.materials:
+                        for mat in iter_scoped_materials():
                             if mat.name.startswith(prefix) and 'body' in mat.name.lower() \
                                     and 'outline' not in mat.name.lower():
                                 body_mat = mat
@@ -3884,7 +3890,7 @@ class HonkaiStarRailAvatarTextureImporter(HonkaiStarRailTextureImporter):
 
         prefix = getattr(self.material_names, 'MATERIAL_PREFIX', '')
         character_materials = []
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials():
             if not mat.use_nodes:
                 continue
             if 'outlines' in mat.name.lower() or 'outline' in mat.name.lower():
@@ -4184,14 +4190,14 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
                         'Mt2Machinehand' in file:
                         continue
 
-                    materials = [material for material in bpy.data.materials if material.name.replace(JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX, '') in texture_body_part_name]
+                    materials = [material for material in iter_scoped_materials() if material.name.replace(JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX, '') in texture_body_part_name]
                     matched_by_name = False
 
                     # Check cases where textures are not prefixed with body part names
                     if not materials:
                         texture_body_part_name = material_identifer_service.search_original_material_user_for_body_part_name(file)
                         if texture_body_part_name:
-                            materials = [material for material in bpy.data.materials if material.name.replace(JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX, '') in texture_body_part_name]
+                            materials = [material for material in iter_scoped_materials() if material.name.replace(JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX, '') in texture_body_part_name]
                     if not materials:
                         # Some accessories put the part before the model ID
                         # (R3Kurumi_clockMd010011.png), not after it.
@@ -4215,7 +4221,7 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
                             if 'Face' in file:
                                 self.set_face_heao_texture(img)
                             elif 'Cloth' in body_part_name and 'UV' not in file:
-                                cloth_materials = [material for material in bpy.data.materials if 'Cloth' in material.name]
+                                cloth_materials = [material for material in iter_scoped_materials() if 'Cloth' in material.name]
                                 for material in cloth_materials:
                                     self.set_lightmap_texture(TextureType.BODY, material, img)
                             else:
@@ -4253,7 +4259,7 @@ class PunishingGrayRavenAvatarTextureImporter(PunishingGrayRavenTextureImporter)
                                 not self.is_one_texture_identifier_in_texture_name(['UV', 'MC'], file):
                                 print(f'WARN: Default setting Diffuse to {material.name}')
                                 try:
-                                    fallback_materials = [material for material in bpy.data.materials if
+                                    fallback_materials = [material for material in iter_scoped_materials() if
                                                        JaredNytsPunishingGrayRavenShaderMaterialNames.MATERIAL_PREFIX and
                                                        ('Body' in material.name or 'Cloth' in material.name)]
                                     for material in fallback_materials:

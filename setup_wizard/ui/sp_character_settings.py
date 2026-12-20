@@ -329,13 +329,11 @@ def draw_sp_character_settings(layout, context):
     out = _get_gmp_output(tree) if tree else None
 
     # 0. Animate Mode (fast playback: lightweight materials, no outlines)
-    from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
-    is_anim = is_genshin_animate_mode(arm, context=context)
-    layout.operator(
-        "genshin.toggle_animate_mode",
-        text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
-        icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF",
+    from setup_wizard.ui.settings_engine.bindings import (
+        draw_animate_mode_button,
+        draw_hair_clothes_physics_section,
     )
+    draw_animate_mode_button(layout, context, arm)
 
     # 1. Lighting Type (Light Panel vs This Panel) & Lighting Mode Presets
     from setup_wizard.character_rig_setup.lighting_panel_setup import armature_has_lighting_panel
@@ -403,11 +401,7 @@ def draw_sp_character_settings(layout, context):
         col_ol.prop(arm, "sp_outline_thickness", text="Outline Thickness", slider=True)
 
     # 4. Hair & Clothes Physics
-    try:
-        from setup_wizard.ui.hi3_character_settings import _draw_physics
-        _draw_physics(layout, context)
-    except Exception:
-        pass
+    draw_hair_clothes_physics_section(layout, context)
 
 
 class SP_PT_CharacterSettings(Panel):

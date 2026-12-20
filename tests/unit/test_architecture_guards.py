@@ -34,7 +34,20 @@ NO_GLOBAL_SWEEP_DIRS = [
     SETUP_WIZARD / "materials",
     SETUP_WIZARD / "importing",
     SETUP_WIZARD / "rigging",
-    SETUP_WIZARD / "ui" / "settings_engine",
+    SETUP_WIZARD / "ui",
+]
+
+NO_GLOBAL_SWEEP_FILES = [
+    SETUP_WIZARD / "texture_import_setup" / "material_default_value_setters.py",
+    SETUP_WIZARD / "material_data_import_setup" / "game_material_data_importers.py",
+    SETUP_WIZARD / "material_data_import_setup" / "material_data_applier.py",
+    SETUP_WIZARD / "replace_default_materials_setup" / "game_default_material_replacers.py",
+    SETUP_WIZARD / "texture_import_setup" / "outline_texture_importers.py",
+    SETUP_WIZARD / "texture_import_setup" / "game_texture_importers.py",
+    SETUP_WIZARD / "texture_import_setup" / "texture_importer_types.py",
+    SETUP_WIZARD / "geometry_nodes_setup" / "geometry_nodes_setups.py",
+    SETUP_WIZARD / "genshin_import_character_model.py",
+    SETUP_WIZARD / "outline_import_setup" / "outline_importers.py",
 ]
 
 
@@ -57,14 +70,24 @@ def test_pure_python_packages_have_no_top_level_bpy_imports():
 @pytest.mark.unit
 def test_refactored_packages_have_no_global_bpy_data_material_or_node_group_sweeps():
     offenders = []
+    targets = []
     for folder in NO_GLOBAL_SWEEP_DIRS:
-        for py_file in sorted(folder.rglob("*.py")):
-            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.For):
-                    iter_src = ast.unparse(node.iter) if hasattr(ast, "unparse") else ""
-                    if "bpy.data.materials" in iter_src or "bpy.data.node_groups" in iter_src:
-                        offenders.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}: {iter_src}")
+        targets.extend(sorted(folder.rglob("*.py")))
+    targets.extend(NO_GLOBAL_SWEEP_FILES)
+    for py_file in targets:
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.For, ast.comprehension)):
+                # Literal lists/tuples of single-key .get(...) lookups are not global sweeps.
+                if isinstance(node.iter, (ast.List, ast.Tuple)) and all(
+                    isinstance(e, ast.Call) and isinstance(e.func, ast.Attribute) and e.func.attr == "get"
+                    for e in node.iter.elts
+                ):
+                    continue
+                iter_src = ast.unparse(node.iter) if hasattr(ast, "unparse") else ""
+                if "bpy.data.materials" in iter_src or "bpy.data.node_groups" in iter_src:
+                    ln = getattr(node, "lineno", getattr(node.iter, "lineno", 0))
+                    offenders.append(f"{py_file.relative_to(REPO_ROOT)}:{ln}: {iter_src}")
     assert not offenders, f"Forbidden global bpy.data sweeps found:\n" + "\n".join(offenders)
 
 
@@ -96,3 +119,46 @@ def test_legacy_old_setup_panels_and_render_checker_retired():
             if isinstance(node, ast.ClassDef) and node.name.endswith("_PT_Basic_Setup_Wizard_UI_Layout"):
                 offenders.append(f"{py_file.relative_to(REPO_ROOT)}:{node.name}")
     assert not offenders, f"Legacy Basic Setup panels still present: {offenders}"
+
+
+@pytest.mark.unit
+def test_character_settings_panels_have_no_synchronous_pull_in_draw():
+    forbidden_calls = {"_sync_nte_scene_props", "patch_all_rimlight_groups_for_blender"}
+    offenders = []
+
+    def _scan_body(stmts, label):
+        for stmt in stmts:
+            # Skip nested lambdas/defs passed into deferred timers
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for node in ast.walk(stmt):
+                if isinstance(node, ast.Lambda):
+                    continue
+                if isinstance(node, ast.Call):
+                    if isinstance(node.func, ast.Name):
+                        name = node.func.id
+                    elif isinstance(node.func, ast.Attribute):
+                        name = node.func.attr
+                    else:
+                        continue
+                    if (name.startswith("pull_") and name.endswith("_panel_values")) or name in forbidden_calls:
+                        # Ignore if nested inside a Lambda argument
+                        if any(
+                            isinstance(p, ast.Lambda)
+                            for p in ast.walk(stmt)
+                            if p is not node and node in list(ast.walk(p))
+                        ):
+                            continue
+                        offenders.append(f"{label}:{node.lineno}: {name}")
+
+    for py_file in sorted((SETUP_WIZARD / "ui").glob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and any("Panel" in ast.unparse(b) for b in node.bases):
+                for m in node.body:
+                    if isinstance(m, ast.FunctionDef) and m.name == "draw":
+                        _scan_body(m.body, f"{py_file.name}:{node.name}.draw")
+            elif isinstance(node, ast.FunctionDef) and node.name.startswith("draw_") and node.name.endswith("_character_settings"):
+                _scan_body(node.body, f"{py_file.name}:{node.name}")
+
+    assert not offenders, "Synchronous pull/patch calls inside Panel.draw:\n" + "\n".join(offenders)

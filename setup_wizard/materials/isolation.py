@@ -56,6 +56,7 @@ def isolate_character_shader_resources(
     meshes: Sequence[object],
     *,
     mutable_group_keywords: Sequence[str] = DEFAULT_MUTABLE_GROUP_KEYWORDS,
+    copy_unowned: bool = True,
 ) -> List[object]:
     """Clone mutable shader node groups so each character owns isolated copies.
 
@@ -88,6 +89,15 @@ def isolate_character_shader_resources(
             if _is_mutable_group(getattr(nt, "name", ""), mutable_group_keywords):
                 nt_owner = nt.get(OWNER_ARMATURE_PROP, "")
                 if nt_owner == owner_name:
+                    if nt not in isolated:
+                        isolated.append(nt)
+                    _isolate_tree(nt)
+                    continue
+                if not copy_unowned and not nt_owner:
+                    try:
+                        nt[OWNER_ARMATURE_PROP] = owner_name
+                    except Exception:
+                        pass
                     if nt not in isolated:
                         isolated.append(nt)
                     _isolate_tree(nt)

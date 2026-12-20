@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from bpy.types import Context, Operator
 
 from setup_wizard.domain.shader_node_names import ShaderNodeNames
+from setup_wizard.materials.scope import iter_scoped_material_names, iter_scoped_materials
 from setup_wizard.domain.shader_material import ShaderMaterial
 from setup_wizard.domain.game_types import GameType
 from setup_wizard.domain.shader_identifier_service import GenshinImpactShaders, HonkaiStarRailShaders, ShaderIdentifierService, \
@@ -52,7 +53,7 @@ class OutlineTextureImporter(ABC):
 
         outline_material = target_outline_material or \
                            (bpy.data.materials.get(f'{prefix}{body_part_material_name} Outlines') if prefix else None) or \
-                           next((m for m in bpy.data.materials if body_part_material_name.lower() in m.name.lower() and 'outlines' in m.name.lower()), None) or \
+                           next((m for m in iter_scoped_materials(getattr(self, 'context', None)) if body_part_material_name.lower() in m.name.lower() and 'outlines' in m.name.lower()), None) or \
                            self.get_outline_material_fallback(body_part_material_name)
 
         if not outline_material:
@@ -91,7 +92,7 @@ class OutlineTextureImporter(ABC):
         if not base_material and prefix:
             base_material = bpy.data.materials.get(f'{prefix}{body_part_material_name}')
         if not base_material:
-            base_material = next((m for m in bpy.data.materials if (body_part_material_name.lower() in m.name.lower() or actual_material_part_name.lower() in m.name.lower()) and 'outline' not in m.name.lower()), None)
+            base_material = next((m for m in iter_scoped_materials(getattr(self, 'context', None)) if (body_part_material_name.lower() in m.name.lower() or actual_material_part_name.lower() in m.name.lower()) and 'outline' not in m.name.lower()), None)
 
         if base_material and base_material.use_nodes:
             base_nodes = find_texture_nodes(base_material.node_tree, possible_lightmap_names)
@@ -143,7 +144,7 @@ class OutlineTextureImporter(ABC):
 
         outline_material = target_outline_material or \
                            (bpy.data.materials.get(f'{prefix}{body_part_material_name} Outlines') if prefix else None) or \
-                           next((m for m in bpy.data.materials if body_part_material_name.lower() in m.name.lower() and 'outlines' in m.name.lower()), None) or \
+                           next((m for m in iter_scoped_materials(getattr(self, 'context', None)) if body_part_material_name.lower() in m.name.lower() and 'outlines' in m.name.lower()), None) or \
                            self.get_outline_material_fallback(body_part_material_name)
 
         if not outline_material:
@@ -182,7 +183,7 @@ class OutlineTextureImporter(ABC):
         if not base_material and prefix:
             base_material = bpy.data.materials.get(f'{prefix}{body_part_material_name}')
         if not base_material:
-            base_material = next((m for m in bpy.data.materials if (body_part_material_name.lower() in m.name.lower() or actual_material_part_name.lower() in m.name.lower()) and 'outline' not in m.name.lower()), None)
+            base_material = next((m for m in iter_scoped_materials(getattr(self, 'context', None)) if (body_part_material_name.lower() in m.name.lower() or actual_material_part_name.lower() in m.name.lower()) and 'outline' not in m.name.lower()), None)
 
         if base_material and base_material.use_nodes:
             base_nodes = find_texture_nodes(base_material.node_tree, possible_diffuse_names)
@@ -228,7 +229,7 @@ class OutlineTextureImporter(ABC):
     def get_outline_material_fallback(self, body_part_material_name):
         prefix = getattr(self.material_names, 'MATERIAL_PREFIX', '') if self.material_names else ''
         shader_material = (bpy.data.materials.get(f'{prefix}{body_part_material_name}') if prefix else None) or \
-                          next((m for m in bpy.data.materials if body_part_material_name.lower() in m.name.lower() and 'outline' not in m.name.lower()), None)
+                          next((m for m in iter_scoped_materials(getattr(self, 'context', None)) if body_part_material_name.lower() in m.name.lower() and 'outline' not in m.name.lower()), None)
         if shader_material:
             return ShaderMaterial(shader_material, self.shader_node_names).get_outlines_material()
         return None
@@ -307,7 +308,9 @@ class GenshinImpactOutlineTextureImporter(OutlineTextureImporter):
         lightmap_files = [file for file in files if not file.startswith("._") and not file.startswith(".") and ('lightmap' in file.lower() or 'ligntmap' in file.lower())]  # Important typo check for: Wrioth
         prefix = getattr(self.material_names, 'MATERIAL_PREFIX', '')
         prefix_renamed = getattr(self.material_names, 'MATERIAL_PREFIX_AFTER_RENAME', '')
-        outline_materials = [material for material in bpy.data.materials.values() if
+        scoped_mats = iter_scoped_materials(getattr(self, 'context', None))
+        scoped_names = iter_scoped_material_names(getattr(self, 'context', None))
+        outline_materials = [material for material in scoped_mats if
                              material.name != self.material_names.OUTLINES and
                              material.name != self.material_names.NIGHT_SOUL_OUTLINES and
                              self.material_names.VFX not in material.name and
@@ -323,40 +326,41 @@ class GenshinImpactOutlineTextureImporter(OutlineTextureImporter):
             else:
                 body_part_material_name = outline_material.name.split(' ')[-2]  # ex. 'miHoYo - Genshin Hair Outlines'
             character_type = None
+            original_mesh_material_name = None
 
-            if [material for material in bpy.data.materials if material.name.startswith('NPC')]:
-                original_mesh_materials = [material for material in bpy.data.materials if material.name.startswith('NPC') and body_part_material_name in material.name]
+            if any(name.startswith('NPC') for name in scoped_names):
+                original_mesh_material_names = [name for name in scoped_names if name.startswith('NPC') and body_part_material_name in name]
 
-                if not original_mesh_materials:
+                if not original_mesh_material_names:
                     continue
 
-                original_mesh_material = original_mesh_materials[0]
+                original_mesh_material_name = original_mesh_material_names[0]
                 character_type = TextureImporterType.NPC
-            elif [material for material in bpy.data.materials if material.name.startswith('Monster') and
-                [playable_character_identifier for playable_character_identifier in self.SET_UP_MONSTER_AS_PLAYABLE_CHARACTER if playable_character_identifier not in material.name]
-                ]:
-                # Assuming all body parts are Body for now
-                # original_mesh_material = [material for material in bpy.data.materials if material.name.startswith('Monster') and 'Body' in material.name][0]
+            elif any(
+                name.startswith('Monster') and any(id_ not in name for id_ in self.SET_UP_MONSTER_AS_PLAYABLE_CHARACTER)
+                for name in scoped_names
+            ):
                 character_type = TextureImporterType.MONSTER
             else:
-                original_mesh_materials = [material for material in bpy.data.materials if
-                                           body_part_material_name in material.name and
-                                           not material.name.startswith(prefix) and
-                                           not (prefix_renamed and material.name.startswith(prefix_renamed))
-                                           ]
+                original_mesh_material_names = [
+                    name for name in scoped_names
+                    if body_part_material_name in name
+                    and not name.startswith(prefix)
+                    and not (prefix_renamed and name.startswith(prefix_renamed))
+                ]
                 character_type = TextureImporterType.AVATAR
-                original_mesh_material = original_mesh_materials[0] if original_mesh_materials else None
+                original_mesh_material_name = original_mesh_material_names[0] if original_mesh_material_names else None
 
             if character_type == TextureImporterType.MONSTER:
                 actual_material_part_name = 'Tex'
-            elif character_type == TextureImporterType.NPC and original_mesh_material:
-                actual_material_part_name = get_npc_mesh_body_part_name(original_mesh_material.name)
+            elif character_type == TextureImporterType.NPC and original_mesh_material_name:
+                actual_material_part_name = get_npc_mesh_body_part_name(original_mesh_material_name)
             else:
-                if original_mesh_material:
+                if original_mesh_material_name:
                     if is_skill_obj:
-                        actual_material_part_name = get_actual_material_name_for_dress(original_mesh_material.name, character_type.name, is_skill_obj)
+                        actual_material_part_name = get_actual_material_name_for_dress(original_mesh_material_name, character_type.name, is_skill_obj)
                     else:
-                        actual_material_part_name = get_actual_material_name_for_dress(original_mesh_material.name, character_type.name)
+                        actual_material_part_name = get_actual_material_name_for_dress(original_mesh_material_name, character_type.name)
                 else:
                     actual_material_part_name = body_part_material_name
 
@@ -365,7 +369,7 @@ class GenshinImpactOutlineTextureImporter(OutlineTextureImporter):
                 self.assign_diffuse_texture(character_model_folder_file_path, diffuse_files, body_part_material_name, actual_material_part_name, target_outline_material=outline_material)
 
 
-        all_outlines = [m for m in bpy.data.materials if m.use_nodes and ('outlines' in m.name.lower() or m.name.endswith('Outlines')) and 'night_soul' not in m.name.lower() and m.name != 'HoYoverse - Genshin Outlines']
+        all_outlines = [m for m in scoped_mats if m.use_nodes and ('outlines' in m.name.lower() or m.name.endswith('Outlines')) and 'night_soul' not in m.name.lower() and m.name != 'HoYoverse - Genshin Outlines']
         for o_mat in all_outlines:
             part = o_mat.name.split()[-2] if len(o_mat.name.split()) >= 2 else ""
             actual_part = get_actual_material_name_for_dress(part, 'AVATAR') if part.lower() == 'dress' else part
@@ -405,11 +409,13 @@ class HonkaiStarRailOutlineTextureImporter(OutlineTextureImporter):
         files = [os.path.basename(path) for path in scan_directory_for_textures(character_model_folder_file_path)[0].values()]
         color_files = [file for file in files if not file.startswith("._") and not file.startswith(".") and 'Color'.lower() in file.lower() and 'ramp' not in file.lower() and 'eff' not in file.lower()]
         lightmap_files = [file for file in files if not file.startswith("._") and not file.startswith(".") and ('LightMap'.lower() in file.lower() or 'FaceMap' in file.lower() or 'LigthMap'.lower() in file.lower()) and 'eff' not in file.lower()]
-        outline_materials = [material for material in bpy.data.materials.values() if 'outlines' in material.name.lower() and material.name != self.shader_material_names.OUTLINES]
+        scoped_hsr_mats = iter_scoped_materials(getattr(self, 'context', None))
+        scoped_hsr_names = iter_scoped_material_names(getattr(self, 'context', None))
+        outline_materials = [material for material in scoped_hsr_mats if 'outlines' in material.name.lower() and material.name != self.shader_material_names.OUTLINES]
 
         for outline_material in outline_materials:
             body_part_material_name = outline_material.name.split(' ')[-2]  # ex. 'miHoYo - Genshin Hair Outlines'
-            original_mesh_material = [material for material in bpy.data.materials if f'Mat_{body_part_material_name}' in material.name]
+            original_mesh_material = [name for name in scoped_hsr_names if f'Mat_{body_part_material_name}' in name]
 
             if original_mesh_material and 'EyeShadow' not in original_mesh_material and 'EyeShadow' not in body_part_material_name:
                 if 'Weapon' in body_part_material_name:
@@ -447,7 +453,7 @@ class HonkaiStarRailOutlineTextureImporter(OutlineTextureImporter):
         # 1. Prioritize copying lightmap directly from base material
         base_material = bpy.data.materials.get(f'{self.shader_material_names.MATERIAL_PREFIX}{body_part_material_name}')
         if not base_material:
-            base_material = next((m for m in bpy.data.materials if body_part_material_name.lower() in m.name.lower() and 'outlines' not in m.name.lower()), None)
+            base_material = next((m for m in iter_scoped_materials(getattr(self, 'context', None)) if body_part_material_name.lower() in m.name.lower() and 'outlines' not in m.name.lower()), None)
 
         shader_identifier_service = ShaderIdentifierServiceFactory.create(self.blender_operator.game_type)
         shader = shader_identifier_service.identify_shader(bpy.data.materials, bpy.data.node_groups)
@@ -483,7 +489,7 @@ class HonkaiStarRailOutlineTextureImporter(OutlineTextureImporter):
         # 1. Prioritize copying diffuse directly from base material
         base_material = bpy.data.materials.get(f'{self.shader_material_names.MATERIAL_PREFIX}{body_part_material_name}')
         if not base_material:
-            base_material = next((m for m in bpy.data.materials if body_part_material_name.lower() in m.name.lower() and 'outlines' not in m.name.lower()), None)
+            base_material = next((m for m in iter_scoped_materials(getattr(self, 'context', None)) if body_part_material_name.lower() in m.name.lower() and 'outlines' not in m.name.lower()), None)
 
         shader_identifier_service = ShaderIdentifierServiceFactory.create(self.blender_operator.game_type)
         shader = shader_identifier_service.identify_shader(bpy.data.materials, bpy.data.node_groups)

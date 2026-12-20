@@ -1059,6 +1059,303 @@ def _extract_archive_if_needed(operator, context, tag="SETUP"):
         return False
 
 
+def _fire_game_after_import_hook(context, game_type, char_dir="", new_objects=None):
+    """Invoke ``GameDefinition.hooks.on_after_import`` when registered on ``game_type``."""
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.core.context import SetupContext
+
+        game_def = get_registry_hub().games.get(game_type)
+        if game_def is None or not callable(game_def.hooks.on_after_import):
+            return
+        objs = list(new_objects or ())
+        arm = next((o for o in objs if getattr(o, "type", None) == "ARMATURE"), None)
+        meshes = [o for o in objs if getattr(o, "type", None) == "MESH"]
+        ctx = SetupContext(
+            game_id=game_type,
+            char_dir=str(char_dir or ""),
+            armature=arm,
+            meshes=meshes,
+            blender_context=context,
+        )
+        game_def.hooks.on_after_import(ctx)
+    except Exception as exc_hook:
+        print(f"[IMPORT HOOK] Notice invoking on_after_import for {game_type}: {exc_hook}")
+
+
+def _try_extension_format_import(context, game_type, target_path, is_file):
+    """Delegate to ``UnifiedModelImporter`` for non-builtin format handlers or extension games."""
+    try:
+        from pathlib import Path
+        from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.core.context import SetupContext
+        from setup_wizard.importing.format_registry import ImportRequest, get_format_registry
+        from setup_wizard.importing.pipeline import UnifiedModelImporter
+
+        hub = get_registry_hub()
+        reg = get_format_registry()
+        game_def = hub.games.get(game_type)
+        preferred = game_def.model_formats if game_def is not None else ()
+        raw = Path(target_path) if target_path else None
+        if raw is None:
+            return False
+        selected = raw if is_file and raw.is_file() else None
+        char_dir = raw.parent if selected is not None else raw
+        resolved = reg.resolve(char_dir, selected_file=selected, preferred_formats=preferred)
+        if resolved is None:
+            return False
+        handler, _ = resolved
+        is_ext_game = game_def is not None and not game_def.builtin
+        if handler.builtin and not is_ext_game:
+            return False
+        ctx = SetupContext(game_id=game_type, char_dir=str(char_dir), blender_context=context)
+        req = ImportRequest(
+            game_id=game_type,
+            char_dir=str(char_dir),
+            selected_file=str(selected) if selected is not None else "",
+        )
+        UnifiedModelImporter(hub=hub, format_registry=reg).run(ctx, req)
+        return True
+    except Exception as exc_ext:
+        print(f"[UNIFIED IMPORTER] Extension format dispatch notice: {exc_ext}")
+        return False
+
+
+def _find_first_fbx_in_path(target_path, find_fbx_fn=None):
+    """Locate the first valid ``.fbx`` file from a file or directory path."""
+    if not target_path:
+        return None
+    if not os.path.isdir(target_path) and target_path.lower().endswith(".fbx"):
+        if os.path.basename(target_path).startswith("._"):
+            real_c = os.path.join(os.path.dirname(target_path), os.path.basename(target_path)[2:])
+            return real_c if os.path.isfile(real_c) else None
+        return target_path
+    if callable(find_fbx_fn):
+        return find_fbx_fn(target_path)
+    if os.path.isdir(target_path):
+        for root, _, files in os.walk(target_path):
+            if "__MACOSX" in root:
+                continue
+            for f in files:
+                if f.startswith("._") or f.startswith("."):
+                    continue
+                if f.lower().endswith(".fbx"):
+                    return os.path.join(root, f)
+    return None
+
+
+def import_nte_character_model(context, target_path, operator=None):
+    """Import Neverness to Everness ``.uemodel`` files (single source of truth)."""
+    uemodel_paths = find_all_uemodel_files(target_path, include_siblings=True)
+    if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
+        msg = f"No .uemodel file found in: {target_path}"
+        if operator is not None:
+            operator.report({"ERROR"}, msg)
+        raise RuntimeError(msg)
+
+    primary_uemodel = uemodel_paths[0]
+    folder = target_path if os.path.isdir(target_path) else os.path.dirname(primary_uemodel)
+    filename = os.path.basename(primary_uemodel)
+    set_active_character_directory(folder)
+    cache_using_cache_key(get_cache(True), CHARACTER_MODEL_FOLDER_FILE_PATH, folder)
+    cache_using_cache_key(get_cache(True), NEVERNESS_TO_EVERNESS_ROOT_FOLDER_FILE_PATH, folder)
+    cache_using_cache_key(get_cache(True), NEVERNESS_TO_EVERNESS_SHADER_FILE_PATH, folder)
+    try:
+        context.scene["setup_wizard_imported_model_dir"] = folder
+        context.scene["setup_wizard_imported_uemodel_path"] = primary_uemodel
+    except Exception:
+        pass
+    print(f"[NTE SETUP] Cached character folder: {folder} ({len(uemodel_paths)} .uemodel files, primary: {filename})")
+
+    existing_objects = set(context.scene.objects)
+    for uemodel_path in uemodel_paths:
+        _import_nte_uemodel(context, uemodel_path)
+    new_nte_objects = [o for o in context.scene.objects if o not in existing_objects]
+    _merge_nte_secondary_armatures(context, new_nte_objects)
+    new_nte_objects = [o for o in context.scene.objects if o not in existing_objects]
+    _attach_nte_static_weapons(new_nte_objects)
+    _package_nte_import_into_collection(context, primary_uemodel, folder, existing_objects)
+    if operator is not None:
+        operator.report({"INFO"}, f"Imported {len(uemodel_paths)} NTE .uemodel file(s) (primary: {filename})")
+    return {"folder": folder, "primary_model": primary_uemodel, "new_objects": new_nte_objects}
+
+
+def import_sp_character_model(context, target_path, operator=None):
+    """Import Silver Palace ``.uemodel`` files (single source of truth)."""
+    from setup_wizard.utils.sp_json_parser import resolve_sp_asset_root
+
+    sp_root = resolve_sp_asset_root(target_path)
+    scan_target = (
+        sp_root
+        if (sp_root and os.path.isdir(sp_root) and not os.path.isdir(target_path))
+        else target_path
+    )
+    uemodel_paths = find_all_uemodel_files(scan_target, include_siblings=True)
+    if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
+        uemodel_paths = find_all_uemodel_files(target_path, include_siblings=True)
+    if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
+        msg = f"No .uemodel file found in: {target_path}"
+        if operator is not None:
+            operator.report({"ERROR"}, msg)
+        raise RuntimeError(msg)
+
+    # Prefer Body01 as primary so the main armature is the Body skeleton
+    uemodel_paths.sort(key=lambda p: (0 if "body" in os.path.basename(p).lower() else 1, os.path.basename(p).lower()))
+    primary_uemodel = uemodel_paths[0]
+    folder = (
+        sp_root
+        if (sp_root and os.path.isdir(sp_root))
+        else (target_path if os.path.isdir(target_path) else os.path.dirname(primary_uemodel))
+    )
+    filename = os.path.basename(primary_uemodel)
+    set_active_character_directory(folder)
+    cache_using_cache_key(get_cache(True), CHARACTER_MODEL_FOLDER_FILE_PATH, folder)
+    cache_using_cache_key(get_cache(True), SILVER_PALACE_ROOT_FOLDER_FILE_PATH, folder)
+    cache_using_cache_key(get_cache(True), SILVER_PALACE_SHADER_FILE_PATH, folder)
+    try:
+        context.scene["setup_wizard_imported_model_dir"] = folder
+        context.scene["setup_wizard_imported_uemodel_path"] = primary_uemodel
+    except Exception:
+        pass
+
+    existing_sp_objects = set(context.scene.objects)
+    for uemodel_path in uemodel_paths:
+        _import_wuwa_uemodel(context, uemodel_path)
+    new_sp_objects = [o for o in context.scene.objects if o not in existing_sp_objects]
+    _merge_nte_secondary_armatures(context, new_sp_objects)
+    _package_nte_import_into_collection(context, primary_uemodel, folder, existing_sp_objects)
+    if operator is not None:
+        operator.report({"INFO"}, f"Imported {len(uemodel_paths)} Silver Palace .uemodel file(s) (primary: {filename})")
+    return {"folder": folder, "primary_model": primary_uemodel, "new_objects": new_sp_objects}
+
+
+def import_wuwa_character_model(context, target_path, is_file=False, operator=None, find_fbx_fn=None):
+    """Import Wuthering Waves ``.uemodel`` or ``.fbx`` files (single source of truth)."""
+    uemodel_path = find_largest_uemodel_file(target_path)
+    fbx_path = None
+    if not uemodel_path:
+        fbx_path = _find_first_fbx_in_path(target_path, find_fbx_fn=find_fbx_fn)
+
+    if not uemodel_path and not fbx_path:
+        msg = f"No .uemodel or .fbx file found in: {target_path}"
+        if operator is not None:
+            operator.report({"ERROR"}, msg)
+        raise RuntimeError(msg)
+
+    folder = os.path.dirname(uemodel_path or fbx_path) if (uemodel_path or fbx_path) else target_path
+    set_active_character_directory(folder)
+    cache_using_cache_key(get_cache(True), CHARACTER_MODEL_FOLDER_FILE_PATH, folder)
+    cache_using_cache_key(get_cache(True), WUTHERING_WAVES_ROOT_FOLDER_FILE_PATH, folder)
+    cache_using_cache_key(get_cache(True), WUTHERING_WAVES_SHADER_FILE_PATH, folder)
+    try:
+        context.scene["setup_wizard_imported_model_dir"] = folder
+        if uemodel_path:
+            context.scene["setup_wizard_imported_uemodel_path"] = uemodel_path
+        elif fbx_path:
+            context.scene["setup_wizard_imported_fbx_path"] = fbx_path
+    except Exception:
+        pass
+
+    existing_objects = set(context.scene.objects)
+    if uemodel_path:
+        _import_wuwa_uemodels_with_profiles(context, folder, uemodel_path)
+    elif fbx_path:
+        _execute_fbx_import(fbx_path)
+
+    new_objects = [obj for obj in context.scene.objects if obj not in existing_objects]
+    armatures = [o for o in new_objects if o.type == "ARMATURE"]
+    meshes = [o for o in new_objects if o.type == "MESH"]
+
+    from setup_wizard.character_rig_setup.wuwa_rig_script import (
+        extract_clean_character_name,
+        get_model_prefix,
+    )
+
+    char_name = None
+    if armatures:
+        arm = armatures[0]
+        prefix = get_model_prefix(arm.name)
+        if prefix:
+            arm["ww_model_prefix"] = prefix
+        char_name = extract_clean_character_name(arm.name)
+        arm.name = f"{char_name}_Skeleton"
+
+    if not char_name and meshes:
+        char_name = extract_clean_character_name(meshes[0].name)
+
+    char_name = char_name or "Character"
+    for m in meshes:
+        if not m.name.startswith(char_name):
+            m.name = f"{char_name}_{m.name}"
+
+    char_col = bpy.data.collections.get(char_name)
+    if not char_col:
+        char_col = bpy.data.collections.new(char_name)
+        context.scene.collection.children.link(char_col)
+
+    for obj in new_objects:
+        if obj.name not in char_col.objects:
+            char_col.objects.link(obj)
+        for col in list(obj.users_collection):
+            if col != char_col:
+                col.objects.unlink(obj)
+
+    try:
+        from setup_wizard.character_custom_setups import run_character_setup_stage
+
+        run_character_setup_stage(
+            "after_import",
+            context=context,
+            game_type=GameType.WUTHERING_WAVES.name,
+            char_dir=folder,
+            meshes=meshes,
+            armature=armatures[0] if armatures else None,
+        )
+    except Exception as exc_cs:
+        print(f"[WW IMPORT] Notice in character custom setup (after_import): {exc_cs}")
+
+    if operator is not None:
+        operator.report({"INFO"}, f"Imported Wuthering Waves character: {char_name}")
+    return {
+        "folder": folder,
+        "char_name": char_name,
+        "armature": armatures[0] if armatures else None,
+        "meshes": meshes,
+        "new_objects": new_objects,
+    }
+
+
+def import_ake_character_model(context, target_path, operator=None):
+    """Import Arknights: Endfield ``.fbx`` files (single source of truth)."""
+    folder = target_path if os.path.isdir(target_path) else os.path.dirname(target_path)
+    fbx_path = _find_first_fbx_in_path(target_path)
+
+    from setup_wizard.import_order import (
+        ARKNIGHTS_ENDFIELD_ROOT_FOLDER_FILE_PATH,
+        ARKNIGHTS_ENDFIELD_SHADER_FILE_PATH,
+    )
+
+    set_active_character_directory(folder)
+    cache_using_cache_key(get_cache(True), CHARACTER_MODEL_FOLDER_FILE_PATH, folder)
+    cache_using_cache_key(get_cache(True), ARKNIGHTS_ENDFIELD_ROOT_FOLDER_FILE_PATH, folder)
+    cache_using_cache_key(get_cache(True), ARKNIGHTS_ENDFIELD_SHADER_FILE_PATH, folder)
+    try:
+        context.scene["setup_wizard_imported_model_dir"] = folder
+        if fbx_path:
+            context.scene["setup_wizard_imported_fbx_path"] = fbx_path
+    except Exception:
+        pass
+
+    existing_objects = set(bpy.data.objects)
+    if fbx_path:
+        _execute_fbx_import(fbx_path)
+    new_objects = [o for o in bpy.data.objects if o not in existing_objects]
+    handle_ake_post_import(context, new_objects)
+    if operator is not None:
+        operator.report({"INFO"}, "Imported Arknights: Endfield character model")
+    return {"folder": folder, "fbx_path": fbx_path, "new_objects": new_objects}
+
+
 class NTE_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
     """Sets Up Character for Neverness to Everness"""
 
@@ -1086,33 +1383,16 @@ class NTE_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
         if not _extract_archive_if_needed(self, context, tag="NTE SETUP"):
             return {"CANCELLED"}
 
-        uemodel_paths = find_all_uemodel_files(self.filepath, include_siblings=True)
-        if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
-            self.report({"ERROR"}, f"No .uemodel file found in: {self.filepath}")
+        try:
+            res = import_nte_character_model(context, self.filepath, operator=self)
+        except RuntimeError:
             return {"CANCELLED"}
-
-        primary_uemodel = uemodel_paths[0]
-        folder = self.filepath if os.path.isdir(self.filepath) else os.path.dirname(primary_uemodel)
-        filename = os.path.basename(primary_uemodel)
-        set_active_character_directory(folder)
-        cache_using_cache_key(get_cache(True), CHARACTER_MODEL_FOLDER_FILE_PATH, folder)
-        cache_using_cache_key(get_cache(True), NEVERNESS_TO_EVERNESS_ROOT_FOLDER_FILE_PATH, folder)
-        cache_using_cache_key(get_cache(True), NEVERNESS_TO_EVERNESS_SHADER_FILE_PATH, folder)
-        context.scene["setup_wizard_imported_model_dir"] = folder
-        context.scene["setup_wizard_imported_uemodel_path"] = primary_uemodel
-        print(f"[NTE SETUP] Cached character folder: {folder} ({len(uemodel_paths)} .uemodel files, primary: {filename})")
-
-        existing_objects = set(context.scene.objects)
-
-        for uemodel_path in uemodel_paths:
-            _import_nte_uemodel(context, uemodel_path)
-        new_nte_objects = [o for o in context.scene.objects if o not in existing_objects]
-        _merge_nte_secondary_armatures(context, new_nte_objects)
-        new_nte_objects = [o for o in context.scene.objects if o not in existing_objects]
-        _attach_nte_static_weapons(new_nte_objects)
-        _package_nte_import_into_collection(context, primary_uemodel, folder, existing_objects)
-        self.report({"INFO"}, f"Imported {len(uemodel_paths)} NTE .uemodel file(s) (primary: {filename})")
-
+        _fire_game_after_import_hook(
+            context,
+            self.game_type or GameType.NEVERNESS_TO_EVERNESS.name,
+            char_dir=res.get("folder", ""),
+            new_objects=res.get("new_objects"),
+        )
         return {"FINISHED"}
 
 
@@ -1212,109 +1492,18 @@ class WW_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
         if not _extract_archive_if_needed(self, context, tag="WW SETUP"):
             return {"CANCELLED"}
 
-        folder = self.filepath if os.path.isdir(self.filepath) else os.path.dirname(self.filepath)
-        uemodel_path = find_largest_uemodel_file(self.filepath)
-
-        fbx_path = None
-        if not uemodel_path:
-            if not os.path.isdir(self.filepath) and self.filepath.lower().endswith(".fbx"):
-                if os.path.basename(self.filepath).startswith("._"):
-                    real_c = os.path.join(os.path.dirname(self.filepath), os.path.basename(self.filepath)[2:])
-                    fbx_path = real_c if os.path.isfile(real_c) else None
-                else:
-                    fbx_path = self.filepath
-            elif os.path.isdir(self.filepath):
-                for root, _, files in os.walk(self.filepath):
-                    if "__MACOSX" in root:
-                        continue
-                    for f in files:
-                        if f.startswith("._") or f.startswith("."):
-                            continue
-                        if f.lower().endswith(".fbx"):
-                            fbx_path = os.path.join(root, f)
-                            break
-                    if fbx_path:
-                        break
-
-        from setup_wizard.import_order import (
-            WUTHERING_WAVES_ROOT_FOLDER_FILE_PATH,
-            WUTHERING_WAVES_SHADER_FILE_PATH,
-        )
-
-        set_active_character_directory(folder)
-        cache_using_cache_key(get_cache(True), CHARACTER_MODEL_FOLDER_FILE_PATH, folder)
-        cache_using_cache_key(get_cache(True), WUTHERING_WAVES_ROOT_FOLDER_FILE_PATH, folder)
-        cache_using_cache_key(get_cache(True), WUTHERING_WAVES_SHADER_FILE_PATH, folder)
-
-        existing_objects = set(context.scene.objects)
-
-        if uemodel_path:
-            try:
-                _import_wuwa_uemodels_with_profiles(context, folder, uemodel_path)
-            except Exception as exc:
-                self.report({'ERROR'}, f'Error importing .uemodel: {exc}')
-                return {'CANCELLED'}
-        elif fbx_path and os.path.isfile(fbx_path):
-            _execute_fbx_import(fbx_path)
-        else:
-            self.report({"ERROR"}, f"No valid .uemodel or .fbx found in {self.filepath}")
-            return {"CANCELLED"}
-
-        # Organize imported objects
-        new_objects = [obj for obj in context.scene.objects if obj not in existing_objects]
-        armatures = [o for o in new_objects if o.type == 'ARMATURE']
-        meshes = [o for o in new_objects if o.type == 'MESH']
-
-        from setup_wizard.character_rig_setup.wuwa_rig_script import (
-            extract_clean_character_name,
-            get_model_prefix,
-        )
-
-        char_name = None
-        if armatures:
-            arm = armatures[0]
-            prefix = get_model_prefix(arm.name)
-            if prefix:
-                arm["ww_model_prefix"] = prefix
-            char_name = extract_clean_character_name(arm.name)
-            arm.name = f"{char_name}_Skeleton"
-
-        if not char_name and meshes:
-            char_name = extract_clean_character_name(meshes[0].name)
-
-        char_name = char_name or "Character"
-
-        for m in meshes:
-            if not m.name.startswith(char_name):
-                m.name = f"{char_name}_{m.name}"
-
-        # Create character collection
-        char_col = bpy.data.collections.get(char_name)
-        if not char_col:
-            char_col = bpy.data.collections.new(char_name)
-            context.scene.collection.children.link(char_col)
-
-        for obj in new_objects:
-            if obj.name not in char_col.objects:
-                char_col.objects.link(obj)
-            for col in list(obj.users_collection):
-                if col != char_col:
-                    col.objects.unlink(obj)
-
         try:
-            from setup_wizard.character_custom_setups import run_character_setup_stage
-            run_character_setup_stage(
-                "after_import",
-                context=context,
-                game_type=GameType.WUTHERING_WAVES.name,
-                char_dir=folder,
-                meshes=meshes,
-                armature=armatures[0] if armatures else None,
-            )
-        except Exception as exc_cs:
-            print(f"[WW SETUP] Notice in character custom setup (after_import): {exc_cs}")
-
-        self.report({"INFO"}, f"Imported Wuthering Waves character: {char_name}")
+            res = import_wuwa_character_model(context, self.filepath, operator=self)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Error importing WuWa model: {exc}")
+            return {"CANCELLED"}
+        folder = res.get("folder", "")
+        _fire_game_after_import_hook(
+            context,
+            self.game_type or GameType.WUTHERING_WAVES.name,
+            char_dir=folder,
+            new_objects=res.get("new_objects"),
+        )
         if self.next_step_idx:
             NextStepInvoker().invoke(
                 self.next_step_idx,
@@ -1592,50 +1781,14 @@ class AKE_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
         if not _extract_archive_if_needed(self, context, tag="AKE SETUP"):
             return {"CANCELLED"}
 
-        folder = self.filepath if os.path.isdir(self.filepath) else os.path.dirname(self.filepath)
-        fbx_path = None
-        if not os.path.isdir(self.filepath) and self.filepath.lower().endswith(".fbx"):
-            if os.path.basename(self.filepath).startswith("._"):
-                real_c = os.path.join(os.path.dirname(self.filepath), os.path.basename(self.filepath)[2:])
-                fbx_path = real_c if os.path.isfile(real_c) else None
-            else:
-                fbx_path = self.filepath
-        elif os.path.isdir(self.filepath):
-            for root, _, files in os.walk(self.filepath):
-                if "__MACOSX" in root:
-                    continue
-                for f in files:
-                    if f.startswith("._") or f.startswith("."):
-                        continue
-                    if f.lower().endswith(".fbx"):
-                        fbx_path = os.path.join(root, f)
-                        break
-                if fbx_path:
-                    break
-
-        from setup_wizard.import_order import (
-            ARKNIGHTS_ENDFIELD_ROOT_FOLDER_FILE_PATH,
-            ARKNIGHTS_ENDFIELD_SHADER_FILE_PATH,
+        res = import_ake_character_model(context, self.filepath, operator=self)
+        folder = res.get("folder", "")
+        _fire_game_after_import_hook(
+            context,
+            self.game_type or GameType.ARKNIGHTS_ENDFIELD.name,
+            char_dir=folder,
+            new_objects=res.get("new_objects"),
         )
-
-        set_active_character_directory(folder)
-        cache_using_cache_key(get_cache(True), CHARACTER_MODEL_FOLDER_FILE_PATH, folder)
-        cache_using_cache_key(get_cache(True), ARKNIGHTS_ENDFIELD_ROOT_FOLDER_FILE_PATH, folder)
-        cache_using_cache_key(get_cache(True), ARKNIGHTS_ENDFIELD_SHADER_FILE_PATH, folder)
-        try:
-            bpy.context.scene["setup_wizard_imported_model_dir"] = folder
-            if fbx_path:
-                bpy.context.scene["setup_wizard_imported_fbx_path"] = fbx_path
-        except Exception:
-            pass
-
-        existing_objects = set(bpy.data.objects)
-        if fbx_path:
-            _execute_fbx_import(fbx_path)
-
-        handle_ake_post_import(context, [o for o in bpy.data.objects if o not in existing_objects])
-
-        self.report({"INFO"}, f"Imported Arknights: Endfield character model")
         if self.next_step_idx:
             NextStepInvoker().invoke(
                 self.next_step_idx,
@@ -1840,9 +1993,7 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
                 self.report({"ERROR"}, f"Failed to extract archive: {e_ext}")
                 return {"CANCELLED"}
 
-        existing_materials = (
-            bpy.data.materials.values()
-        )  # used to track materials before and after importing character model
+        existing_objects_for_mats = set(bpy.data.objects)
         try:
             self.import_character_model(
                 character_model_file_path_or_directory, is_character_model_file
@@ -1904,14 +2055,22 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
             global IMPORTED_VIA_WIZARD
             IMPORTED_VIA_WIZARD = True
 
-            # Add fake user to all materials that were added when importing character model (to prevent unused materials from being cleaned up)
-            materials_imported_from_character_model = [
-                material
-                for material in bpy.data.materials.values()
-                if material not in existing_materials
-            ]
+            # Add fake user to all materials attached to newly imported character meshes (no global sweep)
+            from setup_wizard.materials.scope import iter_scoped_materials
+            new_imported_objects = [o for o in bpy.data.objects if o not in existing_objects_for_mats]
+            new_imported_meshes = [o for o in new_imported_objects if o.type == "MESH"]
+            materials_imported_from_character_model = iter_scoped_materials(
+                context, meshes=new_imported_meshes
+            )
             material_utils.add_fake_user_to_materials(
                 materials_imported_from_character_model
+            )
+
+            _fire_game_after_import_hook(
+                context,
+                self.game_type,
+                char_dir=character_model_directory,
+                new_objects=new_imported_objects,
             )
 
             NextStepInvoker().invoke(
@@ -1928,6 +2087,10 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
     def import_character_model(
         self, character_model_file_path_or_directory, is_character_model_file
     ):
+        if _try_extension_format_import(
+            bpy.context, self.game_type, character_model_file_path_or_directory, is_character_model_file
+        ):
+            return
         from setup_wizard.character_rig_setup.mmd_rig import find_pmx, import_pmx
         pmx = find_pmx(character_model_file_path_or_directory)
         if pmx:
@@ -1948,176 +2111,21 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
                     character_model_file_path_or_directory = real_f
 
         if self.game_type == GameType.NEVERNESS_TO_EVERNESS.name:
-            uemodel_paths = find_all_uemodel_files(character_model_file_path_or_directory, include_siblings=True)
-            if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
-                self.report({"ERROR"}, f"No .uemodel file found in: {character_model_file_path_or_directory}")
-                raise RuntimeError(f"No .uemodel file found in: {character_model_file_path_or_directory}")
-
-            primary_uemodel = uemodel_paths[0]
-            folder = (
-                character_model_file_path_or_directory
-                if os.path.isdir(character_model_file_path_or_directory)
-                else os.path.dirname(primary_uemodel)
-            )
-            filename = os.path.basename(primary_uemodel)
-            set_active_character_directory(folder)
-            cache_using_cache_key(get_cache(True), CHARACTER_MODEL_FOLDER_FILE_PATH, folder)
-            cache_using_cache_key(get_cache(True), NEVERNESS_TO_EVERNESS_ROOT_FOLDER_FILE_PATH, folder)
-            cache_using_cache_key(get_cache(True), NEVERNESS_TO_EVERNESS_SHADER_FILE_PATH, folder)
-            try:
-                bpy.context.scene["setup_wizard_imported_model_dir"] = folder
-                bpy.context.scene["setup_wizard_imported_uemodel_path"] = primary_uemodel
-            except Exception:
-                pass
-
-            existing_nte_objects = set(bpy.context.scene.objects)
-            for uemodel_path in uemodel_paths:
-                _import_nte_uemodel(bpy.context, uemodel_path)
-            new_nte_objects = [o for o in bpy.context.scene.objects if o not in existing_nte_objects]
-            _merge_nte_secondary_armatures(bpy.context, new_nte_objects)
-            new_nte_objects = [o for o in bpy.context.scene.objects if o not in existing_nte_objects]
-            _attach_nte_static_weapons(new_nte_objects)
-            _package_nte_import_into_collection(
-                bpy.context, primary_uemodel, folder, existing_nte_objects)
-            self.report({"INFO"}, f"Imported {len(uemodel_paths)} NTE .uemodel file(s) (primary: {filename})")
+            import_nte_character_model(bpy.context, character_model_file_path_or_directory, operator=self)
             return
 
         if self.game_type == GameType.SILVER_PALACE.name:
-            from setup_wizard.utils.sp_json_parser import resolve_sp_asset_root
-            sp_root = resolve_sp_asset_root(character_model_file_path_or_directory)
-            scan_target = (
-                sp_root
-                if (sp_root and os.path.isdir(sp_root) and not os.path.isdir(character_model_file_path_or_directory))
-                else character_model_file_path_or_directory
-            )
-            uemodel_paths = find_all_uemodel_files(scan_target, include_siblings=True)
-            if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
-                uemodel_paths = find_all_uemodel_files(character_model_file_path_or_directory, include_siblings=True)
-            if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
-                self.report({"ERROR"}, f"No .uemodel file found in: {character_model_file_path_or_directory}")
-                raise RuntimeError(f"No .uemodel file found in: {character_model_file_path_or_directory}")
-
-            # Prefer Body01 as primary so the main armature is the Body skeleton
-            uemodel_paths.sort(key=lambda p: (0 if "body" in os.path.basename(p).lower() else 1, os.path.basename(p).lower()))
-            primary_uemodel = uemodel_paths[0]
-            folder = (
-                sp_root
-                if (sp_root and os.path.isdir(sp_root))
-                else (
-                    character_model_file_path_or_directory
-                    if os.path.isdir(character_model_file_path_or_directory)
-                    else os.path.dirname(primary_uemodel)
-                )
-            )
-            filename = os.path.basename(primary_uemodel)
-            set_active_character_directory(folder)
-            cache_using_cache_key(get_cache(True), CHARACTER_MODEL_FOLDER_FILE_PATH, folder)
-            cache_using_cache_key(get_cache(True), SILVER_PALACE_ROOT_FOLDER_FILE_PATH, folder)
-            cache_using_cache_key(get_cache(True), SILVER_PALACE_SHADER_FILE_PATH, folder)
-            try:
-                bpy.context.scene["setup_wizard_imported_model_dir"] = folder
-                bpy.context.scene["setup_wizard_imported_uemodel_path"] = primary_uemodel
-            except Exception:
-                pass
-
-            existing_sp_objects = set(bpy.context.scene.objects)
-            for uemodel_path in uemodel_paths:
-                _import_wuwa_uemodel(bpy.context, uemodel_path)
-            new_sp_objects = [o for o in bpy.context.scene.objects if o not in existing_sp_objects]
-            _merge_nte_secondary_armatures(bpy.context, new_sp_objects)
-            _package_nte_import_into_collection(
-                bpy.context, primary_uemodel, folder, existing_sp_objects)
-            self.report({"INFO"}, f"Imported {len(uemodel_paths)} Silver Palace .uemodel file(s) (primary: {filename})")
+            import_sp_character_model(bpy.context, character_model_file_path_or_directory, operator=self)
             return
 
         if self.game_type == GameType.WUTHERING_WAVES.name:
-            uemodel_path = find_largest_uemodel_file(character_model_file_path_or_directory)
-            fbx_path = None
-            if not uemodel_path:
-                if is_character_model_file and character_model_file_path_or_directory.lower().endswith(".fbx"):
-                    fbx_path = character_model_file_path_or_directory
-                else:
-                    fbx_path = self.__find_fbx_file(character_model_file_path_or_directory)
-
-            if not uemodel_path and not fbx_path:
-                self.report({"ERROR"}, f"No .uemodel or .fbx file found in: {character_model_file_path_or_directory}")
-                raise RuntimeError(f"No .uemodel or .fbx file found in: {character_model_file_path_or_directory}")
-
-            folder = os.path.dirname(uemodel_path or fbx_path)
-            set_active_character_directory(folder)
-            cache_using_cache_key(get_cache(True), CHARACTER_MODEL_FOLDER_FILE_PATH, folder)
-            cache_using_cache_key(get_cache(True), WUTHERING_WAVES_ROOT_FOLDER_FILE_PATH, folder)
-            cache_using_cache_key(get_cache(True), WUTHERING_WAVES_SHADER_FILE_PATH, folder)
-            try:
-                bpy.context.scene["setup_wizard_imported_model_dir"] = folder
-                if uemodel_path:
-                    bpy.context.scene["setup_wizard_imported_uemodel_path"] = uemodel_path
-                elif fbx_path:
-                    bpy.context.scene["setup_wizard_imported_fbx_path"] = fbx_path
-            except Exception:
-                pass
-
-            existing_objects = set(bpy.context.scene.objects)
-            if uemodel_path:
-                _import_wuwa_uemodels_with_profiles(bpy.context, folder, uemodel_path)
-            elif fbx_path:
-                _execute_fbx_import(fbx_path)
-
-            # Organize imported objects
-            new_objects = [obj for obj in bpy.context.scene.objects if obj not in existing_objects]
-            armatures = [o for o in new_objects if o.type == 'ARMATURE']
-            meshes = [o for o in new_objects if o.type == 'MESH']
-
-            from setup_wizard.character_rig_setup.wuwa_rig_script import (
-                extract_clean_character_name,
-                get_model_prefix,
+            import_wuwa_character_model(
+                bpy.context,
+                character_model_file_path_or_directory,
+                is_file=bool(is_character_model_file),
+                operator=self,
+                find_fbx_fn=self.__find_fbx_file,
             )
-
-            char_name = None
-            if armatures:
-                arm = armatures[0]
-                prefix = get_model_prefix(arm.name)
-                if prefix:
-                    arm["ww_model_prefix"] = prefix
-                char_name = extract_clean_character_name(arm.name)
-                arm.name = f"{char_name}_Skeleton"
-
-            if not char_name and meshes:
-                char_name = extract_clean_character_name(meshes[0].name)
-
-            char_name = char_name or "Character"
-
-            for m in meshes:
-                if not m.name.startswith(char_name):
-                    m.name = f"{char_name}_{m.name}"
-
-            # Create character collection
-            char_col = bpy.data.collections.get(char_name)
-            if not char_col:
-                char_col = bpy.data.collections.new(char_name)
-                bpy.context.scene.collection.children.link(char_col)
-
-            for obj in new_objects:
-                if obj.name not in char_col.objects:
-                    char_col.objects.link(obj)
-                for col in list(obj.users_collection):
-                    if col != char_col:
-                        col.objects.unlink(obj)
-
-            try:
-                from setup_wizard.character_custom_setups import run_character_setup_stage
-                run_character_setup_stage(
-                    "after_import",
-                    context=bpy.context,
-                    game_type=GameType.WUTHERING_WAVES.name,
-                    char_dir=folder,
-                    meshes=meshes,
-                    armature=armatures[0] if armatures else None,
-                )
-            except Exception as exc_cs:
-                print(f"[WW IMPORT] Notice in character custom setup (after_import): {exc_cs}")
-
-            self.report({"INFO"}, f"Imported Wuthering Waves character: {char_name}")
             return
 
         character_model_file_path = (

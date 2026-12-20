@@ -25,6 +25,7 @@ from setup_wizard.domain.outline_material_data import OutlineMaterialGroup
 from setup_wizard.exceptions import UnsupportedMaterialDataJsonFormatException, UserInputException
 from setup_wizard.import_order import CHARACTER_MODEL_FOLDER_FILE_PATH, get_cache, get_active_character_directory
 from setup_wizard.material_data_import_setup.material_data_applier import MaterialDataApplier, MaterialDataAppliersFactory
+from setup_wizard.materials.scope import iter_scoped_materials
 from setup_wizard.parsers.material_data_json_parsers import MaterialDataJsonParser, HoyoStudioMaterialDataJsonParser, \
     UABEMaterialDataJsonParser, UnknownHoyoStudioMaterialDataJsonParser
 from setup_wizard.utils.genshin_body_part_deducer import get_monster_body_part_name, get_npc_mesh_body_part_name, \
@@ -98,7 +99,8 @@ class GameMaterialDataImporter(ABC):
         # 1. Target Material selected.
         # 2. Shader Materials not renamed (regular setup).
         # 3. Shader Materials renamed. Search for material.
-        searched_materials = [material for material in bpy.data.materials.values() if 
+        scoped_mats = iter_scoped_materials(getattr(self, 'context', None))
+        searched_materials = [material for material in scoped_mats if
                               body_part in material.name and 
                               (self.material_names.MATERIAL_PREFIX in material.name or
                                self.material_names.MATERIAL_PREFIX_AFTER_RENAME in material.name) and
@@ -112,14 +114,14 @@ class GameMaterialDataImporter(ABC):
         # 1. Outline Material selected.
         # 2. Shader Materials not renamed (regular setup).
         # 3. Shader Materials renamed. Search for material.
-        searched_outlines_materials = [material for material in bpy.data.materials.values() if 
+        searched_outlines_materials = [material for material in scoped_mats if
                                        body_part in material.name and 
                                        (self.material_names.MATERIAL_PREFIX in material.name or
                                         self.material_names.MATERIAL_PREFIX_AFTER_RENAME in material.name) and
                                        ' Outlines' in material.name and
                                        not self.material_names.NIGHT_SOUL_OUTLINES_SUFFIX in material.name
         ] if body_part else []
-        searched_night_soul_outlines_materials = [material for material in bpy.data.materials.values() if 
+        searched_night_soul_outlines_materials = [material for material in scoped_mats if
                                        body_part in material.name and 
                                        self.material_names.MATERIAL_PREFIX_AFTER_RENAME in material.name and
                                        self.material_names.NIGHT_SOUL_OUTLINES_SUFFIX in material.name
@@ -149,7 +151,7 @@ class GameMaterialDataImporter(ABC):
             or searched_outlines_material
         )
         if not outlines_material:
-            for mat in bpy.data.materials.values():
+            for mat in scoped_mats:
                 m_name = mat.name
                 if 'outline' in m_name.lower() and not (getattr(self.material_names, 'NIGHT_SOUL_OUTLINES_SUFFIX', 'Night Soul Outlines') in m_name):
                     outlines_material = mat
@@ -310,9 +312,10 @@ class GenshinImpactMaterialDataImporter(GameMaterialDataImporter):
                 character_type = CharacterType.NPC
             elif 'Equip' in file.name:
                 stem = PurePosixPath(file.name).stem
-                equipment = next((m for m in bpy.data.materials if m.get('_genshin_equipment')
+                scoped_mats_eq = iter_scoped_materials(getattr(self, 'context', None))
+                equipment = next((m for m in scoped_mats_eq if m.get('_genshin_equipment')
                                   and m.get('_original_material_name') == stem), None)
-                if equipment is None and any(m.get('_genshin_equipment') for m in bpy.data.materials):
+                if equipment is None and any(m.get('_genshin_equipment') for m in scoped_mats_eq):
                     # Alternate weapon skins in the folder must not overwrite
                     # the shared Body template or another equipment material.
                     continue
@@ -540,7 +543,7 @@ class GenshinImpactMaterialDataImporter(GameMaterialDataImporter):
 
     def _apply_outline_diffuse_fallback_if_unmodified(self):
         """Link diffuse Color to Outline Color 1..5 when all template sentinel colors are unmodified."""
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials(getattr(self, 'context', None)):
             if 'outline' not in mat.name.lower() or 'face' in mat.name.lower() or not mat.node_tree:
                 continue
             pt = mat.node_tree.nodes.get(self.shader_node_names.OUTLINES_SHADER) or \
@@ -818,7 +821,7 @@ class HonkaiStarRailMaterialDataImporter(GameMaterialDataImporter):
                         break
 
         if not mat:
-            for m in bpy.data.materials.values():
+            for m in iter_scoped_materials(getattr(self, 'context', None)):
                 if m.name.endswith('Outlines'):
                     continue
                 if (prefix and prefix in m.name) or (prefix_after and prefix_after in m.name):
@@ -854,7 +857,7 @@ class HonkaiStarRailMaterialDataImporter(GameMaterialDataImporter):
                           bpy.data.materials.get(f'{prefix_after}Face Outlines'))
 
         if not ol_mat:
-            for m in bpy.data.materials.values():
+            for m in iter_scoped_materials(getattr(self, 'context', None)):
                 if 'outlines' in m.name.lower() and ((prefix and prefix in m.name) or (prefix_after and prefix_after in m.name)):
                     if body_part.lower() in m.name.lower():
                         ol_mat = m
@@ -1621,7 +1624,7 @@ class HonkaiImpact3rdMaterialDataImporter(GameMaterialDataImporter):
         eye_atlas_tex_ids = set()
         mouth_materials_using_eye_atlas = set()
 
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials():
             if not mat.use_nodes or not mat.node_tree:
                 continue
             m_low = mat.name.lower()
@@ -1785,14 +1788,15 @@ class HonkaiImpact3rdMaterialDataImporter(GameMaterialDataImporter):
         # Align Left Eye initial Eye Type to Right Eye when JSON put Eye_L in col 0
         # (e.g. Kiana HoV: Eye_R=(0, 0.25) -> type 2, Eye_L=(0, 0.50) while matching L tile is (0.25, 0.25) -> type 2).
         right_eye_type = None
-        for m in bpy.data.materials:
+        hi3_scoped_mats = iter_scoped_materials()
+        for m in hi3_scoped_mats:
             if m and m.node_tree and m.get("_hi3_eye_side") == "R":
                 gn = m.node_tree.nodes.get("HI3_Eye_Atlas_Controller")
                 if gn and "Eye Type" in gn.inputs:
                     right_eye_type = int(gn.inputs["Eye Type"].default_value)
                     break
         if right_eye_type is not None:
-            for m in bpy.data.materials:
+            for m in hi3_scoped_mats:
                 if m and m.node_tree and m.get("_hi3_eye_needs_pair_sync"):
                     gn = m.node_tree.nodes.get("HI3_Eye_Atlas_Controller")
                     if gn and "Eye Type" in gn.inputs:

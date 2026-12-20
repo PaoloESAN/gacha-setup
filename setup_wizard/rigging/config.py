@@ -176,6 +176,13 @@ def apply_rig_config_to_armature(
             hub=hub,
         )
 
+    # Rig hygiene: prune dangling constraints & invalid/missing-bone drivers
+    if getattr(getattr(rig, "data", None), "bones", None) is not None:
+        from setup_wizard.rigging.hygiene import run_rig_hygiene
+
+        h = run_rig_hygiene(rig)
+        counts["hygiene"] = int(h.get("constraints_pruned", 0)) + int(h.get("drivers_pruned", 0))
+
     try:
         rig["gacha_rig_config_applied"] = True
         if game_id:

@@ -32,6 +32,8 @@ if bpy is not None:
                 arm = resolve_settings_armature(context)
                 if arm is None:
                     return False
+                if getattr(arm, "gacha_settings_tab", "CHARACTER") != "CHARACTER":
+                    return False
                 game_id = detect_armature_game(arm) or ""
                 if not game_id:
                     return False
@@ -58,7 +60,10 @@ if bpy is not None:
             gdef = hub.games.get(game_id)
             if gdef is not None:
                 layout.label(text=f"Game: {gdef.display_name}", icon="OUTLINER_OB_ARMATURE")
-            draw_registered_extension_sections(layout, context, arm, game_id, hub=hub)
+            is_builtin = bool(gdef is not None and gdef.builtin)
+            draw_registered_extension_sections(
+                layout, context, arm, game_id, hub=hub, include_profile_ui=not is_builtin
+            )
 
     CLASSES = (GACHA_PT_ExtensionCharacterSettings,)
 

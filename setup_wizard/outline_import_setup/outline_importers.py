@@ -69,6 +69,8 @@ class GenshinImpactOutlineNodeGroupImporter(GameOutlineNodeGroupImporter):
         filepath = get_shader_file_path(GameType.GENSHIN_IMPACT.name, 'outlines') or get_shader_file_path(GameType.GENSHIN_IMPACT.name, 'main')
 
         if filepath and os.path.isfile(filepath):
+            from setup_wizard.materials.scope import record_template_node_groups
+            record_template_node_groups(self.outlines_node_group_names)
             for outline_node_group_name in self.outlines_node_group_names:
                 if not bpy.data.node_groups.get(outline_node_group_name):
                     inner_path = 'NodeTree'
@@ -101,6 +103,8 @@ class HonkaiStarRailOutlineNodeGroupImporter(GameOutlineNodeGroupImporter):
         filepath = get_shader_file_path(self.blender_operator.game_type or GameType.HONKAI_STAR_RAIL.name, 'main')
 
         if filepath and os.path.isfile(filepath):
+            from setup_wizard.materials.scope import record_template_node_groups
+            record_template_node_groups(self.outlines_node_group_names)
             for outline_node_group_name in self.outlines_node_group_names:
                 if not bpy.data.node_groups.get(outline_node_group_name):
                     inner_path = 'NodeTree'
@@ -144,6 +148,8 @@ class PunishingGrayRavenOutlineNodeGroupImporter(GameOutlineNodeGroupImporter):
     def import_outline_node_group(self):
         filepath = get_shader_file_path(GameType.PUNISHING_GRAY_RAVEN.name, 'main')
         if filepath and os.path.isfile(filepath):
+            from setup_wizard.materials.scope import record_template_node_groups
+            record_template_node_groups(self.outlines_node_group_names)
             for outline_node_group_name in self.outlines_node_group_names:
                 if not bpy.data.node_groups.get(outline_node_group_name):
                     inner_path = 'NodeTree'
@@ -173,6 +179,8 @@ class HonkaiImpact3rdOutlineNodeGroupImporter(GameOutlineNodeGroupImporter):
     def import_outline_node_group(self):
         filepath = get_shader_file_path(GameType.HONKAI_IMPACT_3RD.name, 'main')
         if filepath and os.path.isfile(filepath):
+            from setup_wizard.materials.scope import record_template_node_groups
+            record_template_node_groups(self.outlines_node_group_names)
             for outline_node_group_name in self.outlines_node_group_names:
                 if not bpy.data.node_groups.get(outline_node_group_name):
                     inner_path = 'NodeTree'
@@ -228,6 +236,8 @@ class ZenlessZoneZeroOutlineNodeGroupImporter(GameOutlineNodeGroupImporter):
                 filepath = os.path.join(addon_dir, 'shaders', 'zzz', 'ZZZ Setup File V2.0.blend')
 
         if filepath and os.path.isfile(filepath):
+            from setup_wizard.materials.scope import record_template_node_groups
+            record_template_node_groups(self.outlines_node_group_names)
             for outline_node_group_name in self.outlines_node_group_names:
                 if not bpy.data.node_groups.get(outline_node_group_name):
                     inner_path = 'NodeTree'

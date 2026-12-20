@@ -392,7 +392,8 @@ def sync_ake_shader_properties(scene=None, context=None, strict_character=False)
     elif strict_character:
         return
     else:
-        target_materials = [m for m in bpy.data.materials if m and m.node_tree]
+        from setup_wizard.materials.scope import iter_scoped_materials
+        target_materials = [m for m in iter_scoped_materials(context) if m and m.node_tree]
 
     # 1b. Update material group nodes (fast O(1) RNA lookups, only if value differs)
     applied_colors = set()
@@ -751,10 +752,17 @@ class AKE_PT_Rig_Character_Settings(Panel):
 
         # Sliders follow the selected character: they show its actual values
         # and only edit its materials (independent per character).
-        try:
-            pull_ake_panel_values(scene, context)
-        except Exception:
-            pass
+        from setup_wizard.ui.settings_engine.bindings import (
+            draw_animate_mode_button,
+            draw_hair_clothes_physics_section,
+            schedule_deferred_panel_pull,
+        )
+        from setup_wizard.ui.character_settings_utils import has_active_character_changed
+        if has_active_character_changed(context):
+            schedule_deferred_panel_pull(
+                "ake_panel_pull",
+                lambda: pull_ake_panel_values(bpy.context.scene, bpy.context, force=True),
+            )
 
         arm = None
         try:
@@ -764,13 +772,7 @@ class AKE_PT_Rig_Character_Settings(Panel):
             pass
 
         # 0. Animate Mode (fast playback: lightweight materials, no outlines)
-        from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
-        is_anim = is_genshin_animate_mode(arm, context=context)
-        layout.operator(
-            "genshin.toggle_animate_mode",
-            text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
-            icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF"
-        )
+        draw_animate_mode_button(layout, context, arm)
 
         # 1. Lighting Mode / Presets
         col_light = layout.column(align=True)
@@ -818,21 +820,7 @@ class AKE_PT_Rig_Character_Settings(Panel):
         col_rain.prop(scene, "ake_rain_on", text="Enable Rain")
 
         # 4. Hair & Clothes Physics
-        box_physics = layout.box()
-        box_physics.label(text="Hair & Clothes Physics", icon="PHYSICS")
-        col_physics = box_physics.column(align=True)
-        try:
-            from setup_wizard.character_rig_setup.rig_ui_utils import has_hair_clothes_physics
-            physics_present = has_hair_clothes_physics(context)
-        except Exception:
-            physics_present = False
-
-        if physics_present:
-            col_physics.prop(scene, "gi_hair_physics_influence", text="Hair Physics", slider=True)
-            col_physics.prop(scene, "gi_clothes_physics_influence", text="Clothes Physics", slider=True)
-            box_physics.column(align=True).operator("hoyoverse.remove_hair_clothes_physics", text="Remove Physics", icon="PANEL_CLOSE")
-        else:
-            col_physics.operator("hoyoverse.apply_hair_clothes_physics", text="Apply Physics", icon="FILE_REFRESH")
+        draw_hair_clothes_physics_section(layout, context)
 
 
 def register_ake_properties():

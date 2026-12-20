@@ -624,152 +624,25 @@ def _apply_zzz_parity_wuwa(rig_obj, context, orig_arm_name):
     except Exception as ex_fol:
         print(f"[WUWA RIG] head/neck follow notice: {ex_fol}")
 
-    # Switch targets: solo huesos existentes (WuWa no tiene torso.002)
-    _sw_cands = ["root", "root.001", "root.002", "torso", "chest"]
-    _sw_targets = [_b for _b in _sw_cands if _b in rig_obj.pose.bones]
-    _sw_default = (_sw_targets.index("root.002") + 1) if "root.002" in _sw_targets else 1
-    _sw_items = [("P0", "None", ""), ("P1", "root", ""), ("P2", "root.001", ""),
-                 ("P3", "root.002", ""), ("P4", "torso", ""), ("P5", "chest", "")]
-    # head-controller sigue a neck DIRECTO (sin objeto Head_Pole en escena:
-    # el empty global se lo robaban entre personajes y quedaba huerfano).
-    # Limpieza: se elimina Head_Pole preexistente SOLO si cuelga de este rig.
+    # Shared head-controller + MCH-head-controller-parent + SWITCH PARENT + CHILD_OF
     try:
         bpy.ops.object.mode_set(mode='OBJECT')
-        _hp_old = bpy.data.objects.get("Head_Pole")
-        if _hp_old is not None and getattr(_hp_old, "parent", None) == rig_obj:
-            try:
-                bpy.data.objects.remove(_hp_old, do_unlink=True)
-            except Exception:
-                pass
-        ctx.view_layer.objects.active = rig_obj
-        bpy.ops.object.mode_set(mode='POSE')
-        _head_pb = rig_obj.pose.bones.get(_head_name) if _head_name else None
-        _hc_pb = rig_obj.pose.bones.get("head-controller")
-        if _head_pb is not None and _hc_pb is not None:
-            for _c in [c for c in _head_pb.constraints if c.type == 'DAMPED_TRACK']:
-                try:
-                    _head_pb.constraints.remove(_c)
-                except Exception:
-                    pass
-            _dt = _head_pb.constraints.new('DAMPED_TRACK')
-            _dt.target = rig_obj
-            _dt.subtarget = "head-controller"
-            _dt.track_axis = _wuwa_head_track_axis(rig_obj, _head_pb.name)
-            try:
-                _drv = _dt.driver_add("influence").driver
-                _drv.type = 'SCRIPTED'
-                _drv.expression = 'bone'
-                _vv = _drv.variables.new()
-                _vv.name = "bone"
-                _vv.type = 'SINGLE_PROP'
-                _vv.targets[0].id = rig_obj
-                _vv.targets[0].data_path = 'pose.bones["plate-settings"]["Use Head Controller"]'
-            except Exception:
-                pass
-            for _c in [c for c in _hc_pb.constraints if c.type == 'DAMPED_TRACK']:
-                try:
-                    _hc_pb.constraints.remove(_c)
-                except Exception:
-                    pass
-            _pole_bone = "neck" if "neck" in rig_obj.pose.bones else (_head_name or "head")
-            _dt2 = _hc_pb.constraints.new('DAMPED_TRACK')
-            _dt2.target = rig_obj
-            _dt2.subtarget = _pole_bone
-            _dt2.head_tail = 0.0
-            _dt2.track_axis = "TRACK_NEGATIVE_Z"
-            try:
-                _drv2 = _dt2.driver_add("influence").driver
-                _drv2.type = 'SCRIPTED'
-                _drv2.expression = 'bone'
-                _vv2 = _drv2.variables.new()
-                _vv2.name = "bone"
-                _vv2.type = 'SINGLE_PROP'
-                _vv2.targets[0].id = rig_obj
-                _vv2.targets[0].data_path = 'pose.bones["plate-settings"]["Use Head Controller"]'
-            except Exception:
-                pass
-        _star = bpy.data.objects.get("head-control-shape") or bpy.data.objects.get("primo-joint")
-        if _hc_pb is not None and _star is not None:
-            try:
-                _hc_pb.custom_shape = _star
-                _hc_pb.use_custom_shape_bone_size = False
-                _hc_pb.custom_shape_scale_xyz = (0.035, 0.035, 0.035)
-            except Exception:
-                pass
-        if _hc_pb is not None:
-            try:
-                _hc_pb["parent_switch"] = _sw_default
-                _hc_pb.id_properties_ui("parent_switch").update(
-                    items=_sw_items, default=_sw_default, description="Head Controller Parent")
-            except Exception:
-                pass
-        _mch_pb = rig_obj.pose.bones.get("MCH-head-controller-parent")
-        if _mch_pb is not None and _hc_pb is not None and _sw_targets:
-            try:
-                _const = _mch_pb.constraints.get("SWITCH PARENT") or _mch_pb.constraints.new('ARMATURE')
-                _const.name = "SWITCH PARENT"
-                while len(_const.targets) < len(_sw_targets):
-                    _const.targets.new()
-                for _i, _sub in enumerate(_sw_targets):
-                    try:
-                        _const.targets[_i].target = rig_obj
-                        _const.targets[_i].subtarget = _sub
-                    except Exception:
-                        pass
-                for _x in range(len(_sw_targets)):
-                    try:
-                        _dr = _const.targets[_x].driver_add("weight").driver
-                        _vr = _dr.variables.new()
-                        _vr.name = "toggle"
-                        _vr.type = 'SINGLE_PROP'
-                        _vr.targets[0].id = rig_obj
-                        _vr.targets[0].data_path = 'pose.bones["head-controller"]["parent_switch"]'
-                        _dr.type = 'SCRIPTED'
-                        _dr.expression = "toggle == " + str(_x + 1)
-                    except Exception:
-                        pass
-                _const.enabled = False
-                _const.enabled = True
-            except Exception as ex_sw:
-                print(f"[WUWA RIG] head parent switch notice: {ex_sw}")
-    except Exception as ex_head:
-        print(f"[WUWA RIG] head-controller pose notice: {ex_head}")
-        try:
-            ctx.view_layer.objects.active = rig_obj
-            bpy.ops.object.mode_set(mode='POSE')
-        except Exception:
-            pass
+    except Exception:
+        pass
+    from setup_wizard.rigging.common_rig_passes import setup_head_controller
+    setup_head_controller(
+        ctx,
+        rig_obj,
+        head_bone_name=_head_name,
+        add_child_of_constraints=_add_childof,
+        ensure_bones=False,
+    )
 
-    if _add_childof:
-        for _cb in ["hand_ik.L", "hand_ik.R", "foot_ik.R", "foot_ik.L", "torso", "root"]:
-            _pb_c = rig_obj.pose.bones.get(_cb)
-            if _pb_c is not None and not any(c.type == 'CHILD_OF' for c in _pb_c.constraints):
-                try:
-                    _pb_c.constraints.new('CHILD_OF')
-                except Exception:
-                    pass
-    bpy.ops.object.mode_set(mode='OBJECT')
-
-    # Pase final EDIT: re-afirma parenting
+    # Pase final EDIT: re-afirma plate->head y trio root idempotente
     try:
         ctx.view_layer.objects.active = rig_obj
         bpy.ops.object.mode_set(mode='EDIT')
         _eb2 = rig_obj.data.edit_bones
-        _mch2 = _eb2.get("MCH-head-controller-parent")
-        _hc2 = _eb2.get("head-controller")
-        if _hc2 is not None:
-            if _mch2 is None:
-                _mch2 = _eb2.new("MCH-head-controller-parent")
-                _mch2.head = _hc2.head.copy()
-                _mch2.tail = _hc2.head.copy()
-                _mch2.tail.y += 0.05
-                if (_mch2.tail - _mch2.head).length < 0.01:
-                    _mch2.length = 0.05
-                _mch2.roll = 0
-                _mch2.parent = None
-                _mch2.use_deform = False
-            if _hc2.parent != _mch2:
-                _hc2.parent = _mch2
         _pl2 = _eb2.get("plate-settings")
         _hd2 = _eb2.get(_head_name) if _head_name else None
         if _pl2 is not None and _hd2 is not None and _pl2.parent != _hd2:

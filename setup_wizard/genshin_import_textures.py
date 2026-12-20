@@ -64,16 +64,39 @@ class GI_OT_GenshinImportTextures(Operator, ImportHelper, CustomOperatorProperti
         status = texture_importer_service.import_textures()
 
         if status == {'FINISHED'}:
+            try:
+                from setup_wizard.core.user_store import UserConfigStore
+                from setup_wizard.materials.scope import (
+                    apply_extension_texture_resolvers,
+                    resolve_active_character_scope,
+                )
+
+                shader_id = UserConfigStore().get_preferred_shader(self.game_type) or ""
+                scope = resolve_active_character_scope(context)
+                apply_extension_texture_resolvers(
+                    self.game_type,
+                    shader_id,
+                    scope,
+                    character_dir=self.file_directory or "",
+                )
+            except Exception as exc:
+                print(f"[SETUP WIZARD] Notice applying extension texture resolvers ({self.game_type}): {exc}")
+
             texture_importer_service.set_default_values()
 
-        # Enforce persisted locked user shader defaults strictly on the active character's meshes
+        # Enforce persisted locked user shader defaults strictly on the active character's scope
         try:
-            from setup_wizard.materials.defaults_store import apply_user_locked_defaults_for_objects
             from setup_wizard.core.user_store import UserConfigStore
-            meshes = [o for o in context.scene.objects if o.type == 'MESH']
-            arm = next((o for o in context.scene.objects if o.type == 'ARMATURE'), None)
+            from setup_wizard.materials.scope import finalize_character_shader_defaults
+
             shader_id = UserConfigStore().get_preferred_shader(self.game_type) or ""
-            apply_user_locked_defaults_for_objects(self.game_type, shader_id, meshes, armature=arm)
+            finalize_character_shader_defaults(
+                self.game_type,
+                shader_id,
+                context,
+                isolate=False,
+                locked_only=True,
+            )
         except Exception:
             pass
 

@@ -221,3 +221,157 @@ def test_apply_rig_config_sets_plate_settings_follow_and_head_tracker():
     assert abs(plate["Head Follow"] - 0.25) < 1e-6
     assert abs(plate["Neck Follow"] - 0.5) < 1e-6
     assert plate["Use Head Controller"] == 1.0
+
+
+@pytest.mark.unit
+def test_resolve_bip001_map_handles_delimiters_and_dynamic_thumbs():
+    from setup_wizard.rigging.bone_maps import SP_UE5_TO_BIP001_MAP, resolve_bip001_map
+
+    # Standard Bip001 (underscored and spaced)
+    std = resolve_bip001_map(["Bip001_L_Finger0", "Bip001 L Finger0", "Bip001_Pelvis"])
+    assert std["Bip001_L_Finger0"] == "thumb.01.L"
+    assert std["Bip001 L Finger0"] == "thumb.01.L"
+    assert std["Bip001_Pelvis"] == "spine"
+
+    # With DEF- prefix
+    std_def = resolve_bip001_map(["Bip001 L Finger0", "Bip001 R UpperArm"], prefix="DEF-")
+    assert std_def["Bip001 L Finger0"] == "DEF-thumb.01.L"
+    assert std_def["Bip001 R UpperArm"] == "DEF-upper_arm.R"
+
+    # Sparkle 1-based Finger5 -> thumb when Finger0 is absent
+    sparkle = resolve_bip001_map(["Bip001 L Finger5", "Bip001 L Finger51", "Bip001 L Finger1"], prefix="DEF-")
+    assert sparkle["Bip001 L Finger5"] == "DEF-thumb.01.L"
+    assert sparkle["Bip001 L Finger51"] == "DEF-thumb.02.L"
+    assert sparkle["Bip001 L Finger1"] == "DEF-f_index.01.L"
+
+    # Bronya HoTr Finger6 -> thumb when Finger0 is absent (tip is Finger0Nub)
+    bronya = resolve_bip001_map(["Bip001 L Finger6", "Bip001 L Finger62", "Bip001 L Finger0Nub"], prefix="DEF-")
+    assert bronya["Bip001 L Finger6"] == "DEF-thumb.01.L"
+    assert bronya["Bip001 L Finger62"] == "DEF-thumb.03.L"
+
+    # SP UE5 Mannequin table covers all core bones
+    assert len(SP_UE5_TO_BIP001_MAP) >= 54
+    for key in ("pelvis", "thumb_01_l", "eyeBall_l", "chest_1_l"):
+        assert key in SP_UE5_TO_BIP001_MAP
+
+
+@pytest.mark.unit
+def test_bip001_rig_profiles_and_thin_wrappers():
+    import math
+    from dataclasses import FrozenInstanceError
+    from pathlib import Path
+    from setup_wizard.rigging import (
+        Bip001RigProfile,
+        HI3_RIG_PROFILE,
+        HNA_RIG_PROFILE,
+        HSR_RIG_PROFILE,
+        PGR_RIG_PROFILE,
+    )
+
+    assert isinstance(HI3_RIG_PROFILE, Bip001RigProfile)
+    assert isinstance(HNA_RIG_PROFILE, Bip001RigProfile)
+    assert isinstance(HSR_RIG_PROFILE, Bip001RigProfile)
+    assert isinstance(PGR_RIG_PROFILE, Bip001RigProfile)
+
+    with pytest.raises(FrozenInstanceError):
+        HSR_RIG_PROFILE.enable_sam_mirror = False  # type: ignore[misc]
+
+    # HNA profile invariants
+    assert HNA_RIG_PROFILE.game_tag == "HONKAI_NEXUS_ANIMA"
+    assert HNA_RIG_PROFILE.bip_norm_mode == "space"
+    assert HNA_RIG_PROFILE.map_limb_helpers_to_def001 is True
+    assert HNA_RIG_PROFILE.reset_hand_ik_euler_after_rename is True
+    assert HNA_RIG_PROFILE.rotate_final_hand_ik_widget_x is True
+    assert HNA_RIG_PROFILE.breast_widget_mode == "none"
+
+    # HSR profile invariants
+    assert HSR_RIG_PROFILE.game_tag == "HONKAI_STAR_RAIL"
+    assert HSR_RIG_PROFILE.bip_norm_mode == "prefix_space"
+    assert HSR_RIG_PROFILE.enable_sam_mirror is True
+    assert HSR_RIG_PROFILE.map_limb_helpers_to_def001 is False
+    assert HSR_RIG_PROFILE.align_metarig_hands_and_fingers is True
+    assert HSR_RIG_PROFILE.add_rim_lighting_bones is True
+    assert HSR_RIG_PROFILE.breast_widget_mode == "surface_clearance"
+    assert HSR_RIG_PROFILE.run_hsr_post_passes is True
+
+    # PGR profile invariants
+    assert PGR_RIG_PROFILE.game_tag == "PUNISHING_GRAY_RAVEN"
+    assert PGR_RIG_PROFILE.bip_norm_mode == "prefix"
+    assert PGR_RIG_PROFILE.unparent_miniature_empty is True
+    assert PGR_RIG_PROFILE.symmetrize_l_r_physics_bones is False
+    assert PGR_RIG_PROFILE.reparent_orphan_physics_bones is True
+    assert PGR_RIG_PROFILE.retarget_meshes_after_join is True
+    assert math.isclose(PGR_RIG_PROFILE.post_rigify_finger_roll_offset, math.pi / 2)
+    assert PGR_RIG_PROFILE.breast_widget_mode == "tail_offset"
+    assert PGR_RIG_PROFILE.run_pgr_visual_widgets is True
+    assert ("OppeinBoneL01", "DEF-breast.L") in PGR_RIG_PROFILE.extra_bone_map
+
+    # HI3 profile invariants
+    assert HI3_RIG_PROFILE.game_tag == "HONKAI_IMPACT_3RD"
+    assert HI3_RIG_PROFILE.bip_norm_mode == "prefix"
+    assert HI3_RIG_PROFILE.dynamic_thumb_mapping is True
+    assert HI3_RIG_PROFILE.validate_eye_bone_deformation is True
+    assert HI3_RIG_PROFILE.use_hi3_foot_toe_geometry is True
+    assert HI3_RIG_PROFILE.preserve_auxiliary_bones_mode is True
+    assert HI3_RIG_PROFILE.symmetrize_l_r_physics_bones is False
+    assert HI3_RIG_PROFILE.use_hi3_eye_rig is True
+    assert HI3_RIG_PROFILE.run_hi3_hooks is True
+
+    # Regression guard: the 4 wrappers must stay thin
+    rig_dir = Path(__file__).resolve().parents[2] / "setup_wizard" / "character_rig_setup"
+    for fname in ("hi3_rig_script.py", "hna_rig_script.py", "hsr_rig_script.py", "pgr_rig_script.py"):
+        line_count = len((rig_dir / fname).read_text(encoding="utf-8").splitlines())
+        assert line_count < 120, f"{fname} grew to {line_count} lines; keep game logic in bip001_rigify_core.py"
+
+
+@pytest.mark.unit
+def test_post_rigify_passes_contracts_and_no_local_duplicates():
+    import ast
+    from pathlib import Path
+    from setup_wizard.rigging.post_rigify_passes import (
+        COLORWHEEL_OBJECT_NAMES,
+        DEFAULT_CHILD_OF_BONES,
+        GI_FACE_PLATE_BONE_NAMES,
+        STANDARD_RENAME_BONES_LIST,
+        build_standard_rig_ui_splices,
+    )
+
+    assert len(STANDARD_RENAME_BONES_LIST) == 24
+    assert ("root-outer", "root") in STANDARD_RENAME_BONES_LIST
+    assert ("hand-ik-L", "hand_ik.L") in STANDARD_RENAME_BONES_LIST
+    assert len(COLORWHEEL_OBJECT_NAMES) == 8
+    assert len(DEFAULT_CHILD_OF_BONES) == 6
+    assert "Plate" in GI_FACE_PLATE_BONE_NAMES
+    assert "Mouth-Control" in GI_FACE_PLATE_BONE_NAMES
+
+    std_splices = build_standard_rig_ui_splices("abc123", split_factor=0.55, settings_mode="standard")
+    assert len(std_splices) == 15
+    assert any("Adjust Pupil Distance" in s["text"] for s in std_splices)
+
+    gi_splices = build_standard_rig_ui_splices("xyz789", split_factor=0.75, settings_mode="genshin")
+    assert len(gi_splices) == 15
+    assert any("Toggle Eyelid Constraints" in s["text"] for s in gi_splices)
+    assert any("split(factor=0.75" in s["text"] for s in gi_splices)
+
+    forbidden_defs = {
+        "bone_to_layer",
+        "drive_visibility_with_prop",
+        "searchForLayerCollection",
+        "disable_collection",
+        "move_collection_into_collection",
+    }
+    repo_root = Path(__file__).resolve().parents[2]
+    checked_files = [
+        repo_root / "setup_wizard" / "rigging" / "bip001_rigify_core.py",
+        repo_root / "setup_wizard" / "character_rig_setup" / "zzz_rig_script.py",
+        repo_root / "setup_wizard" / "character_rig_setup" / "npc_rig_script.py",
+        repo_root / "setup_wizard" / "character_rig_setup" / "rig_script.py",
+    ]
+    for path in checked_files:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        found = sorted(
+            node.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name in forbidden_defs
+        )
+        assert not found, f"{path.name} locally re-defines shared post-rigify helpers: {found}"

@@ -20,6 +20,12 @@ from setup_wizard.import_order import (
 from setup_wizard.texture_import_setup.texture_importer_types import GenshinTextureImporter, TextureImporterFactory, TextureImporterType
 from setup_wizard.utils.texture_utils import fix_missing_textures, load_or_get_image, scan_directory_for_textures
 from setup_wizard.utils.zzz_material_json import load_zzz_material_jsons, texture_environments
+from setup_wizard.materials.scope import (
+    iter_scoped_material_names,
+    iter_scoped_materials,
+    iter_scoped_node_groups,
+    iter_template_materials,
+)
 
 
 def _should_invert_wuwa_rgid(face_id_image):
@@ -135,7 +141,7 @@ class GenshinImpactTextureImporterFacade(GameTextureImporter):
         has_avatar_asset = (
             any(
                 _is_avatar_token(m.name) or _is_avatar_token(m.get('_original_material_name', ''))
-                for m in bpy.data.materials
+                for m in iter_scoped_materials()
             )
             or any(_is_avatar_token(obj.name) for obj in bpy.data.objects)
         )
@@ -143,7 +149,7 @@ class GenshinImpactTextureImporterFacade(GameTextureImporter):
             any(
                 'monster' in (m.name or '').lower()
                 or 'monster' in str(m.get('_original_material_name', '')).lower()
-                for m in bpy.data.materials
+                for m in iter_scoped_materials()
             )
             or any('monster' in obj.name.lower() for obj in bpy.data.objects)
         )
@@ -151,14 +157,14 @@ class GenshinImpactTextureImporterFacade(GameTextureImporter):
             any(
                 (m.name or '').lower().startswith('npc_')
                 or str(m.get('_original_material_name', '')).lower().startswith('npc_')
-                for m in bpy.data.materials
+                for m in iter_scoped_materials()
             )
             or any(obj.name.lower().startswith('npc_') for obj in bpy.data.objects)
         )
         is_avatar = (
-            any('avatar' in material_name.lower() and 'avatar_default_mat' not in material_name.lower() for material_name in bpy.data.materials.keys()) or
+            any('avatar' in material_name.lower() and 'avatar_default_mat' not in material_name.lower() for material_name in iter_scoped_material_names(self.context)) or
             any('avatar' in obj.name.lower() for obj in bpy.data.objects) or
-            any(k in bpy.data.materials for k in ['Body', 'Hair', 'Face', 'HoYoverse - Genshin Body', 'HoYoverse - Genshin Hair', 'HoYoverse - Genshin Face'])
+            any(k in iter_scoped_materials() for k in ['Body', 'Hair', 'Face', 'HoYoverse - Genshin Body', 'HoYoverse - Genshin Hair', 'HoYoverse - Genshin Face'])
         )
         if has_avatar_asset:
             texture_importer_type = TextureImporterType.AVATAR
@@ -176,7 +182,7 @@ class GenshinImpactTextureImporterFacade(GameTextureImporter):
         from setup_wizard.utils.mmd_model_adapter import apply_pmx_textures
         apply_pmx_textures(self.context)
         # Equipment exports keep their own material JSON and existing texture nodes.
-        for material in bpy.data.materials:
+        for material in iter_scoped_materials():
             if not material.get('_genshin_equipment') or material.name.endswith('Outlines'):
                 continue
             if material.get('_genshin_weapon_template'):
@@ -220,7 +226,7 @@ class GenshinImpactTextureImporterFacade(GameTextureImporter):
                 input_name = 'Use Shadow Ramp',
                 value = 0
             )
-            for mat in bpy.data.materials:
+            for mat in iter_scoped_materials():
                 if not getattr(mat, 'use_nodes', False) or not mat.node_tree:
                     continue
                 if 'outline' in mat.name.lower():
@@ -1088,7 +1094,7 @@ class ZenlessZoneZeroTextureImporterFacade(GameTextureImporter):
                     if link.from_node == tex_node:
                         links.remove(link)
 
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials():
             if not mat.node_tree:
                 continue
 
@@ -1405,7 +1411,7 @@ class ZenlessZoneZeroTextureImporterFacade(GameTextureImporter):
                                     obj.data.materials.pop(index=i)
 
         # Ensure all weapon mesh objects/slots are assigned a valid weapon material (Weapon 1)
-        weapon_mats = [m for m in bpy.data.materials if (m.name.startswith("ZZZ") or m.name.startswith("Kythera")) and "weapon" in m.name.lower()]
+        weapon_mats = [m for m in (iter_scoped_materials() + iter_template_materials()) if (m.name.startswith("ZZZ") or m.name.startswith("Kythera")) and "weapon" in m.name.lower()]
         main_weapon_mat = weapon_mats[0] if weapon_mats else None
 
         for obj in bpy.data.objects:
@@ -1453,8 +1459,8 @@ def sync_zzz_outline_textures(folder=None, filtered_files=None, main_prefix=None
         except Exception:
             filtered_files = []
 
-    outline_materials = [m for m in bpy.data.materials if "outlines" in m.name.lower() or m.name.endswith("Outlines") or "outline" in m.name.lower()]
-    main_materials = [m for m in bpy.data.materials if (m.name.startswith("ZZZ") or m.name.startswith("Kythera")) and m.node_tree and "outline" not in m.name.lower()]
+    outline_materials = [m for m in iter_scoped_materials() if "outlines" in m.name.lower() or m.name.endswith("Outlines") or "outline" in m.name.lower()]
+    main_materials = [m for m in iter_scoped_materials() if (m.name.startswith("ZZZ") or m.name.startswith("Kythera")) and m.node_tree and "outline" not in m.name.lower()]
 
     for outline_mat in outline_materials:
         if not outline_mat.node_tree:
@@ -1579,18 +1585,18 @@ def create_outline_image_copy(src_image, colorspace_name='Non-Color', suffix='_o
 
 def sync_genshin_outline_textures():
     """
-    Scans all Genshin outline materials in bpy.data.materials and syncs their Diffuse & Lightmap texture nodes
+    Scans all Genshin outline materials in iter_scoped_materials() and syncs their Diffuse & Lightmap texture nodes
     with loaded textures from corresponding main character materials.
     Creates a duplicate image datablock for lightmaps set to Non-Color so main character diffuse textures remain in sRGB.
     """
     outline_materials = [
-        m for m in bpy.data.materials if m.use_nodes and 
+        m for m in iter_scoped_materials() if m.use_nodes and 
         (('outlines' in m.name.lower() or m.name.endswith('Outlines')) and
          'night_soul' not in m.name.lower() and
          m.name != 'HoYoverse - Genshin Outlines')
     ]
     main_materials = [
-        m for m in bpy.data.materials if m.use_nodes and
+        m for m in iter_scoped_materials() if m.use_nodes and
         ('HoYoverse' in m.name or 'miHoYo' in m.name) and
         not ('outlines' in m.name.lower() or m.name.endswith('Outlines'))
     ]
@@ -1827,7 +1833,7 @@ class NevernessToEvernessTextureImporterFacade(GameTextureImporter):
 
         texture_paths, _ = scan_directory_for_textures(folder)
 
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials():
             if not mat.use_nodes or not mat.node_tree or mat.name == '材质球' or 'touming' in mat.name.lower():
                 continue
 
@@ -2020,7 +2026,7 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
         should_invert_rgid = False
 
         # Process each WW - * material in the scene
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials():
             if not mat.name.startswith("WW - ") or not mat.use_nodes or not mat.node_tree:
                 continue
 
@@ -2460,7 +2466,7 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
 
         # If HET texture was found, enable See Through node groups
         if has_het_any:
-            for mat in bpy.data.materials:
+            for mat in iter_scoped_materials():
                 if mat.node_tree:
                     for node in mat.node_tree.nodes:
                         if node.type == 'GROUP' and node.node_tree and "see through" in node.node_tree.name.lower():
@@ -2478,7 +2484,7 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
 
         # Invert RGID on body/main materials when Face ID requires it so body shadows match the face
         if should_invert_rgid:
-            for mat in bpy.data.materials:
+            for mat in iter_scoped_materials():
                 if not mat.node_tree:
                     continue
                 for n in mat.node_tree.nodes:
@@ -2658,7 +2664,7 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
                     char_name = cn
                     break
 
-            for mat in list(bpy.data.materials):
+            for mat in list(iter_scoped_materials()):
                 if not mat.name.startswith("WW - ") or "outline" in mat.name.lower():
                     continue
 
@@ -2743,6 +2749,8 @@ class WutheringWavesTextureImporterFacade(GameTextureImporter):
                     part_ol_mat = base_outline_mat.copy()
                     part_ol_mat.name = outline_mat_name
                     part_ol_mat.use_fake_user = True
+                from setup_wizard.materials.scope import record_template_materials
+                record_template_materials([outline_mat_name])
                 d_img = None
                 diff_node = (
                     mat.node_tree.nodes.get("Base Color")
@@ -2843,7 +2851,7 @@ class ArknightsEndfieldTextureImporterFacade(GameTextureImporter):
                         pass
 
         # 3. Match and assign textures to image nodes in all materials
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials():
             if not mat.use_nodes or not mat.node_tree:
                 continue
             mat_name = mat.name.lower()
@@ -2957,7 +2965,7 @@ class ArknightsEndfieldTextureImporterFacade(GameTextureImporter):
                                 pass
 
         # 3.5 Update common textures in internal shader node groups if available in character folder
-        for ng in bpy.data.node_groups:
+        for ng in iter_scoped_node_groups():
             if ng.type == 'SHADER':
                 for node in ng.nodes:
                     if node.type == 'TEX_IMAGE' and node.image:
@@ -3149,7 +3157,7 @@ class HonkaiImpact3rdTextureImporterFacade(GameTextureImporter):
                 global_facemap_img = load_img(p, 'Non-Color')
                 break
 
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_materials():
             if not mat.use_nodes or not mat.node_tree:
                 continue
             m_low = mat.name.lower()

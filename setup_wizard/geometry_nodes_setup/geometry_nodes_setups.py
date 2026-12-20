@@ -19,6 +19,18 @@ from setup_wizard.domain.game_types import GameType
 from setup_wizard.material_import_setup.empty_names import LightDirectionEmptyNames
 from setup_wizard.outline_import_setup.outline_node_groups import OutlineNodeGroupNames
 from setup_wizard.texture_import_setup.texture_node_names import V4_GenshinImpactTextureNodeNames
+from setup_wizard.materials.outlines_gn import (
+    configure_outline_modifier,
+    set_outline_modifier_property_safe,
+)
+from setup_wizard.materials.scope import (
+    iter_scoped_materials,
+    iter_scoped_node_groups,
+    iter_scoped_outline_materials,
+    iter_template_materials,
+    iter_template_node_groups,
+    record_template_materials,
+)
 from setup_wizard.utils.modifier_utils import get_modifier_property, set_modifier_property, get_modifier_inputs, get_modifier_outputs, set_property_field
 
 
@@ -304,7 +316,7 @@ class GameGeometryNodesSetup(ABC):
 
     def clone_outlines(self, game_material_names: ShaderMaterialNames):
         materials = [
-            material for material in bpy.data.materials.values()
+            material for material in iter_scoped_materials(self.context)
             if material.name not in self.GEOMETRY_NODES_MATERIAL_IGNORE_LIST
             and not any(ign.lower() in material.name.lower() for ign in ['eyestar', 'eye_star', 'eyespecular', 'eye_specular'])
         ]
@@ -319,6 +331,7 @@ class GameGeometryNodesSetup(ABC):
                     new_outline_material = outline_material.copy()
                     new_outline_material.name = new_outline_name
                     new_outline_material.use_fake_user = True
+                    record_template_materials([new_outline_name])
                 if type(self) is StellarToonGeometryNodesSetup:
                     new_outline_material = bpy.data.materials.get(new_outline_name)
                     if new_outline_material and new_outline_material.node_tree:
@@ -367,15 +380,17 @@ class GameGeometryNodesSetup(ABC):
         set_modifier_property(modifier, f'{NAME_OF_VERTEX_COLORS_INPUT}_attribute_name', 'Col')
         set_modifier_property(modifier, 'Vertex Colors_attribute_name', 'Col')
         set_modifier_property(modifier, 'Vertex Color_attribute_name', 'Col')
-        set_modifier_property(modifier, OUTLINE_THICKNESS_INPUT, self.DEFAULT_OUTLINE_THICKNESS)
+        set_outline_modifier_property_safe(mesh, modifier, OUTLINE_THICKNESS_INPUT, self.DEFAULT_OUTLINE_THICKNESS)
 
         # Toggle Screen Space Scaling must always be disabled (False) by default
-        set_modifier_property(modifier, 'Toggle Screen Space Scaling', False)
-        set_modifier_property(modifier, 'Input_6', False)
-        try:
-            set_modifier_property(modifier, 'Input_6', False)
-        except Exception:
-            pass
+        configure_outline_modifier(
+            mesh,
+            modifier,
+            toggles={
+                'Toggle Screen Space Scaling': False,
+                'Input_6': False,
+            },
+        )
 
         for (mask_input, material_input), material in zip(outline_mask_to_material_mapping.items(), mesh.material_slots):
             if bpy.data.materials.get(material.name) and bpy.data.materials.get(f'{material.name} Outlines'):
@@ -623,16 +638,26 @@ class V3_GenshinImpactGeometryNodesSetup(GameGeometryNodesSetup):
         set_modifier_property(modifier, 'Vertex Color_attribute_name', 'Col')
 
         # Toggle Screen Space Scaling must always be disabled (False) by default
-        set_modifier_property(modifier, 'Toggle Screen Space Scaling', False)
-        set_modifier_property(modifier, 'Input_6', False)
-        try:
-            set_modifier_property(modifier, 'Input_6', False)
-        except Exception:
-            pass
+        configure_outline_modifier(
+            mesh,
+            modifier,
+            toggles={
+                'Toggle Screen Space Scaling': False,
+                'Input_6': False,
+            },
+        )
 
         self.assign_all_genshin_outline_modifier_slots(modifier, mesh)
 
     def assign_all_genshin_outline_modifier_slots(self, modifier, mesh=None):
+        scoped_outlines = iter_scoped_outline_materials(self.context, meshes=[mesh] if mesh else None)
+        scoped_mats_pool = list(iter_scoped_materials(self.context))
+        seen_pool_ids = {id(m) for m in scoped_mats_pool}
+        for tm in iter_template_materials():
+            if id(tm) not in seen_pool_ids:
+                scoped_mats_pool.append(tm)
+                seen_pool_ids.add(id(tm))
+
         def find_outline_mat(base_mat):
             if base_mat:
                 for suffix in [' Outlines', ' Outline', 'Outlines', 'Outline']:
@@ -640,7 +665,7 @@ class V3_GenshinImpactGeometryNodesSetup(GameGeometryNodesSetup):
                     if ol:
                         return ol
                 b_name_low = base_mat.name.lower()
-                for m in bpy.data.materials:
+                for m in scoped_outlines:
                     m_l = m.name.lower()
                     if 'outline' in m_l:
                         words = [w for w in b_name_low.split() if w not in ['hoyoverse', 'mihoyo', '-', 'genshin', 'outlines', 'outline', 'mat']]
@@ -680,7 +705,7 @@ class V3_GenshinImpactGeometryNodesSetup(GameGeometryNodesSetup):
             if m_low.startswith(('avatar_', 'monster_', 'npc_', 'mat_')) or not any(m_low.startswith(pfx) or pfx in m_low for pfx in valid_prefixes):
                 suffix_part = mat.name.split('_')[-1].lower()
                 found_shader_mat = None
-                for m in bpy.data.materials:
+                for m in scoped_mats_pool:
                     cand_low = m.name.lower()
                     if 'outline' in cand_low:
                         continue
@@ -706,6 +731,8 @@ class V3_GenshinImpactGeometryNodesSetup(GameGeometryNodesSetup):
                         outline_mat = outline_template.copy()
                         outline_mat.name = new_ol_name
                         outline_mat.use_fake_user = True
+                        record_template_materials([new_ol_name])
+                        scoped_outlines.append(outline_mat)
 
             # Determine best socket pair for this material
             pair = None
@@ -806,7 +833,7 @@ class V4_GenshinImpactGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
             if create_outlines:
                 self.create_geometry_nodes_modifier(mesh.name)
 
-        for material in bpy.data.materials:
+        for material in iter_scoped_outline_materials(self.context):
             if 'Face Outlines' in material.name:
                 outline_shader_node = material.node_tree.nodes.get(self.outlines_shader_node_name)
                 if outline_shader_node and hasattr(outline_shader_node, 'inputs'):
@@ -820,7 +847,7 @@ class V4_GenshinImpactGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
 
     def clone_night_soul_outlines(self):
         materials = [
-            material for material in bpy.data.materials.values()
+            material for material in iter_scoped_materials(self.context)
             if material.name not in self.GEOMETRY_NODES_MATERIAL_IGNORE_LIST
             and not any(ign.lower() in material.name.lower() for ign in ['eyestar', 'eye_star', 'eyespecular', 'eye_specular'])
         ]
@@ -843,6 +870,7 @@ class V4_GenshinImpactGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
                     new_outline_material = outline_material.copy()
                     new_outline_material.name = new_outline_name
                     new_outline_material.use_fake_user = True
+                    record_template_materials([new_outline_name])
 
     def set_up_modifier_default_values(self, modifier, mesh):
         super().set_up_modifier_default_values(modifier, mesh)
@@ -878,22 +906,23 @@ class V4_GenshinImpactGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
                     if not get_modifier_property(modifier, available_mask_input) and not get_modifier_property(modifier, available_material_input):
                         target_outline_mat = bpy.data.materials.get(material.name + ' Outlines') or \
                                              bpy.data.materials.get(material.name.replace('Genshin ', '') + ' Outlines') or \
-                                             next((m for m in bpy.data.materials if material.name in m.name and 'Outlines' in m.name), None)
+                                             next((m for m in iter_scoped_outline_materials(self.context, meshes=[mesh]) if material.name in m.name and 'Outlines' in m.name), None)
                         if target_outline_mat:
                             set_modifier_property(modifier, available_mask_input, material)
                             set_modifier_property(modifier, available_material_input, target_outline_mat)
                             break
 
     def assign_night_soul_outlines_material(self, mesh, modifier):
+        scoped_outlines = iter_scoped_outline_materials(self.context, meshes=[mesh])
         night_soul_outlines_material_using_mesh_name = [
-            material for material in bpy.data.materials.values() if 
+            material for material in scoped_outlines if
             f'{mesh.name} {self.material_names.NIGHT_SOUL_OUTLINES_SUFFIX}' in material.name
         ]
         night_soul_outlines_material_using_mesh_material_name = [
-            material for material in bpy.data.materials.values() if [
-                material_slot.material for material_slot in mesh.material_slots if 
+            material for material in scoped_outlines if [
+                material_slot.material for material_slot in mesh.material_slots if
                 material_slot.material and
-                material_slot.material.name.split(' ')[-1] in material.name and 
+                material_slot.material.name.split(' ')[-1] in material.name and
                 material.name.endswith(self.material_names.NIGHT_SOUL_OUTLINES_SUFFIX)
             ]
         ]  # If, in the mesh, the last word in the material name is in a Night Soul Outlines material
@@ -910,8 +939,14 @@ class V4_GenshinImpactGeometryNodesSetup(V3_GenshinImpactGeometryNodesSetup):
 
         mesh_low = mesh.name.lower()
         if not any(k in mesh_low for k in ('face', 'brow', 'eye')):
-            set_modifier_property(modifier, 'Socket_13', 5.0)
-            set_modifier_property(modifier, 'NS Outline Thickness', 5.0)
+            configure_outline_modifier(
+                mesh,
+                modifier,
+                extra_properties={
+                    'Socket_13': 5.0,
+                    'NS Outline Thickness': 5.0,
+                },
+            )
 
     def assign_face_lightmap_texture(self, modifier):
         face_lightmap_node_group = bpy.data.node_groups.get(self.texture_node_names.FACE_LIGHTMAP_NODE_GROUP)
@@ -1267,8 +1302,12 @@ def configure_hsr_hair_transparency():
                         is_mat_outline = is_outline_obj or any(ol in slot.material.name.lower() for ol in outline_keywords)
                         apply_settings(slot.material, is_outline=is_mat_outline)
 
-    # 2. Check bpy.data.materials
-    for mat in bpy.data.materials:
+    # 2. Check scoped character materials and outline materials
+    seen_ids = set()
+    for mat in iter_scoped_materials() + iter_scoped_outline_materials():
+        if id(mat) in seen_ids:
+            continue
+        seen_ids.add(id(mat))
         m_low = mat.name.lower()
         if any(h in m_low for h in hair_keywords):
             is_mat_outline = any(ol in m_low for ol in outline_keywords)
@@ -1856,13 +1895,37 @@ class ZenlessZoneZeroGeometryNodesSetup(GameGeometryNodesSetup):
 
     def setup_geometry_nodes(self):
         from setup_wizard.utils.zzz_kythera_lighting import is_kythera_vectors_group
+        kythera_group_candidates = list(iter_scoped_node_groups(self.context))
+        seen_ng_ids = {id(g) for g in kythera_group_candidates}
+        for ng in iter_template_node_groups():
+            if id(ng) not in seen_ng_ids:
+                kythera_group_candidates.append(ng)
+                seen_ng_ids.add(id(ng))
+        for fallback_ng_name in ("Kythera's ZZZ Face Vectors", "Kythera Face Vectors"):
+            ng = bpy.data.node_groups.get(fallback_ng_name)
+            if ng is not None and id(ng) not in seen_ng_ids:
+                kythera_group_candidates.append(ng)
+                seen_ng_ids.add(id(ng))
         use_kythera_sun = (getattr(self.context.scene, 'zzz_shader_type', 'LEGACY') == 'KYTHERA'
-                           and any(is_kythera_vectors_group(group) for group in bpy.data.node_groups))
+                           and any(is_kythera_vectors_group(group) for group in kythera_group_candidates))
         if use_kythera_sun:
             from setup_wizard.utils.zzz_kythera_lighting import setup_kythera_lighting
             setup_kythera_lighting(self.context)
-        suns_by_owner = {group.get('zzz_kythera_owner'): group.nodes['Object Info'].inputs['Object'].default_value
-                         for group in bpy.data.node_groups if group.get('zzz_kythera_owner')}
+        suns_by_owner = {
+            obj.get('zzz_kythera_owner'): obj
+            for obj in self.context.scene.objects
+            if obj.type == 'LIGHT' and obj.get('zzz_kythera_owner')
+        }
+        for obj in self.context.scene.objects:
+            if obj.type == 'MESH':
+                for mod in obj.modifiers:
+                    if mod.type == 'NODES' and mod.node_group and mod.node_group.get('zzz_kythera_owner'):
+                        owner = mod.node_group.get('zzz_kythera_owner')
+                        if owner not in suns_by_owner:
+                            obj_info = mod.node_group.nodes.get('Object Info')
+                            sun_val = obj_info.inputs['Object'].default_value if obj_info and 'Object' in obj_info.inputs else None
+                            if sun_val is not None:
+                                suns_by_owner[owner] = sun_val
         light_vectors_gn = bpy.data.node_groups.get("Light Vectors")
         extra_fx_gn = bpy.data.node_groups.get("Extra FX Geonode")
         zzz_outlines_gn = bpy.data.node_groups.get("ZZZ Outlines")
@@ -2136,8 +2199,8 @@ class ZenlessZoneZeroGeometryNodesSetup(GameGeometryNodesSetup):
                             m_lower = mat.name.lower()
                             if any(kw in m_lower for kw in keywords):
                                 return mat
-                        # 2. Global search across scene materials
-                        for mat in bpy.data.materials:
+                        # 2. Scoped search across character and template materials
+                        for mat in iter_scoped_materials(self.context) + iter_template_materials():
                             if (mat.name.startswith("ZZZ") or mat.name.startswith("Kythera")) and mat.name.lower() != fallback_name.lower():
                                 m_lower = mat.name.lower()
                                 if any(kw in m_lower for kw in keywords):
@@ -2380,7 +2443,7 @@ class ZenlessZoneZeroGeometryNodesSetup(GameGeometryNodesSetup):
                     return img
             return None
 
-        for mat in bpy.data.materials:
+        for mat in iter_scoped_outline_materials(self.context):
             if "Outlines" in mat.name or "Outline" in mat.name:
                 nodes = mat.node_tree.nodes if mat.node_tree else None
                 if not nodes:
@@ -2653,8 +2716,10 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
                     'Maximum Distance Mult': 100.0,
                     'Depth Offset': 0.0,
                 }
+                from setup_wizard.materials.defaults_store import is_socket_locked
                 for cfg_k, cfg_v in outline_configs.items():
-                    _set_outline_input(cfg_k, cfg_v)
+                    if not is_socket_locked(mesh, cfg_k) and not (mod.node_group and is_socket_locked(mod.node_group, cfg_k)):
+                        _set_outline_input(cfg_k, cfg_v)
 
                 if bpy.context.scene.camera:
                     _set_outline_input("Camera", bpy.context.scene.camera)
@@ -2671,7 +2736,7 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
                         # Match the longest complete part name. In particular,
                         # Alpha02 must not fall back to Alpha's outline/texture.
                         candidates = []
-                        for m in bpy.data.materials:
+                        for m in iter_scoped_outline_materials(self.context, meshes=[mesh]):
                             if not m.name.startswith("WW - Outlines "):
                                 continue
                             if part_mat_name.startswith(m.name.replace("WW - Outlines ", "WW - ")):

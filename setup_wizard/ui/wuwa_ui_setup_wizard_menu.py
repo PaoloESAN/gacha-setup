@@ -7,6 +7,11 @@ import bpy
 from bpy.types import Panel, UILayout
 
 
+def _deferred_pull_wuwa():
+    from setup_wizard.wuwa_operations import pull_wuwa_panel_values
+    pull_wuwa_panel_values(bpy.context.scene, bpy.context, force=True)
+
+
 class WW_PT_Rig_Character_Settings(Panel):
     bl_label = "Character Settings"
     bl_idname = "WW_PT_Rig_Character_Settings_Main"
@@ -37,20 +42,28 @@ class WW_PT_Rig_Character_Settings(Panel):
         layout = self.layout
         scene = context.scene
 
-        try:
-            from setup_wizard.wuwa_operations import pull_wuwa_panel_values
-            pull_wuwa_panel_values(scene, context)
-        except Exception:
-            pass
+        from setup_wizard.ui.settings_engine.bindings import (
+            draw_animate_mode_button,
+            draw_hair_clothes_physics_section,
+            schedule_deferred_panel_pull,
+        )
+        from setup_wizard.ui.character_settings_utils import has_active_character_changed
+        if has_active_character_changed(context):
+            schedule_deferred_panel_pull(
+                "wuwa_panel_pull",
+                lambda: _deferred_pull_wuwa(),
+            )
 
         # 1. Enable / Disable Animate Mode
         from setup_wizard.ui.character_settings_utils import resolve_settings_armature
         arm = resolve_settings_armature(context)
         is_anim = bool(arm and arm.get("ww_animate_mode", False))
-        layout.operator(
-            "wuthering_waves.toggle_animate_mode",
-            text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
-            icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF"
+        draw_animate_mode_button(
+            layout,
+            context,
+            arm,
+            operator_id="wuthering_waves.toggle_animate_mode",
+            is_active=is_anim,
         )
 
         # 2. Lighting Mode (Own row with label on top)
@@ -114,21 +127,7 @@ class WW_PT_Rig_Character_Settings(Panel):
             pass
 
         # 9. Hair & Clothes Physics
-        box_physics = layout.box()
-        box_physics.label(text="Hair & Clothes Physics", icon="PHYSICS")
-        col_physics = box_physics.column(align=True)
-        try:
-            from setup_wizard.character_rig_setup.rig_ui_utils import has_hair_clothes_physics
-            physics_present = has_hair_clothes_physics(context)
-        except Exception:
-            physics_present = False
-
-        if physics_present:
-            col_physics.prop(scene, "gi_hair_physics_influence", text="Hair Physics", slider=True)
-            col_physics.prop(scene, "gi_clothes_physics_influence", text="Clothes Physics", slider=True)
-            box_physics.column(align=True).operator("hoyoverse.remove_hair_clothes_physics", text="Remove Physics", icon="PANEL_CLOSE")
-        else:
-            col_physics.operator("hoyoverse.apply_hair_clothes_physics", text="Apply Physics", icon="FILE_REFRESH")
+        draw_hair_clothes_physics_section(layout, context)
 
         # --- Other controls commented out ---
         # layout.prop(scene, "ww_metallic_value", text="Metallics", slider=True)

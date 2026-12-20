@@ -11,13 +11,10 @@ def _import_ueformat(ctx, model_path: Path, request: ImportRequest) -> ImportRes
     import bpy
     from setup_wizard.domain.game_types import GameType
     from setup_wizard.genshin_import_character_model import (
-        _attach_nte_static_weapons,
-        _import_nte_uemodel,
         _import_wuwa_uemodel,
-        _import_wuwa_uemodels_with_profiles,
-        _merge_nte_secondary_armatures,
-        _package_nte_import_into_collection,
-        find_all_uemodel_files,
+        import_nte_character_model,
+        import_sp_character_model,
+        import_wuwa_character_model,
     )
 
     bctx = ctx.blender_context if ctx.blender_context is not None else bpy.context
@@ -26,22 +23,14 @@ def _import_ueformat(ctx, model_path: Path, request: ImportRequest) -> ImportRes
     game_id = str(ctx.game_id).upper()
 
     if game_id == GameType.WUTHERING_WAVES.name:
-        _import_wuwa_uemodels_with_profiles(bctx, folder, str(model_path))
+        res = import_wuwa_character_model(bctx, str(model_path), is_file=True)
+        folder = res.get("folder", folder)
     elif game_id == GameType.NEVERNESS_TO_EVERNESS.name:
-        files = find_all_uemodel_files(folder, include_siblings=True) or [str(model_path)]
-        for fp in files:
-            _import_nte_uemodel(bctx, fp)
-        new_objs = [o for o in bpy.data.objects if o not in before]
-        _merge_nte_secondary_armatures(bctx, new_objs)
-        _attach_nte_static_weapons(new_objs)
-        _package_nte_import_into_collection(bctx, str(model_path), folder, before)
+        res = import_nte_character_model(bctx, folder)
+        folder = res.get("folder", folder)
     elif game_id == GameType.SILVER_PALACE.name:
-        files = find_all_uemodel_files(folder, include_siblings=True) or [str(model_path)]
-        for fp in files:
-            _import_wuwa_uemodel(bctx, fp)
-        new_objs = [o for o in bpy.data.objects if o not in before]
-        _merge_nte_secondary_armatures(bctx, new_objs)
-        _package_nte_import_into_collection(bctx, str(model_path), folder, before)
+        res = import_sp_character_model(bctx, str(model_path))
+        folder = res.get("folder", folder)
     else:
         _import_wuwa_uemodel(bctx, str(model_path))
 

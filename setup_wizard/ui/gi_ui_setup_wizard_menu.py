@@ -650,8 +650,9 @@ def sync_genshin_shader_properties(scene=None, context=None):
         target_materials = []
 
     # 2. Find target Global Material Properties node group(s)
+    from setup_wizard.materials.scope import iter_scoped_materials, iter_scoped_node_groups
     target_trees = set()
-    mats_to_update = target_materials if target_materials else [m for m in bpy.data.materials if getattr(m, "use_nodes", False) and m.node_tree]
+    mats_to_update = target_materials if target_materials else [m for m in iter_scoped_materials(context) if getattr(m, "use_nodes", False) and m.node_tree]
     from setup_wizard.character_rig_setup.lighting_panel_setup import repair_genshin_shadow_offset_links
     repair_genshin_shadow_offset_links(mats_to_update)
     for mat in mats_to_update:
@@ -662,9 +663,13 @@ def sync_genshin_shader_properties(scene=None, context=None):
                         target_trees.add(node.node_tree)
 
     if not target_trees and not target_materials:
-        for ng in bpy.data.node_groups:
+        for ng in iter_scoped_node_groups(context):
             if "global material properties" in ng.name.lower():
                 target_trees.add(ng)
+        if not target_trees:
+            fallback_gmp = bpy.data.node_groups.get("Global Material Properties")
+            if fallback_gmp is not None:
+                target_trees.add(fallback_gmp)
 
     def _coerce_value(sock_or_item, value):
         # Bool sockets/items (ex. "Toggle Fresnel") reject float with
@@ -1241,20 +1246,17 @@ def character_has_night_soul(context):
                 for n_name in ['Main_NYXmask', 'Face_NYXmask']:
                     n = mat.node_tree.nodes.get(n_name)
                     if n and getattr(n, 'image', None):
-                        try:
-                            arm["gacha_has_night_soul"] = True
-                        except Exception:
-                            pass
                         return True
-            try:
-                arm["gacha_has_night_soul"] = False
-            except Exception:
-                pass
             return False
     except Exception:
         pass
 
-    for mat in bpy.data.materials:
+    from setup_wizard.materials.scope import iter_scoped_materials, iter_scoped_outline_materials
+    seen_ns_ids = set()
+    for mat in iter_scoped_materials(context) + iter_scoped_outline_materials(context):
+        if id(mat) in seen_ns_ids:
+            continue
+        seen_ns_ids.add(id(mat))
         if not getattr(mat, "node_tree", None):
             continue
         if "night soul" in mat.name.lower() and getattr(mat, "users", 0) > 0:
@@ -1379,7 +1381,8 @@ def apply_durin_dark_eyes(context=None, enabled=False):
             if target_mat is not None and not getattr(target_mat, 'node_tree', None):
                 target_mat = None
             if target_mat is None:
-                for m in bpy.data.materials:
+                from setup_wizard.materials.scope import iter_scoped_materials
+                for m in iter_scoped_materials(context, armature=arm):
                     m_low = m.name.lower()
                     if ('pupil' in m_low or 'pupila' in m_low) and (m.name.endswith('.001') or 'two' in m_low) and getattr(m, 'node_tree', None):
                         target_mat = m
@@ -1820,36 +1823,23 @@ class GI_PT_Rig_Character_Settings(Panel):
             return
 
         # Defer property pull to avoid illegal ID write in draw context
+        from setup_wizard.ui.settings_engine.bindings import (
+            draw_animate_mode_button,
+            draw_hair_clothes_physics_section,
+            schedule_deferred_panel_pull,
+        )
         if has_active_character_changed(context):
-            def _deferred_pull():
-                try:
-                    pull_gi_panel_values(bpy.context.scene, bpy.context, force=True)
-                    for win in getattr(bpy.context.window_manager, 'windows', []):
-                        screen = getattr(win, 'screen', None)
-                        if screen:
-                            for area in screen.areas:
-                                if area.type == 'VIEW_3D':
-                                    area.tag_redraw()
-                except Exception:
-                    pass
-                return None
-            try:
-                bpy.app.timers.register(_deferred_pull, first_interval=0.0)
-            except Exception:
-                pass
+            schedule_deferred_panel_pull(
+                "gi_panel_pull",
+                lambda: pull_gi_panel_values(bpy.context.scene, bpy.context, force=True),
+            )
 
         # Read-only per-character sockets for zero-lag native keyframing
         gmp_out = _find_gi_character_gmp_output(context, arm)
         blush_sock = _find_gi_character_blush_socket(context, arm)
 
         # 0. Animate Mode (fast playback: lightweight materials, no outlines)
-        from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
-        is_anim = is_genshin_animate_mode(arm, context=context)
-        layout.operator(
-            "genshin.toggle_animate_mode",
-            text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
-            icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF"
-        )
+        draw_animate_mode_button(layout, context, arm)
 
         # 1. Lighting Type / Mode
         from setup_wizard.character_rig_setup.lighting_panel_setup import (
@@ -1968,21 +1958,7 @@ class GI_PT_Rig_Character_Settings(Panel):
             col_shadow.prop(scene, "gi_blush_strength", text="Blush Strength", slider=True)
 
         # 5. Hair & Clothes Physics (Below Shadow & Scene Settings)
-        box_physics = layout.box()
-        box_physics.label(text="Hair & Clothes Physics", icon="PHYSICS")
-        col_physics = box_physics.column(align=True)
-        try:
-            from setup_wizard.character_rig_setup.rig_ui_utils import has_hair_clothes_physics
-            physics_present = has_hair_clothes_physics(context)
-        except Exception:
-            physics_present = False
-
-        if physics_present:
-            col_physics.prop(scene, "gi_hair_physics_influence", text="Hair Physics", slider=True)
-            col_physics.prop(scene, "gi_clothes_physics_influence", text="Clothes Physics", slider=True)
-            box_physics.column(align=True).operator("hoyoverse.remove_hair_clothes_physics", text="Remove Physics", icon="PANEL_CLOSE")
-        else:
-            col_physics.operator("hoyoverse.apply_hair_clothes_physics", text="Apply Physics", icon="FILE_REFRESH")
+        draw_hair_clothes_physics_section(layout, context)
 
 
 _LAST_CHECKED_ACTIVE = None

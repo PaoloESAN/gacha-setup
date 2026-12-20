@@ -356,6 +356,11 @@ def _draw_physics(layout, context):
         col_physics.operator('hoyoverse.apply_hair_clothes_physics', text='Apply Physics', icon='FILE_REFRESH')
 
 
+def _draw_physics(layout, context):
+    from setup_wizard.ui.settings_engine.bindings import draw_hair_clothes_physics_section
+    return draw_hair_clothes_physics_section(layout, context)
+
+
 class HI3_PT_CharacterSettings(Panel):
     bl_label = 'Character Settings'
     bl_idname = 'HI3_PT_CharacterSettings'
@@ -377,13 +382,8 @@ class HI3_PT_CharacterSettings(Panel):
         layout = self.layout
 
         # 0. Animate Mode (fast playback: lightweight materials, no outlines)
-        from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
-        is_anim = is_genshin_animate_mode(arm, context=context)
-        layout.operator(
-            "genshin.toggle_animate_mode",
-            text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
-            icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF"
-        )
+        from setup_wizard.ui.settings_engine.bindings import draw_animate_mode_button
+        draw_animate_mode_button(layout, context, arm)
 
         if not output:
             if _global_nodes(materials):

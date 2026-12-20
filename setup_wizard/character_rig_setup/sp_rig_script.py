@@ -8,74 +8,12 @@ into the canonical Rigify pipeline via nte_rig_script.
 
 import bpy
 from setup_wizard.character_rig_setup.nte_rig_script import (
-    _is_already_rigged,
     rig_character as nte_rig_character,
 )
+from setup_wizard.rigging.bone_maps import SP_UE5_TO_BIP001_MAP
+from setup_wizard.rigging.common_rig_passes import is_already_rigged as _is_already_rigged
 
-
-SP_TO_BIP001_MAP = {
-    "pelvis": "Bip001-Pelvis",
-    "spine_01": "Bip001-Spine",
-    "spine_02": "Bip001-Spine1",
-    "spine_03": "Bip001-Spine2",
-    "neck_01": "Bip001-Neck",
-    "head": "Bip001-Head",
-    # Legs
-    "thigh_l": "Bip001-L-Thigh",
-    "calf_l": "Bip001-L-Calf",
-    "foot_l": "Bip001-L-Foot",
-    "ball_l": "Bip001-L-Toe0",
-    "thigh_r": "Bip001-R-Thigh",
-    "calf_r": "Bip001-R-Calf",
-    "foot_r": "Bip001-R-Foot",
-    "ball_r": "Bip001-R-Toe0",
-    # Arms
-    "clavicle_l": "Bip001-L-Clavicle",
-    "upperarm_l": "Bip001-L-UpperArm",
-    "lowerarm_l": "Bip001-L-Forearm",
-    "hand_l": "Bip001-L-Hand",
-    "clavicle_r": "Bip001-R-Clavicle",
-    "upperarm_r": "Bip001-R-UpperArm",
-    "lowerarm_r": "Bip001-R-Forearm",
-    "hand_r": "Bip001-R-Hand",
-    # Fingers Left
-    "thumb_01_l": "Bip001 L Finger0",
-    "thumb_02_l": "Bip001 L Finger01",
-    "thumb_03_l": "Bip001 L Finger02",
-    "index_01_l": "Bip001 L Finger1",
-    "index_02_l": "Bip001 L Finger11",
-    "index_03_l": "Bip001 L Finger12",
-    "middle_01_l": "Bip001 L Finger2",
-    "middle_02_l": "Bip001 L Finger21",
-    "middle_03_l": "Bip001 L Finger22",
-    "ring_01_l": "Bip001 L Finger3",
-    "ring_02_l": "Bip001 L Finger31",
-    "ring_03_l": "Bip001 L Finger32",
-    "pinky_01_l": "Bip001 L Finger4",
-    "pinky_02_l": "Bip001 L Finger41",
-    "pinky_03_l": "Bip001 L Finger42",
-    # Fingers Right
-    "thumb_01_r": "Bip001 R Finger0",
-    "thumb_02_r": "Bip001 R Finger01",
-    "thumb_03_r": "Bip001 R Finger02",
-    "index_01_r": "Bip001 R Finger1",
-    "index_02_r": "Bip001 R Finger11",
-    "index_03_r": "Bip001 R Finger12",
-    "middle_01_r": "Bip001 R Finger2",
-    "middle_02_r": "Bip001 R Finger21",
-    "middle_03_r": "Bip001 R Finger22",
-    "ring_01_r": "Bip001 R Finger3",
-    "ring_02_r": "Bip001 R Finger31",
-    "ring_03_r": "Bip001 R Finger32",
-    "pinky_01_r": "Bip001 R Finger4",
-    "pinky_02_r": "Bip001 R Finger41",
-    "pinky_03_r": "Bip001 R Finger42",
-    # Eyes & Chest
-    "eyeBall_l": "eye_L",
-    "eyeBall_r": "eye_R",
-    "chest_1_l": "Bn_l_breast_001",
-    "chest_1_r": "Bn_r_breast_001",
-}
+SP_TO_BIP001_MAP = dict(SP_UE5_TO_BIP001_MAP)
 
 
 def _rename_sp_bones_to_bip001(arm_obj):
