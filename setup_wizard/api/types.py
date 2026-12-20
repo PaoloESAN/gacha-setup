@@ -123,7 +123,7 @@ class TextureResolverSpec:
 
 DEFAULT_VISIBLE_BONE_COLLECTIONS: Tuple[str, ...] = (
     "Face",
-    "Torso",
+    "Torso (IK)",
     "Fingers",
     "Arm.L (IK)",
     "Arm.R (IK)",

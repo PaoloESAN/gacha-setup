@@ -25,3 +25,19 @@ class RigifyCharacterService:
         from setup_wizard.character_rig_setup.light_direction_bone import setup_light_direction_bone
         game_type = getattr(self, "game_type", None) or getattr(self.blender_operator, "game_type", None)
         setup_light_direction_bone(self.context, game_type)
+
+        # Apply unified RigConfig (poles, IK/FK, stretch, collections, widget pack) uniformly
+        try:
+            import bpy
+            from setup_wizard.rigging.config import apply_rig_config_to_armature, resolve_active_rig_config
+            rig = getattr(self.context, "active_object", None)
+            if not rig or rig.type != "ARMATURE" or not rig.data.get("rig_id"):
+                rig = next(
+                    (o for o in bpy.data.objects if o.type == "ARMATURE" and o.data and o.data.get("rig_id")),
+                    None,
+                )
+            if rig is not None:
+                cfg = resolve_active_rig_config(self.context)
+                apply_rig_config_to_armature(rig, cfg, game_id=str(game_type or ""))
+        except Exception as exc:
+            print(f"[SETUP WIZARD] Notice applying unified RigConfig: {exc}")

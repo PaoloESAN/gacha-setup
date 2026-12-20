@@ -412,14 +412,6 @@ class GenshinImpactCharacterRigger(CharacterRigger):
                 self.context.scene.gi_lighting_control_type = "THIS_PANEL"
                 self.context.scene.gi_light_mode = "0"
 
-            if self.blender_operator.game_type == GameType.ZENLESS_ZONE_ZERO.name:
-                target_rig["zzz_lighting_control_type"] = "PANEL"
-                target_rig["zzz_light_mode"] = "0"
-                if hasattr(self.context.scene, "zzz_lighting_control_type"):
-                    self.context.scene.zzz_lighting_control_type = "PANEL"
-                if hasattr(self.context.scene, "zzz_light_mode"):
-                    self.context.scene.zzz_light_mode = "0"
-
         if getattr(character_rigger_props, "enable_hair_clothes_physics", False) or getattr(character_rigger_props, "enable_hair_dress_physics", False) or getattr(self.context.scene, "enable_hair_clothes_physics", False) or getattr(self.context.scene, "enable_hair_dress_physics", False):
             from setup_wizard.character_rig_setup.rig_ui_utils import apply_hair_and_clothes_physics, find_target_armature
             target_rig = find_target_armature(self.context, armature)
