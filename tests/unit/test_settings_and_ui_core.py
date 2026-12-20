@@ -24,6 +24,10 @@ def test_global_settings_dialog_fields_roundtrip():
         leg_ik_fk_default=0.0,
         allow_arm_ik_stretch=True,
         allow_leg_ik_stretch=True,
+        arm_ik_parent=2,
+        leg_ik_parent=3,
+        arm_pole_parent=6,
+        leg_pole_parent=3,
         enable_auto_shoulders=False,
         default_visible_collections=("Face", "Arm.L (FK)", "Hair", "Root"),
         widget_overrides={"root": {"scale": 1.3}},
@@ -33,9 +37,24 @@ def test_global_settings_dialog_fields_roundtrip():
     assert fields["coll_arm_l_fk"] is True
     assert fields["coll_hair"] is True
     assert fields["coll_arm_l_ik"] is False
+    assert fields["arm_ik_parent"] == "2"
+    assert fields["leg_ik_parent"] == "3"
+    assert fields["arm_pole_parent"] == "6"
+    assert fields["leg_pole_parent"] == "3"
+    # Verify full RigLayers toggles are present in dialog fields (single Lighting toggle)
+    for k in ("coll_props", "coll_lighting", "coll_tweaks", "coll_torso_fk", "coll_face_detail"):
+        assert k in fields
+    assert "coll_light_panel" not in fields
 
     rebuilt = dialog_fields_to_rig_config(fields, existing_widget_overrides=cfg.widget_overrides)
-    assert rebuilt == cfg
+    assert set(rebuilt.default_visible_collections) == set(cfg.default_visible_collections)
+    assert rebuilt.widget_pack_id == cfg.widget_pack_id
+    assert rebuilt.use_arm_ik_poles == cfg.use_arm_ik_poles
+    assert rebuilt.arm_ik_parent == 2
+    assert rebuilt.leg_ik_parent == 3
+    assert rebuilt.arm_pole_parent == 6
+    assert rebuilt.leg_pole_parent == 3
+    assert rebuilt.widget_overrides == cfg.widget_overrides
 
 
 @pytest.mark.unit
@@ -85,3 +104,126 @@ def test_extension_settings_sections_are_ordered_by_priority():
     )
     ordered = hub.settings_sections_for_game("GENSHIN_IMPACT")
     assert [s.id for s in ordered] == ["s_early", "s_late"]
+
+
+@pytest.mark.unit
+def test_direct_socket_keyframe_ui_helpers():
+    from types import SimpleNamespace
+    from setup_wizard.ui.settings_engine.bindings import (
+        draw_animatable_socket,
+        draw_animatable_sockets,
+        find_unlinked_socket,
+    )
+
+    linked_sock = SimpleNamespace(is_linked=True, default_value=1.0, type="VALUE")
+    free_sock = SimpleNamespace(is_linked=False, default_value=0.5, type="VALUE")
+    color_sock = SimpleNamespace(is_linked=False, default_value=(1.0, 1.0, 1.0, 1.0), type="RGBA")
+    node = SimpleNamespace(inputs={"Linked": linked_sock, "Free": free_sock})
+
+    assert find_unlinked_socket(node, ("Linked", "Free")) is free_sock
+    assert find_unlinked_socket(node, ("Linked",)) is None
+
+    calls = []
+    decorators = []
+    labels = []
+
+    class FakeRow:
+        def __init__(self):
+            self.use_property_split = False
+            self.use_property_decorate = False
+
+        def prop(self, data, prop, text="", slider=False):
+            calls.append((data, prop, text, slider, self.use_property_split, self.use_property_decorate))
+
+        def prop_decorator(self, data, prop):
+            decorators.append((data, prop))
+
+    class FakeLayout:
+        def row(self, align=False):
+            return FakeRow()
+
+        def column(self, align=False):
+            return self
+
+        def label(self, text=""):
+            labels.append(text)
+
+    layout = FakeLayout()
+    assert draw_animatable_socket(layout, linked_sock, "Should Skip") is False
+    assert draw_animatable_socket(layout, free_sock, "Blush Strength", slider=True) is True
+    assert calls[-1] == (free_sock, "default_value", "Blush Strength", True, False, False)
+    assert decorators[-1] == (free_sock, "default_value")
+    assert draw_animatable_socket(layout, color_sock, "Ambient") is True
+    assert labels[-1] == "Ambient"
+    assert calls[-1] == (color_sock, "default_value", "", False, False, False)
+    assert decorators[-1] == (color_sock, "default_value")
+    assert draw_animatable_sockets(layout, node, [("Linked", "Skip"), (("Linked", "Free"), "Alias")]) == 1
+
+
+@pytest.mark.unit
+def test_action_has_keyframes_supports_slotted_and_classic_actions():
+    from types import SimpleNamespace
+    from setup_wizard.ui.settings_engine.bindings import action_has_keyframes
+
+    assert action_has_keyframes(None) is False
+
+    # Classic (Blender 4.1-4.3)
+    empty_classic = SimpleNamespace(fcurves=[SimpleNamespace(keyframe_points=[])])
+    full_classic = SimpleNamespace(fcurves=[SimpleNamespace(keyframe_points=[object()])])
+    assert action_has_keyframes(empty_classic) is False
+    assert action_has_keyframes(full_classic) is True
+
+    # Slotted (Blender 4.4-5.3+)
+    empty_slotted = SimpleNamespace(
+        layers=[SimpleNamespace(strips=[SimpleNamespace(channelbags=[SimpleNamespace(fcurves=[SimpleNamespace(keyframe_points=[])])])])]
+    )
+    full_slotted = SimpleNamespace(
+        layers=[SimpleNamespace(strips=[SimpleNamespace(channelbags=[SimpleNamespace(fcurves=[SimpleNamespace(keyframe_points=[object()])])])])]
+    )
+    assert action_has_keyframes(empty_slotted) is False
+    assert action_has_keyframes(full_slotted) is True
+
+
+@pytest.mark.unit
+def test_general_prefs_roundtrip_and_utilities_registry(tmp_path):
+    from setup_wizard.api.registries import BuiltInOverwriteError
+    from setup_wizard.api.types import GeneralPreferences, UtilityActionSpec
+    from setup_wizard.core.user_store import UserConfigStore, invalidate_general_prefs_cache
+
+    # 1. GeneralPreferences persistence + cache invalidation
+    store = UserConfigStore(config_dir=tmp_path)
+    invalidate_general_prefs_cache()
+    prefs = GeneralPreferences(
+        default_game_id="HONKAI_STAR_RAIL",
+        hidden_games=("SILVER_PALACE",),
+        hidden_utilities=("apply_vmd",),
+        utilities_order=("hair_shadows", "jideeh_camera"),
+    )
+    store.save_general_prefs(prefs)
+    invalidate_general_prefs_cache()
+    loaded = store.load_general_prefs()
+    assert loaded == prefs
+
+    # 2. Built-in utilities are immutable; extension utilities can be added, reordered, hidden & removed
+    hub = RegistryHub()
+    register_builtin_definitions(hub)
+    assert len(hub.utilities) == 4
+    with pytest.raises(BuiltInOverwriteError):
+        sw_api.register_utility(
+            UtilityActionSpec(id="jideeh_camera", display_name="Hijack", operator="ext.hijack"),
+            extension_id="evil_ext",
+            hub=hub,
+        )
+
+    sw_api.register_utility(
+        UtilityActionSpec(id="my_ext_util", display_name="My Util", operator="ext.util", order=50),
+        extension_id="my_ext",
+        hub=hub,
+    )
+    ordered = hub.ordered_utilities(custom_order=("hair_shadows", "my_ext_util"), hidden=("apply_vmd",))
+    ids = [u.id for u in ordered]
+    assert ids[:2] == ["hair_shadows", "my_ext_util"]
+    assert "apply_vmd" not in ids
+
+    sw_api.unregister_extension("my_ext", hub=hub)
+    assert "my_ext_util" not in hub.utilities

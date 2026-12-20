@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
@@ -16,6 +17,7 @@ from setup_wizard.extensions.schemas import (
     parse_shader_defaults_json,
     parse_shaders_json,
     parse_texture_rules_json,
+    parse_utilities_json,
     parse_widget_packs_json,
     validate_manifest,
 )
@@ -78,6 +80,15 @@ class ExtensionLoader:
         if amount:
             counts[key] = counts.get(key, 0) + amount
 
+    def _module_name_for(self, extension_id: str) -> str:
+        safe = "".join(ch if (ch.isalnum() or ch == "_") else "_" for ch in extension_id)
+        return f"_sw_ext_{safe}"
+
+    def _cleanup_sys_modules(self, mod_name: str) -> None:
+        prefix = f"{mod_name}."
+        for key in [k for k in list(sys.modules.keys()) if k == mod_name or k.startswith(prefix)]:
+            sys.modules.pop(key, None)
+
     def load_pack(self, pack_dir: Path) -> ExtensionLoadStatus:
         pack_dir = Path(pack_dir)
         manifest_path = pack_dir / "manifest.json"
@@ -85,6 +96,7 @@ class ExtensionLoader:
         name = ext_id
         version = "0.0.0"
         counts: Dict[str, int] = {}
+        mod_name = ""
 
         try:
             manifest = validate_manifest(_read_json(manifest_path))
@@ -131,13 +143,26 @@ class ExtensionLoader:
                     sw_api.register_widget_pack(wp, extension_id=ext_id, hub=self.hub)
                     self._bump(counts, "widget_packs")
 
+            utilities_file = pack_dir / "utilities.json"
+            if utilities_file.is_file():
+                for util_spec in parse_utilities_json(_read_json(utilities_file)):
+                    sw_api.register_utility(util_spec, extension_id=ext_id, hub=self.hub)
+                    self._bump(counts, "utilities")
+
             entry_rel = manifest.get("entrypoint", "extension.py")
             entry_path = (pack_dir / entry_rel) if entry_rel else None
             if entry_path and entry_path.is_file():
-                mod_name = f"_sw_ext_{ext_id.replace('-', '_').replace('.', '_')}"
-                spec = importlib.util.spec_from_file_location(mod_name, str(entry_path))
+                mod_name = self._module_name_for(ext_id)
+                self._cleanup_sys_modules(mod_name)
+                spec = importlib.util.spec_from_file_location(
+                    mod_name,
+                    str(entry_path),
+                    submodule_search_locations=[str(pack_dir)],
+                )
                 if spec and spec.loader:
                     module = importlib.util.module_from_spec(spec)
+                    module.__pack_dir__ = pack_dir  # type: ignore[attr-defined]
+                    sys.modules[mod_name] = module
                     spec.loader.exec_module(module)
                     reg_fn = getattr(module, "register", None)
                     if callable(reg_fn):
@@ -156,6 +181,8 @@ class ExtensionLoader:
             # Roll back anything partially registered by this failing pack
             self.hub.unregister_extension(ext_id)
             self._loaded_modules.pop(ext_id, None)
+            if mod_name:
+                self._cleanup_sys_modules(mod_name)
             status = ExtensionLoadStatus(
                 extension_id=ext_id,
                 name=name,
@@ -181,6 +208,7 @@ class ExtensionLoader:
                     unreg_fn(sw_api)
                 except Exception as exc:
                     print(f"[EXTENSIONS] Error unregistering '{extension_id}': {exc}")
+        self._cleanup_sys_modules(self._module_name_for(extension_id))
         self._statuses.pop(extension_id, None)
         return self.hub.unregister_extension(extension_id)
 

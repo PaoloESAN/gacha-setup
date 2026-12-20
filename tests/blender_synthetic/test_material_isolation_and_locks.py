@@ -88,6 +88,34 @@ assert abs(sock_x.default_value - 0.33) < 1e-5
 # CharB stays at 0.99
 assert abs(grp_b.node_tree.nodes["Rim Scale"].inputs["X"].default_value - 0.99) < 1e-5
 
+# Empty shader Action pruning stops persistent shading updates without touching drivers or Objects
+from setup_wizard.ui.settings_engine.bindings import prune_empty_shader_actions
+sock_b = grp_b.node_tree.nodes["Rim Scale"].inputs["X"]
+sock_b.keyframe_insert("default_value", frame=1)
+act_b_name = grp_b.node_tree.animation_data.action.name
+sock_b.keyframe_delete("default_value", frame=1)
+assert grp_b.node_tree.animation_data is not None
+assert prune_empty_shader_actions([act_b_name]) == 1
+assert grp_b.node_tree.animation_data is None
+
+# Object empty Action must NOT be touched
+arm_a.keyframe_insert("location", frame=1)
+obj_act_name = arm_a.animation_data.action.name
+arm_a.keyframe_delete("location", frame=1)
+prune_empty_shader_actions([obj_act_name])
+assert arm_a.animation_data is not None and arm_a.animation_data.action is not None
+
+# ShaderNodeTree WITH a driver keeps its driver and only clears .action
+sock_a = grp_a.node_tree.nodes["Rim Scale"].inputs["X"]
+sock_a.driver_add("default_value")
+sock_a.keyframe_insert("default_value", frame=1)
+act_a_name = grp_a.node_tree.animation_data.action.name
+sock_a.keyframe_delete("default_value", frame=1)
+assert prune_empty_shader_actions([act_a_name]) == 1
+assert grp_a.node_tree.animation_data is not None
+assert grp_a.node_tree.animation_data.action is None
+assert len(grp_a.node_tree.animation_data.drivers) == 1
+
 with open(RESULT_JSON_PATH, "w", encoding="utf-8") as fh:
     json.dump({"status": "PASS"}, fh)
 """

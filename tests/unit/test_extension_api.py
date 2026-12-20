@@ -32,9 +32,10 @@ def test_builtin_definitions_cover_all_games_and_real_assets():
     expected_games = {g.name for g in GameType}
     assert set(hub.games.ids()) == expected_games
 
-    # Unified default bone shapes: Genshin Impact RootShape.blend
+    # Unified default bone shapes: RootShapes (By Llama)
     default_pack = hub.widget_packs.get("default_genshin")
     assert default_pack is not None
+    assert default_pack.display_name == "RootShapes (By Llama)"
     assert default_pack.builtin is True
     assert Path(default_pack.blend_path).is_file()
 
@@ -172,3 +173,85 @@ def test_rig_config_roundtrip_and_user_store_persistence(tmp_path):
 
     assert store.load_shader_defaults() == [ov]
     assert store.get_preferred_shader("GENSHIN_IMPACT") == "gi_starriia_v34"
+
+
+@pytest.mark.unit
+def test_public_helpers_vpd_parser_scoped_and_limb_mode(tmp_path):
+    from types import SimpleNamespace
+
+    # 1. Pure-Python VPD parser (Shift-JIS bytes with bone + morph)
+    vpd_text = (
+        "Vocaloid Pose Data file\r\n\r\n"
+        "TestModel.osm;\r\n"
+        "2;\r\n\r\n"
+        "Bone0{左腕\r\n"
+        "  1.0,2.0,3.0;\r\n"
+        "  0.1,0.2,0.3,0.9;\r\n"
+        "}\r\n\r\n"
+        "Bone1{右足ＩＫ\r\n"
+        "  0.0,0.5,-1.0;\r\n"
+        "  0.0,0.0,0.0,1.0;\r\n"
+        "}\r\n\r\n"
+        "Morph0{あ\r\n"
+        "  0.75;\r\n"
+        "}\r\n"
+    )
+    vpd_path = tmp_path / "sample.vpd"
+    vpd_path.write_bytes(vpd_text.encode("cp932"))
+
+    parsed = sw_api.motion.parse_vpd_file(vpd_path)
+    assert parsed.source_model == "TestModel.osm"
+    assert parsed.has_ik_bones is True
+    assert parsed.bones["左腕"].translation == (1.0, 2.0, 3.0)
+    assert parsed.bones["左腕"].quaternion_xyzw == (0.1, 0.2, 0.3, 0.9)
+    assert parsed.morphs["あ"] == 0.75
+
+    # Read-only check against one real .vpd in extensiones/ if present
+    real_vpd = Path(__file__).resolve().parents[2] / "extensiones" / "[76 Poses] MMD MEGA POSE PACK" / "pose pack 1 [IK SUPPORT]" / "1.vpd"
+    if real_vpd.is_file():
+        real_parsed = sw_api.motion.parse_vpd_file(real_vpd)
+        assert len(real_parsed.bones) > 50
+        assert real_parsed.has_ik_bones is True
+
+    # 2. ExtensionScope tagged registration & cleanup
+    hub = RegistryHub()
+    register_builtin_definitions(hub)
+    scope = sw_api.scoped("my_pose_ext", hub=hub)
+    scope.register_utility(
+        sw_api.UtilityActionSpec(
+            id="my_pose_btn",
+            display_name="My Pose",
+            operator="my_pose_ext.apply_pose",
+            icon="POSE_HLT",
+            order=50,
+        )
+    )
+    assert "my_pose_btn" in hub.utilities
+    assert hub.utilities.get_extension_id("my_pose_btn") == "my_pose_ext"
+    removed = scope.unregister_all()
+    assert removed.get("utilities") == 1
+    assert "my_pose_btn" not in hub.utilities
+
+    # 3. RigAPI.set_limb_mode works uniformly without bpy
+    bones = {
+        "upper_arm_parent.L": {"IK_FK": 0.0, "pole_vector": False, "IK_Stretch": 0.0},
+        "upper_arm_parent.R": {"IK_FK": 0.0, "pole_vector": False, "IK_Stretch": 0.0},
+        "thigh_parent.L": {"IK_FK": 1.0, "pole_vector": False, "IK_Stretch": 0.0},
+        "thigh_parent.R": {"IK_FK": 1.0, "pole_vector": False, "IK_Stretch": 0.0},
+    }
+    fake_rig = SimpleNamespace(pose=SimpleNamespace(bones=bones))
+    updated = sw_api.rig.set_limb_mode(
+        fake_rig,
+        arms="FK",
+        legs="IK",
+        arm_poles=True,
+        leg_poles=True,
+        arm_stretch=True,
+        leg_stretch=False,
+    )
+    assert updated == 12
+    assert bones["upper_arm_parent.L"]["IK_FK"] == 1.0
+    assert bones["thigh_parent.R"]["IK_FK"] == 0.0
+    assert bones["upper_arm_parent.R"]["pole_vector"] is True
+    assert bones["upper_arm_parent.L"]["IK_Stretch"] == 1.0
+    assert bones["thigh_parent.L"]["IK_Stretch"] == 0.0

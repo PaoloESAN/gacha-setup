@@ -3,6 +3,15 @@ import bpy
 
 
 def default_genshin_shader(version=None):
+    try:
+        from setup_wizard.core.user_store import UserConfigStore
+        pref = UserConfigStore().get_preferred_shader("GENSHIN_IMPACT")
+        if pref == "gi_primotoon_v4":
+            return 'NEW'
+        if pref == "gi_starriia_v34":
+            return 'OLD'
+    except Exception:
+        pass
     version = bpy.app.version if version is None else version
     return 'NEW' if tuple(version) >= (5, 0, 0) else 'OLD'
 

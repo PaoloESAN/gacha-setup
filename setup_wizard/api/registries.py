@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass
-from typing import Dict, Generic, List, Optional, Set, TypeVar
+from typing import Dict, Generic, List, Optional, Sequence, Set, TypeVar
 
 from setup_wizard.api.types import (
     GameDefinition,
@@ -15,6 +15,7 @@ from setup_wizard.api.types import (
     ShaderDefaultOverride,
     ShaderDefinition,
     TextureResolverSpec,
+    UtilityActionSpec,
     WidgetPackSpec,
 )
 
@@ -143,6 +144,7 @@ class RegistryHub:
         self.character_profiles: ExtensionRegistry[object] = ExtensionRegistry("character_profiles", protect_builtin=True)
         self.settings_schemas: ExtensionRegistry[GameSettingsSchema] = ExtensionRegistry("settings_schemas", protect_builtin=True)
         self.settings_sections: ExtensionRegistry[SettingsSectionSpec] = ExtensionRegistry("settings_sections", protect_builtin=True)
+        self.utilities: ExtensionRegistry[UtilityActionSpec] = ExtensionRegistry("utilities", protect_builtin=True)
         self.shader_default_overrides: ExtensionRegistry[ShaderDefaultOverride] = ExtensionRegistry(
             "shader_default_overrides", protect_builtin=False
         )
@@ -158,6 +160,7 @@ class RegistryHub:
             "character_profiles": self.character_profiles,
             "settings_schemas": self.settings_schemas,
             "settings_sections": self.settings_sections,
+            "utilities": self.utilities,
             "shader_default_overrides": self.shader_default_overrides,
         }
 
@@ -204,6 +207,16 @@ class RegistryHub:
         norm = str(game_id).strip().upper()
         sections = [s for s in self.settings_sections.values() if s.game_id.strip().upper() == norm]
         return sorted(sections, key=lambda s: (s.order, s.id))
+
+    def ordered_utilities(
+        self,
+        custom_order: Sequence[str] = (),
+        hidden: Sequence[str] = (),
+    ) -> List[UtilityActionSpec]:
+        hidden_set = set(hidden or ())
+        order_index = {uid: idx for idx, uid in enumerate(custom_order or ())}
+        items = [u for u in self.utilities.values() if u.id not in hidden_set]
+        return sorted(items, key=lambda u: (order_index.get(u.id, 10000), u.order, u.id))
 
     def snapshot(self) -> Dict[str, List[str]]:
         return {name: reg.ids() for name, reg in self._all_registries().items()}

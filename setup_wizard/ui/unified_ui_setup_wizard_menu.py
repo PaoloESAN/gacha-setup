@@ -134,6 +134,7 @@ class CSW_OT_SelectGame(bpy.types.Operator):
 
     def execute(self, context):
         context.scene.game_type_dropdown = self.game_type
+        context.scene["_gacha_user_selected_game"] = True
         return {'FINISHED'}
 
 
@@ -146,9 +147,15 @@ class CSW_MT_GameSelectorMenu(bpy.types.Menu):
         current_game = getattr(context.scene, 'game_type_dropdown', GameType.GENSHIN_IMPACT.name)
 
         from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.core.user_store import UserConfigStore
         hub = get_registry_hub()
+        prefs = UserConfigStore().load_general_prefs()
+        hidden_games = set(prefs.hidden_games or ())
+        visible_games = [g for g in hub.games.values() if g.id not in hidden_games]
+        if not visible_games:
+            visible_games = [g for g in hub.games.values() if g.id == current_game] or list(hub.games.values())
         grouped = {}
-        for gdef in hub.games.values():
+        for gdef in visible_games:
             grouped.setdefault(gdef.category or "Extensions", []).append((gdef.id, gdef.display_name))
 
         if not grouped:
@@ -366,8 +373,250 @@ def draw_file_browser_setup_settings(layout, context, game_type=None, operator=N
             info_col.label(text="Character Settings.")
 
 
+_RIG_STEP = "__RIG_CHARACTER__"
+
+
+def _step(operator, text, icon, operator_context='EXEC_DEFAULT', **kwargs):
+    return {
+        "operator": operator,
+        "text": text,
+        "icon": icon,
+        "operator_context": operator_context,
+        "kwargs": kwargs,
+    }
+
+
+def _manual_basic_steps_map():
+    return {
+        GameType.GENSHIN_IMPACT.name: [
+            _step('genshin.set_up_character', 'Set Up Character', 'OUTLINER_OB_ARMATURE', game_type=GameType.GENSHIN_IMPACT.name),
+            _step('genshin.set_up_materials', 'Set Up Materials', 'MATERIAL', game_type=GameType.GENSHIN_IMPACT.name),
+            _step('genshin.set_up_outlines', 'Set Up Outlines', 'GEOMETRY_NODES', game_type=GameType.GENSHIN_IMPACT.name),
+            _step('genshin.fix_transformations', 'Fix Transformations', 'CON_LOCLIKE'),
+            _RIG_STEP,
+            _step('genshin.finish_setup', 'Finish Setup', 'CHECKMARK', game_type=GameType.GENSHIN_IMPACT.name),
+        ],
+        GameType.MILASTRA_WONDERLAND.name: [
+            _step('genshin.set_up_character', 'Set Up Character', 'OUTLINER_OB_ARMATURE', game_type=GameType.MILASTRA_WONDERLAND.name),
+            _step('genshin.set_up_materials', 'Set Up Materials', 'MATERIAL', game_type=GameType.MILASTRA_WONDERLAND.name),
+            _step('genshin.set_up_outlines', 'Set Up Outlines', 'GEOMETRY_NODES', game_type=GameType.MILASTRA_WONDERLAND.name),
+            _step('genshin.fix_transformations', 'Fix Transformations', 'CON_LOCLIKE'),
+            _RIG_STEP,
+            _step('genshin.finish_setup', 'Finish Setup', 'CHECKMARK', game_type=GameType.MILASTRA_WONDERLAND.name),
+        ],
+        GameType.HONKAI_STAR_RAIL.name: [
+            _step('honkai_star_rail.set_up_character', 'Set Up Character', 'OUTLINER_OB_ARMATURE', game_type=GameType.HONKAI_STAR_RAIL.name),
+            _step('honkai_star_rail.set_up_materials', 'Set Up Materials', 'MATERIAL', game_type=GameType.HONKAI_STAR_RAIL.name),
+            _step('honkai_star_rail.set_up_outlines', 'Set Up Outlines', 'GEOMETRY_NODES', game_type=GameType.HONKAI_STAR_RAIL.name),
+            _step('genshin.fix_transformations', 'Fix Transformations', 'CON_LOCLIKE'),
+            _RIG_STEP,
+            _step('honkai_star_rail.create_shapekey_panel', 'Create Shapekey Panel', 'FACE_MAPS'),
+            _step('honkai_star_rail.finish_setup', 'Finish Setup', 'CHECKMARK', game_type=GameType.HONKAI_STAR_RAIL.name),
+        ],
+        GameType.ZENLESS_ZONE_ZERO.name: [
+            _step('zenless_zone_zero.set_up_character', 'Set Up Character', 'OUTLINER_OB_ARMATURE', game_type=GameType.ZENLESS_ZONE_ZERO.name),
+            _step('zenless_zone_zero.set_up_materials', 'Set Up Materials', 'MATERIAL', game_type=GameType.ZENLESS_ZONE_ZERO.name),
+            _step('zenless_zone_zero.set_up_outlines', 'Set Up Outlines', 'GEOMETRY_NODES', game_type=GameType.ZENLESS_ZONE_ZERO.name),
+            _step('genshin.fix_transformations', 'Fix Transformations', 'CON_LOCLIKE'),
+            _RIG_STEP,
+            _step('zenless_zone_zero.finish_setup', 'Finish Setup', 'CHECKMARK', game_type=GameType.ZENLESS_ZONE_ZERO.name),
+        ],
+        GameType.WUTHERING_WAVES.name: [
+            _step('wuthering_waves.set_up_character', 'Set Up Character', 'OUTLINER_OB_ARMATURE', 'INVOKE_DEFAULT', game_type=GameType.WUTHERING_WAVES.name),
+            _step('wuthering_waves.set_up_materials', 'Set Up Materials', 'MATERIAL', game_type=GameType.WUTHERING_WAVES.name),
+            _step('wuthering_waves.set_up_outlines', 'Set Up Outlines', 'MOD_SOLIDIFY', game_type=GameType.WUTHERING_WAVES.name),
+            _RIG_STEP,
+            _step('wuthering_waves.finish_setup', 'Finish Setup', 'CHECKMARK', game_type=GameType.WUTHERING_WAVES.name),
+        ],
+        GameType.NEVERNESS_TO_EVERNESS.name: [
+            _step('neverness_to_everness.set_up_character', 'Set Up Character', 'OUTLINER_OB_ARMATURE', 'INVOKE_DEFAULT', game_type=GameType.NEVERNESS_TO_EVERNESS.name),
+            _step('neverness_to_everness.set_up_materials', 'Set Up Materials', 'MATERIAL', game_type=GameType.NEVERNESS_TO_EVERNESS.name),
+            _step('neverness_to_everness.set_up_outlines', 'Set Up Outlines', 'MOD_SOLIDIFY', game_type=GameType.NEVERNESS_TO_EVERNESS.name),
+            _RIG_STEP,
+            _step('neverness_to_everness.create_shapekey_panel', 'Create Shapekey Panel', 'FACE_MAPS'),
+            _step('neverness_to_everness.finish_setup', 'Finish Setup', 'CHECKMARK', game_type=GameType.NEVERNESS_TO_EVERNESS.name),
+        ],
+        GameType.ARKNIGHTS_ENDFIELD.name: [
+            _step('arknights_endfield.set_up_character', 'Set Up Character', 'OUTLINER_OB_ARMATURE', 'INVOKE_DEFAULT', game_type=GameType.ARKNIGHTS_ENDFIELD.name),
+            _step('arknights_endfield.set_up_materials', 'Set Up Materials', 'MATERIAL', game_type=GameType.ARKNIGHTS_ENDFIELD.name),
+            _step('arknights_endfield.set_up_outlines', 'Set Up Outlines', 'MOD_SOLIDIFY', game_type=GameType.ARKNIGHTS_ENDFIELD.name),
+            _RIG_STEP,
+            _step('arknights_endfield.create_shapekey_panel', 'Create Shapekey Panel', 'FACE_MAPS'),
+            _step('arknights_endfield.setup_compositor_nodes', 'Setup Compositor Nodes', 'NODE_COMPOSITING'),
+            _step('arknights_endfield.finish_setup', 'Finish Setup', 'CHECKMARK', game_type=GameType.ARKNIGHTS_ENDFIELD.name),
+        ],
+        GameType.PUNISHING_GRAY_RAVEN.name: [
+            _step('punishing_gray_raven.set_up_character', 'Set Up Character', 'OUTLINER_OB_ARMATURE', game_type=GameType.PUNISHING_GRAY_RAVEN.name),
+            _step('punishing_gray_raven.set_up_materials', 'Set Up Materials', 'MATERIAL', game_type=GameType.PUNISHING_GRAY_RAVEN.name),
+            _step('punishing_gray_raven.set_up_outlines', 'Set Up Outlines', 'GEOMETRY_NODES', game_type=GameType.PUNISHING_GRAY_RAVEN.name),
+            _step('genshin.fix_transformations', 'Fix Transformations', 'CON_LOCLIKE'),
+            _RIG_STEP,
+            _step('punishing_gray_raven.finish_setup', 'Finish Setup', 'CHECKMARK', game_type=GameType.PUNISHING_GRAY_RAVEN.name),
+            _step('punishing_gray_raven.set_up_chibi_face_mesh', 'Set Up Chibi Face Mesh', 'MESH_UVSPHERE'),
+            _step('punishing_gray_raven.import_chibi_face_texture', 'Import Chibi Face Texture', 'TEXTURE', 'INVOKE_DEFAULT'),
+            _step('punishing_gray_raven.paint_vertex_colors', 'Paint Vertex Colors', 'VPAINT_HLT'),
+            _step('punishing_gray_raven.paint_face_shadow_texture', 'Paint Face Shadow Texture', 'BRUSH_DATA'),
+            _step('punishing_gray_raven.paint_vertex_erase_face_alpha', 'Erase Face Alpha', 'TRASH'),
+        ],
+        GameType.HONKAI_IMPACT_3RD.name: [
+            _step('honkai_impact_3rd.set_up_character', 'Set Up Character', 'OUTLINER_OB_ARMATURE', game_type=GameType.HONKAI_IMPACT_3RD.name),
+            _step('honkai_impact_3rd.set_up_materials', 'Set Up Materials', 'MATERIAL', game_type=GameType.HONKAI_IMPACT_3RD.name),
+            _step('honkai_impact_3rd.set_up_outlines', 'Set Up Outlines', 'GEOMETRY_NODES', game_type=GameType.HONKAI_IMPACT_3RD.name),
+            _step('genshin.fix_transformations', 'Fix Transformations', 'CON_LOCLIKE'),
+            _RIG_STEP,
+            _step('honkai_impact_3rd.finish_setup', 'Finish Setup', 'CHECKMARK', game_type=GameType.HONKAI_IMPACT_3RD.name),
+        ],
+        GameType.HONKAI_NEXUS_ANIMA.name: [
+            _step('honkai_nexus_anima.set_up_character', 'Set Up Character', 'OUTLINER_OB_ARMATURE', game_type=GameType.HONKAI_NEXUS_ANIMA.name),
+            _step('honkai_nexus_anima.set_up_materials', 'Set Up Materials', 'MATERIAL', game_type=GameType.HONKAI_NEXUS_ANIMA.name),
+            _step('honkai_nexus_anima.set_up_outlines', 'Set Up Outlines', 'GEOMETRY_NODES', game_type=GameType.HONKAI_NEXUS_ANIMA.name),
+            _step('genshin.fix_transformations', 'Fix Transformations', 'CON_LOCLIKE'),
+            _RIG_STEP,
+            _step('honkai_nexus_anima.finish_setup', 'Finish Setup', 'CHECKMARK', game_type=GameType.HONKAI_NEXUS_ANIMA.name),
+        ],
+        GameType.SILVER_PALACE.name: [
+            _step('silver_palace.set_up_character', 'Set Up Character', 'OUTLINER_OB_ARMATURE', 'INVOKE_DEFAULT', game_type=GameType.SILVER_PALACE.name),
+            _step('silver_palace.set_up_materials', 'Set Up Materials', 'MATERIAL', game_type=GameType.SILVER_PALACE.name),
+            _step('silver_palace.set_up_outlines', 'Set Up Outlines', 'MOD_SOLIDIFY', game_type=GameType.SILVER_PALACE.name),
+            _RIG_STEP,
+            _step('silver_palace.create_shapekey_panel', 'Create Shapekey Panel', 'FACE_MAPS'),
+            _step('silver_palace.finish_setup', 'Finish Setup', 'CHECKMARK', game_type=GameType.SILVER_PALACE.name),
+        ],
+    }
+
+
+def _manual_advanced_groups(game_id: str):
+    groups = [
+        ("Model & Cleanup", [
+            _step('genshin.import_model', 'Import Character Model', 'OUTLINER_OB_ARMATURE', 'INVOKE_DEFAULT', game_type=game_id, setup_mode='ADVANCED'),
+            _step('genshin.delete_empties', 'Delete Empties', 'TRASH', game_type=game_id, setup_mode='ADVANCED'),
+            _step('genshin.clear_pose', 'Clear Pose', 'ARMATURE_DATA', game_type=game_id, setup_mode='ADVANCED'),
+            _step('genshin.reorient_bones', 'Reorient Bones', 'BONE_DATA', game_type=game_id, setup_mode='ADVANCED'),
+            _step('genshin.fix_transformations', 'Fix Transformations', 'CON_LOCLIKE'),
+        ]),
+        ("Materials", [
+            _step('genshin.import_materials', 'Import Materials', 'IMPORT', game_type=game_id, setup_mode='ADVANCED'),
+            _step('genshin.replace_default_materials', 'Replace Default Materials', 'MATERIAL', game_type=game_id, setup_mode='ADVANCED'),
+            _step('genshin.import_textures', 'Import Character Textures', 'TEXTURE', 'INVOKE_DEFAULT', game_type=game_id, setup_mode='ADVANCED'),
+            _step('genshin.import_material_data', 'Import Material Data', 'FILE_TEXT', game_type=game_id, setup_mode='ADVANCED'),
+        ]),
+    ]
+
+    outline_steps = [
+        _step('genshin.import_outlines', 'Import Outlines', 'IMPORT', game_type=game_id, setup_mode='ADVANCED'),
+        _step('genshin.setup_geometry_nodes', 'Setup Geometry Nodes', 'GEOMETRY_NODES', game_type=game_id, setup_mode='ADVANCED'),
+        _step('genshin.import_outline_lightmaps', 'Import Outline Lightmaps', 'IMAGE_DATA', 'INVOKE_DEFAULT', game_type=game_id, setup_mode='ADVANCED'),
+    ]
+    if game_id == GameType.ZENLESS_ZONE_ZERO.name:
+        outline_steps.append(_step('zenless_zone_zero.create_face_outline_mask', 'Create Face Outline Mask', 'IMAGE_DATA'))
+    groups.append(("Outlines", outline_steps))
+
+    rig_steps = [
+        _step('hoyoverse.fix_light_direction', 'Fix Light Direction', 'LIGHT_SUN'),
+        _step('hoyoverse.apply_hair_clothes_physics', 'Apply Hair & Clothes Physics', 'PHYSICS'),
+        _step('hoyoverse.rootshape_filepath_setter', 'Set RootShape Filepath', 'FILE_BLEND', 'INVOKE_DEFAULT'),
+    ]
+    head_driver_map = {
+        GameType.ZENLESS_ZONE_ZERO.name: 'zenless_zone_zero.setup_head_driver',
+        GameType.WUTHERING_WAVES.name: 'wuthering_waves.setup_head_driver',
+        GameType.SILVER_PALACE.name: 'silver_palace.setup_head_driver',
+    }
+    rig_steps.append(_step(head_driver_map.get(game_id, 'genshin.setup_head_driver'), 'Set Up Head Driver', 'DRIVER'))
+
+    face_rig_map = {
+        GameType.ARKNIGHTS_ENDFIELD.name: [_step('arknights_endfield.setup_face_rig', 'Set Up Isaac Face Rig', 'FACE_MAPS')],
+        GameType.PUNISHING_GRAY_RAVEN.name: [_step('punishing_gray_raven.setup_face_rig', 'Set Up Face Rig', 'FACE_MAPS')],
+        GameType.HONKAI_IMPACT_3RD.name: [_step('honkai_impact_3rd.setup_face_rig', 'Set Up Face Rig', 'FACE_MAPS')],
+        GameType.HONKAI_NEXUS_ANIMA.name: [_step('honkai_nexus_anima.setup_face_rig', 'Set Up Face Rig', 'FACE_MAPS')],
+        GameType.WUTHERING_WAVES.name: [
+            _step('wuthering_waves.create_face_panel', 'Create Face Panel', 'FACE_MAPS'),
+            _step('wuthering_waves.import_face_panel', 'Import Face Panel', 'IMPORT', 'INVOKE_DEFAULT'),
+        ],
+    }
+    rig_steps.extend(face_rig_map.get(game_id, []))
+    groups.append(("Rigging, Face & Physics", rig_steps))
+
+    post_steps = [
+        _step('genshin.set_color_management_to_standard', 'Set Color Management to Standard', 'COLOR'),
+        _step('hoyoverse.rename_shader_materials', 'Rename Shader Materials', 'SORTALPHA'),
+        _step('genshin.delete_specific_objects', 'Delete Specific Objects', 'TRASH'),
+    ]
+    compositor_map = {
+        GameType.GENSHIN_IMPACT.name: [
+            _step('hoyoverse.custom_composite_node_setup', 'Setup Compositor Nodes', 'NODE_COMPOSITING'),
+            _step('hoyoverse.post_processing_default_settings', 'Set HYV-PP Defaults', 'FILE_REFRESH'),
+        ],
+        GameType.MILASTRA_WONDERLAND.name: [
+            _step('hoyoverse.custom_composite_node_setup', 'Setup Compositor Nodes', 'NODE_COMPOSITING'),
+            _step('hoyoverse.post_processing_default_settings', 'Set HYV-PP Defaults', 'FILE_REFRESH'),
+        ],
+        GameType.HONKAI_STAR_RAIL.name: [
+            _step('hoyoverse.custom_composite_node_setup', 'Setup Compositor Nodes', 'NODE_COMPOSITING'),
+        ],
+        GameType.WUTHERING_WAVES.name: [
+            _step('wuthering_waves.setup_compositor_nodes', 'Setup Compositor Nodes', 'NODE_COMPOSITING'),
+        ],
+        GameType.NEVERNESS_TO_EVERNESS.name: [
+            _step('neverness_to_everness.setup_compositor_nodes', 'Setup Compositor Nodes', 'NODE_COMPOSITING'),
+        ],
+        GameType.ARKNIGHTS_ENDFIELD.name: [
+            _step('arknights_endfield.setup_compositor_nodes', 'Setup Compositor Nodes', 'NODE_COMPOSITING'),
+        ],
+    }
+    post_steps.extend(compositor_map.get(game_id, []))
+    if game_id == GameType.ZENLESS_ZONE_ZERO.name:
+        post_steps.extend([
+            _step('zenless_zone_zero.rename_collection_and_rig', 'Rename Collection & Rig', 'OUTLINER_COLLECTION'),
+            _step('zenless_zone_zero.move_lighting_panel_to_char_collection', 'Move Lighting Panel to Collection', 'LIGHT'),
+        ])
+    groups.append(("Post-Processing & Cleanup", post_steps))
+    return groups
+
+
+def get_manual_steps_for_game(game_id: str) -> dict:
+    """Return declarative Basic and Advanced manual steps for a built-in or extension game."""
+    basic_map = _manual_basic_steps_map()
+    if game_id in basic_map:
+        basic = list(basic_map[game_id])
+    else:
+        basic = []
+        from setup_wizard.api.registries import get_registry_hub
+        gdef = get_registry_hub().games.get(game_id)
+        if gdef and gdef.wizard_operator:
+            basic.append(_step(gdef.wizard_operator, 'Setup Character', 'PLAY', game_type=game_id))
+        basic.extend([
+            _step('genshin.import_materials', 'Import Materials', 'IMPORT', game_type=game_id, setup_mode='ADVANCED'),
+            _step('genshin.replace_default_materials', 'Replace Default Materials', 'MATERIAL', game_type=game_id, setup_mode='ADVANCED'),
+            _step('genshin.import_textures', 'Import Character Textures', 'TEXTURE', 'INVOKE_DEFAULT', game_type=game_id, setup_mode='ADVANCED'),
+            _RIG_STEP,
+        ])
+    return {
+        "game_id": game_id,
+        "basic": basic,
+        "advanced": _manual_advanced_groups(game_id),
+    }
+
+
+def _draw_manual_step(layout, step, game_id: str):
+    from setup_wizard.ui.gi_ui_setup_wizard_menu import OperatorFactory
+    if step == _RIG_STEP:
+        OperatorFactory.create_rig_character_ui(layout, game_type=game_id)
+        return
+    col = layout.column(align=True)
+    col.operator_context = step.get("operator_context", "EXEC_DEFAULT")
+    op_item = col.operator(
+        step["operator"],
+        text=step["text"],
+        icon=step.get("icon", "NONE"),
+    )
+    if op_item is not None:
+        for key, value in step.get("kwargs", {}).items():
+            if hasattr(op_item, key):
+                setattr(op_item, key, value)
+
+
 class CSW_PT_Old_Setup_UI_Layout(Panel):
-    bl_label = "Old Setup"
+    bl_label = "Manual"
     bl_idname = 'CSW_PT_Old_Setup_UI_Layout'
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -377,4 +626,44 @@ class CSW_PT_Old_Setup_UI_Layout(Panel):
 
     def draw(self, context):
         pass
+
+
+class CSW_PT_Manual_Basic_Steps(Panel):
+    bl_label = "Basic Steps"
+    bl_idname = 'CSW_PT_Manual_Basic_Steps'
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Gacha Setup"
+    bl_parent_id = 'CSW_PT_Old_Setup_UI_Layout'
+    bl_order = 1
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        layout = self.layout
+        selected_game = getattr(context.scene, 'game_type_dropdown', GameType.GENSHIN_IMPACT.name)
+        spec = get_manual_steps_for_game(selected_game)
+        box = layout.box()
+        for step in spec["basic"]:
+            _draw_manual_step(box, step, selected_game)
+
+
+class CSW_PT_Manual_Advanced_Steps(Panel):
+    bl_label = "Advanced Steps"
+    bl_idname = 'CSW_PT_Manual_Advanced_Steps'
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Gacha Setup"
+    bl_parent_id = 'CSW_PT_Old_Setup_UI_Layout'
+    bl_order = 2
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        layout = self.layout
+        selected_game = getattr(context.scene, 'game_type_dropdown', GameType.GENSHIN_IMPACT.name)
+        spec = get_manual_steps_for_game(selected_game)
+        for group_label, steps in spec["advanced"]:
+            box = layout.box()
+            box.label(text=group_label)
+            for step in steps:
+                _draw_manual_step(box, step, selected_game)
 

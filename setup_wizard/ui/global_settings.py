@@ -1,11 +1,12 @@
 """Global Settings dialog (accessible directly beneath the addon logo) and helper operators.
 
-Configures:
-- Rig Defaults (WidgetPack, pole vectors, IK/FK, stretch, IK/pole parent, head/neck follow,
-  finger IK, auto shoulders, wrist twist, lighting panel, hair/clothes physics, and
-  default active bone collections).
-- Shader Defaults (per-game preferred shader + locked user default overrides).
-- Extensions (active external/local extensions, open folder, reload packs).
+Organized into 4 tabs:
+- General: Default game on startup, Game Selector visibility toggles, and Utilities order/visibility.
+- Shaders: Default shader selection for Genshin Impact & Zenless Zone Zero (plus any other game
+  with alternative shaders registered by extensions), and locked user overrides summary.
+- Rig: Unified bone shapes (WidgetPack), rig behavior defaults, physics, and default visible bone
+  collections rendered with the exact RigLayers paired ``toggle=True`` layout.
+- Extensions: Active external/local extensions, open folder, reload packs, and extension points.
 """
 
 from __future__ import annotations
@@ -13,30 +14,57 @@ from __future__ import annotations
 from typing import Any, Dict, List, Mapping, Tuple
 
 from setup_wizard.api.registries import get_registry_hub
-from setup_wizard.api.types import RigConfig, ShaderDefaultOverride
+from setup_wizard.api.types import GeneralPreferences, RigConfig, ShaderDefaultOverride
 from setup_wizard.core.user_store import UserConfigStore
 from setup_wizard.extensions.loader import ExtensionLoader, get_default_extensions_dir
 
 STANDARD_COLLECTION_TOGGLES: Tuple[Tuple[str, str], ...] = (
+    ("coll_lighting", "Lighting"),
+    ("coll_tweaks", "Tweaks"),
+    ("coll_pivots_pins", "Pivots & Pins"),
+    ("coll_offsets", "Offsets"),
+    ("coll_weapon", "Weapon"),
+    ("coll_props", "Props"),
     ("coll_face", "Face"),
+    ("coll_face_detail", "Face (Detail)"),
     ("coll_torso_ik", "Torso (IK)"),
-    ("coll_torso_tweak", "Torso (Tweak)"),
+    ("coll_torso_fk", "Torso (FK)"),
     ("coll_fingers", "Fingers"),
+    ("coll_fingers_detail", "Fingers (Detail)"),
     ("coll_arm_l_ik", "Arm.L (IK)"),
-    ("coll_arm_l_fk", "Arm.L (FK)"),
     ("coll_arm_r_ik", "Arm.R (IK)"),
+    ("coll_arm_l_fk", "Arm.L (FK)"),
     ("coll_arm_r_fk", "Arm.R (FK)"),
     ("coll_leg_l_ik", "Leg.L (IK)"),
-    ("coll_leg_l_fk", "Leg.L (FK)"),
     ("coll_leg_r_ik", "Leg.R (IK)"),
+    ("coll_leg_l_fk", "Leg.L (FK)"),
     ("coll_leg_r_fk", "Leg.R (FK)"),
+    ("coll_root", "Root"),
     ("coll_hair", "Hair"),
     ("coll_clothes", "Clothes"),
-    ("coll_weapon", "Weapon"),
-    ("coll_root", "Root"),
-    ("coll_lighting", "Lighting"),
+    ("coll_cage", "Cage"),
     ("coll_other", "Other"),
 )
+
+# Exact paired RigLayers rows for toggle=True pill buttons
+RIG_LAYERS_TOGGLE_ROWS: Tuple[Tuple[str, ...], ...] = (
+    ("coll_lighting",),
+    ("coll_tweaks", "coll_pivots_pins"),
+    ("coll_offsets", "coll_weapon", "coll_props"),
+    (),  # spacer
+    ("coll_face", "coll_face_detail"),
+    ("coll_torso_ik", "coll_torso_fk"),
+    ("coll_fingers", "coll_fingers_detail"),
+    ("coll_arm_l_ik", "coll_arm_r_ik"),
+    ("coll_arm_l_fk", "coll_arm_r_fk"),
+    ("coll_leg_l_ik", "coll_leg_r_ik"),
+    ("coll_leg_l_fk", "coll_leg_r_fk"),
+    (),  # spacer
+    ("coll_root",),
+    ("coll_hair", "coll_clothes", "coll_cage", "coll_other"),
+)
+
+_COLL_LABELS: Dict[str, str] = dict(STANDARD_COLLECTION_TOGGLES)
 
 
 def rig_config_to_dialog_fields(cfg: RigConfig) -> Dict[str, Any]:
@@ -50,9 +78,10 @@ def rig_config_to_dialog_fields(cfg: RigConfig) -> Dict[str, Any]:
         "leg_ik_fk_default": float(cfg.leg_ik_fk_default),
         "allow_arm_ik_stretch": bool(cfg.allow_arm_ik_stretch),
         "allow_leg_ik_stretch": bool(cfg.allow_leg_ik_stretch),
-        "arm_ik_parent": int(cfg.arm_ik_parent),
-        "leg_ik_parent": int(cfg.leg_ik_parent),
-        "pole_parent": int(cfg.pole_parent),
+        "arm_ik_parent": str(int(cfg.arm_ik_parent)),
+        "leg_ik_parent": str(int(cfg.leg_ik_parent)),
+        "arm_pole_parent": str(int(cfg.arm_pole_parent)),
+        "leg_pole_parent": str(int(cfg.leg_pole_parent)),
         "head_follow_default": float(cfg.head_follow_default),
         "neck_follow_default": float(cfg.neck_follow_default),
         "use_head_tracker": bool(cfg.use_head_tracker),
@@ -90,7 +119,8 @@ def dialog_fields_to_rig_config(
         allow_leg_ik_stretch=bool(fields.get("allow_leg_ik_stretch", False)),
         arm_ik_parent=int(fields.get("arm_ik_parent", 1)),
         leg_ik_parent=int(fields.get("leg_ik_parent", 1)),
-        pole_parent=int(fields.get("pole_parent", 1)),
+        arm_pole_parent=int(fields.get("arm_pole_parent", -1)),
+        leg_pole_parent=int(fields.get("leg_pole_parent", -1)),
         head_follow_default=float(fields.get("head_follow_default", 1.0)),
         neck_follow_default=float(fields.get("neck_follow_default", 1.0)),
         use_head_tracker=bool(fields.get("use_head_tracker", False)),
@@ -117,7 +147,9 @@ except ImportError:
 
 if bpy is not None:
     _WIDGET_PACK_ENUM_CACHE: List[Tuple[str, str, str]] = []
-    _SHADER_ENUM_CACHE: List[Tuple[str, str, str]] = []
+    _GAME_ENUM_CACHE: List[Tuple[str, str, str]] = []
+    _GI_SHADER_ENUM_CACHE: List[Tuple[str, str, str]] = []
+    _ZZZ_SHADER_ENUM_CACHE: List[Tuple[str, str, str]] = []
 
     def _widget_pack_items(self, context):
         global _WIDGET_PACK_ENUM_CACHE
@@ -127,25 +159,48 @@ if bpy is not None:
             for wp in hub.widget_packs.values()
         ]
         if not items:
-            items = [("default_genshin", "Genshin Default (RootShape)", "Default Genshin bone shapes")]
+            items = [("default_genshin", "RootShapes (By Llama)", "Default humanoid bone shapes (RootShapes by Llama)")]
         _WIDGET_PACK_ENUM_CACHE = items
         return _WIDGET_PACK_ENUM_CACHE
 
-    def _shader_items_for_selected_game(self, context):
-        global _SHADER_ENUM_CACHE
+    def _all_game_items(self, context):
+        global _GAME_ENUM_CACHE
         hub = get_registry_hub()
-        game_id = getattr(context.scene, "game_type_dropdown", "GENSHIN_IMPACT") if context and context.scene else "GENSHIN_IMPACT"
         items = [
-            (s.id, s.display_name, f"{s.game_id}: {s.display_name}")
-            for s in hub.shaders_for_game(game_id)
+            (g.id, g.display_name, f"Default game: {g.display_name}")
+            for g in hub.games.values()
         ]
         if not items:
-            items = [("default", "Default", "Default shader")]
-        _SHADER_ENUM_CACHE = items
-        return _SHADER_ENUM_CACHE
+            items = [("GENSHIN_IMPACT", "Genshin Impact", "Genshin Impact")]
+        _GAME_ENUM_CACHE = items
+        return _GAME_ENUM_CACHE
+
+    def _gi_shader_items(self, context):
+        global _GI_SHADER_ENUM_CACHE
+        hub = get_registry_hub()
+        items = [
+            (s.id, s.display_name, f"Genshin shader: {s.display_name}")
+            for s in hub.shaders_for_game("GENSHIN_IMPACT")
+        ]
+        if not items:
+            items = [("gi_primotoon_v4", "PrimoToon v4.0 (Quality)", "Default GI shader")]
+        _GI_SHADER_ENUM_CACHE = items
+        return _GI_SHADER_ENUM_CACHE
+
+    def _zzz_shader_items(self, context):
+        global _ZZZ_SHADER_ENUM_CACHE
+        hub = get_registry_hub()
+        items = [
+            (s.id, s.display_name, f"ZZZ shader: {s.display_name}")
+            for s in hub.shaders_for_game("ZENLESS_ZONE_ZERO")
+        ]
+        if not items:
+            items = [("zzz_legacy_v7", "Legacy v7 (Default)", "Default ZZZ shader")]
+        _ZZZ_SHADER_ENUM_CACHE = items
+        return _ZZZ_SHADER_ENUM_CACHE
 
     class GACHA_OT_OpenGlobalSettings(Operator):
-        """Configure default rig options, active bone collections, widget packs, shader defaults, and extensions"""
+        """Configure General UI, default shaders, unified rig options, and extensions"""
 
         bl_idname = "gacha.open_global_settings"
         bl_label = "Gacha Setup Settings"
@@ -154,12 +209,36 @@ if bpy is not None:
         active_tab: EnumProperty(
             name="Section",
             items=[
-                ("RIG", "Rig Defaults", "Default Rigify options, bone shapes, and visible collections"),
-                ("SHADERS", "Shader Defaults", "Preferred shader and protected user default overrides"),
+                ("GENERAL", "General", "Default game, visible games, and visible utilities"),
+                ("SHADERS", "Shaders", "Default shader selection for Genshin Impact & ZZZ"),
+                ("RIG", "Rig", "Bone shapes, IK/FK, pole vectors, limb parents, and physics"),
+                ("RIG_LAYERS", "Rig Layers", "Default visible bone collections when rigging a character"),
                 ("EXTENSIONS", "Extensions", "Manage external addons and local extension packs"),
             ],
-            default="RIG",
+            default="GENERAL",
+            options={"SKIP_SAVE"},
         )
+
+        # General tab
+        default_game_id: EnumProperty(
+            name="Default Game",
+            description="Game selected automatically when opening Blender",
+            items=_all_game_items,
+        )
+
+        # Shaders tab
+        gi_default_shader: EnumProperty(
+            name="Genshin Impact",
+            description="Default shader used when setting up Genshin Impact characters",
+            items=_gi_shader_items,
+        )
+        zzz_default_shader: EnumProperty(
+            name="Zenless Zone Zero",
+            description="Default shader used when setting up Zenless Zone Zero characters",
+            items=_zzz_shader_items,
+        )
+
+        # Rig tab
         widget_pack_id: EnumProperty(
             name="Bone Shapes",
             description="Unified bone-shape WidgetPack applied to all humanoid rigs",
@@ -171,9 +250,64 @@ if bpy is not None:
         leg_ik_fk_default: FloatProperty(name="Leg IK/FK (0=IK, 1=FK)", min=0.0, max=1.0, default=0.0, subtype="FACTOR")
         allow_arm_ik_stretch: BoolProperty(name="Arm IK Stretch", default=False)
         allow_leg_ik_stretch: BoolProperty(name="Leg IK Stretch", default=False)
-        arm_ik_parent: IntProperty(name="Arm IK Parent", min=1, max=6, default=1)
-        leg_ik_parent: IntProperty(name="Leg IK Parent", min=1, max=6, default=1)
-        pole_parent: IntProperty(name="Pole Parent", min=1, max=6, default=1)
+        arm_ik_parent: EnumProperty(
+            name="Hand IK Parent",
+            description="Default parent space for Hand IK controls",
+            items=[
+                ("0", "None", "No parent"),
+                ("1", "Root", "Follow Root"),
+                ("2", "Torso", "Follow Torso"),
+                ("3", "Hips", "Follow Hips"),
+                ("4", "Chest", "Follow Chest"),
+                ("5", "Head", "Follow Head"),
+                ("6", "Shoulder", "Follow Shoulder"),
+            ],
+            default="1",
+        )
+        leg_ik_parent: EnumProperty(
+            name="Foot IK Parent",
+            description="Default parent space for Foot IK controls",
+            items=[
+                ("0", "None", "No parent"),
+                ("1", "Root", "Follow Root"),
+                ("2", "Torso", "Follow Torso"),
+                ("3", "Hips", "Follow Hips"),
+                ("4", "Chest", "Follow Chest"),
+                ("5", "Head", "Follow Head"),
+            ],
+            default="1",
+        )
+        arm_pole_parent: EnumProperty(
+            name="Arm Pole Parent",
+            description="Default parent space for Arm IK Pole Vectors",
+            items=[
+                ("-1", "Rig Default", "Keep each game's default Arm Pole Parent"),
+                ("0", "None", "No parent"),
+                ("1", "Root", "Follow Root"),
+                ("2", "Torso", "Follow Torso"),
+                ("3", "Hips", "Follow Hips"),
+                ("4", "Chest", "Follow Chest"),
+                ("5", "Head", "Follow Head"),
+                ("6", "Shoulder", "Follow Shoulder"),
+                ("7", "Hand IK", "Follow Hand IK"),
+            ],
+            default="-1",
+        )
+        leg_pole_parent: EnumProperty(
+            name="Leg Pole Parent",
+            description="Default parent space for Leg IK Pole Vectors",
+            items=[
+                ("-1", "Rig Default", "Keep each game's default Leg Pole Parent"),
+                ("0", "None", "No parent"),
+                ("1", "Root", "Follow Root"),
+                ("2", "Torso", "Follow Torso"),
+                ("3", "Hips", "Follow Hips"),
+                ("4", "Chest", "Follow Chest"),
+                ("5", "Head", "Follow Head"),
+                ("6", "Foot IK", "Follow Foot IK"),
+            ],
+            default="-1",
+        )
         head_follow_default: FloatProperty(name="Head Follow", min=0.0, max=1.0, default=1.0, subtype="FACTOR")
         neck_follow_default: FloatProperty(name="Neck Follow", min=0.0, max=1.0, default=1.0, subtype="FACTOR")
         use_head_tracker: BoolProperty(name="Use Head Tracker", default=False)
@@ -187,34 +321,42 @@ if bpy is not None:
         hair_physics_influence: FloatProperty(name="Hair Influence", min=0.0, max=1.0, default=0.7, subtype="FACTOR")
         clothes_physics_influence: FloatProperty(name="Clothes Influence", min=0.0, max=1.0, default=0.4, subtype="FACTOR")
 
-        # Default visible bone collection toggles
+        # Default visible bone collection toggles (matching RigLayers)
+        coll_lighting: BoolProperty(name="Lighting", default=True)
+        coll_tweaks: BoolProperty(name="Tweaks", default=False)
+        coll_pivots_pins: BoolProperty(name="Pivots & Pins", default=False)
+        coll_offsets: BoolProperty(name="Offsets", default=False)
+        coll_weapon: BoolProperty(name="Weapon", default=False)
+        coll_props: BoolProperty(name="Props", default=True)
         coll_face: BoolProperty(name="Face", default=True)
+        coll_face_detail: BoolProperty(name="Face (Detail)", default=False)
         coll_torso_ik: BoolProperty(name="Torso (IK)", default=True)
-        coll_torso_tweak: BoolProperty(name="Torso (Tweak)", default=False)
+        coll_torso_fk: BoolProperty(name="Torso (FK)", default=False)
         coll_fingers: BoolProperty(name="Fingers", default=True)
+        coll_fingers_detail: BoolProperty(name="Fingers (Detail)", default=False)
         coll_arm_l_ik: BoolProperty(name="Arm.L (IK)", default=True)
-        coll_arm_l_fk: BoolProperty(name="Arm.L (FK)", default=False)
         coll_arm_r_ik: BoolProperty(name="Arm.R (IK)", default=True)
+        coll_arm_l_fk: BoolProperty(name="Arm.L (FK)", default=False)
         coll_arm_r_fk: BoolProperty(name="Arm.R (FK)", default=False)
         coll_leg_l_ik: BoolProperty(name="Leg.L (IK)", default=True)
-        coll_leg_l_fk: BoolProperty(name="Leg.L (FK)", default=False)
         coll_leg_r_ik: BoolProperty(name="Leg.R (IK)", default=True)
+        coll_leg_l_fk: BoolProperty(name="Leg.L (FK)", default=False)
         coll_leg_r_fk: BoolProperty(name="Leg.R (FK)", default=False)
+        coll_root: BoolProperty(name="Root", default=True)
         coll_hair: BoolProperty(name="Hair", default=False)
         coll_clothes: BoolProperty(name="Clothes", default=False)
-        coll_weapon: BoolProperty(name="Weapon", default=False)
-        coll_root: BoolProperty(name="Root", default=True)
-        coll_lighting: BoolProperty(name="Lighting", default=True)
+        coll_cage: BoolProperty(name="Cage", default=False)
         coll_other: BoolProperty(name="Other", default=False)
 
-        preferred_shader_id: EnumProperty(
-            name="Default Shader",
-            description="Select default shader for the currently selected game",
-            items=_shader_items_for_selected_game,
-        )
-
         def invoke(self, context, event):
+            self.active_tab = "GENERAL"
             store = UserConfigStore()
+            prefs = store.load_general_prefs()
+            try:
+                self.default_game_id = prefs.default_game_id
+            except Exception:
+                pass
+
             cfg = store.load_rig_config()
             for key, val in rig_config_to_dialog_fields(cfg).items():
                 if hasattr(self, key):
@@ -222,17 +364,29 @@ if bpy is not None:
                         setattr(self, key, val)
                     except Exception:
                         pass
-            game_id = getattr(context.scene, "game_type_dropdown", "GENSHIN_IMPACT")
-            pref = store.get_preferred_shader(game_id)
-            if pref:
+
+            gi_pref = store.get_preferred_shader("GENSHIN_IMPACT")
+            if gi_pref:
                 try:
-                    self.preferred_shader_id = pref
+                    self.gi_default_shader = gi_pref
                 except Exception:
                     pass
-            return context.window_manager.invoke_props_dialog(self, width=480)
+            zzz_pref = store.get_preferred_shader("ZENLESS_ZONE_ZERO")
+            if zzz_pref:
+                try:
+                    self.zzz_default_shader = zzz_pref
+                except Exception:
+                    pass
+            return context.window_manager.invoke_props_dialog(self, width=540)
 
         def execute(self, context):
             store = UserConfigStore()
+
+            # 1. Save General preferences (default_game_id/hidden updated live by menu & toggle ops)
+            cur_prefs = store.load_general_prefs()
+            store.save_general_prefs(cur_prefs)
+
+            # 2. Save RigConfig defaults
             existing = store.load_rig_config()
             fields = {
                 key: getattr(self, key)
@@ -242,9 +396,22 @@ if bpy is not None:
             new_cfg = dialog_fields_to_rig_config(fields, existing_widget_overrides=existing.widget_overrides)
             store.save_rig_config(new_cfg)
 
-            game_id = getattr(context.scene, "game_type_dropdown", "GENSHIN_IMPACT")
-            if self.preferred_shader_id and self.preferred_shader_id != "default":
-                store.set_preferred_shader(game_id, self.preferred_shader_id)
+            # 3. Save GI & ZZZ default shaders and sync active scene dropdowns
+            if self.gi_default_shader:
+                store.set_preferred_shader("GENSHIN_IMPACT", self.gi_default_shader)
+                if hasattr(context.scene, "gi_shader_type"):
+                    if self.gi_default_shader == "gi_primotoon_v4":
+                        context.scene.gi_shader_type = "NEW"
+                    elif self.gi_default_shader == "gi_starriia_v34":
+                        context.scene.gi_shader_type = "OLD"
+
+            if self.zzz_default_shader:
+                store.set_preferred_shader("ZENLESS_ZONE_ZERO", self.zzz_default_shader)
+                if hasattr(context.scene, "zzz_shader_type"):
+                    if self.zzz_default_shader.startswith("zzz_kythera"):
+                        context.scene.zzz_shader_type = "KYTHERA"
+                    elif self.zzz_default_shader.startswith("zzz_legacy"):
+                        context.scene.zzz_shader_type = "LEGACY"
 
             self.report({"INFO"}, "Saved Gacha Setup global defaults.")
             return {"FINISHED"}
@@ -254,89 +421,322 @@ if bpy is not None:
             layout.row(align=True).prop(self, "active_tab", expand=True)
             layout.separator(factor=0.5)
 
-            if self.active_tab == "RIG":
-                box_shapes = layout.box()
-                box_shapes.label(text="Bone Shapes & Rig Behavior", icon="BONE_DATA")
-                box_shapes.prop(self, "widget_pack_id")
-
-                row_poles = box_shapes.row(align=True)
-                row_poles.prop(self, "use_arm_ik_poles")
-                row_poles.prop(self, "use_leg_ik_poles")
-
-                row_ikfk = box_shapes.row(align=True)
-                row_ikfk.prop(self, "arm_ik_fk_default", slider=True)
-                row_ikfk.prop(self, "leg_ik_fk_default", slider=True)
-
-                row_stretch = box_shapes.row(align=True)
-                row_stretch.prop(self, "allow_arm_ik_stretch")
-                row_stretch.prop(self, "allow_leg_ik_stretch")
-
-                row_parents = box_shapes.row(align=True)
-                row_parents.prop(self, "arm_ik_parent")
-                row_parents.prop(self, "leg_ik_parent")
-                row_parents.prop(self, "pole_parent")
-
-                row_head = box_shapes.row(align=True)
-                row_head.prop(self, "head_follow_default", slider=True)
-                row_head.prop(self, "neck_follow_default", slider=True)
-                box_shapes.prop(self, "use_head_tracker")
-
-                row_feat = box_shapes.row(align=True)
-                row_feat.prop(self, "enable_finger_ik")
-                row_feat.prop(self, "enable_auto_shoulders")
-                row_feat.prop(self, "enable_wrist_twist")
-                if self.enable_auto_shoulders:
-                    box_shapes.prop(self, "auto_shoulder_strength", slider=True)
-
-                row_misc = box_shapes.row(align=True)
-                row_misc.prop(self, "add_children_of_constraints")
-                row_misc.prop(self, "set_up_lighting_panel")
-
-                box_phys = layout.box()
-                box_phys.prop(self, "enable_hair_clothes_physics")
-                if self.enable_hair_clothes_physics:
-                    row_phys = box_phys.row(align=True)
-                    row_phys.prop(self, "hair_physics_influence", slider=True)
-                    row_phys.prop(self, "clothes_physics_influence", slider=True)
-
-                box_colls = layout.box()
-                box_colls.label(text="Default Visible Bone Collections", icon="OUTLINER_COLLECTION")
-                grid = box_colls.grid_flow(columns=3, align=True)
-                for prop_name, _coll_name in STANDARD_COLLECTION_TOGGLES:
-                    grid.prop(self, prop_name)
-
-                layout.operator("gacha.reset_rig_defaults", text="Reset Rig Defaults", icon="LOOP_BACK")
-
+            if self.active_tab == "GENERAL":
+                self._draw_general_tab()
             elif self.active_tab == "SHADERS":
-                game_id = getattr(context.scene, "game_type_dropdown", "GENSHIN_IMPACT")
-                box_shd = layout.box()
-                box_shd.label(text=f"Active Game: {game_id}", icon="SHADING_RENDERED")
-                box_shd.prop(self, "preferred_shader_id")
-                box_shd.label(text="Overrides are saved outside the addon dir.", icon="INFO")
-
-                store = UserConfigStore()
-                locked = [ov for ov in store.load_shader_defaults() if ov.locked]
-                box_locks = layout.box()
-                box_locks.label(text=f"Locked User Overrides ({len(locked)})", icon="LOCKED")
-                for ov in locked[:8]:
-                    box_locks.label(text=f"{ov.game_id} / {ov.target_socket} = {ov.value}")
-                if not locked:
-                    box_locks.label(text="No locked overrides saved yet.")
-
+                self._draw_shaders_tab()
+            elif self.active_tab == "RIG":
+                self._draw_rig_tab()
+            elif self.active_tab == "RIG_LAYERS":
+                self._draw_rig_layers_tab()
             else:
-                hub = get_registry_hub()
-                box_ext = layout.box()
-                box_ext.label(text="Extensions & Local Packs", icon="PLUGIN")
-                row_btn = box_ext.row(align=True)
-                row_btn.operator("gacha.open_extensions_folder", text="Open Folder", icon="FILE_FOLDER")
-                row_btn.operator("gacha.reload_extensions", text="Reload Extensions", icon="FILE_REFRESH")
+                self._draw_extensions_tab()
 
-                exts = hub.list_extensions()
-                if exts:
-                    for eid in exts:
-                        box_ext.label(text=eid, icon="CHECKMARK")
-                else:
-                    box_ext.label(text="No external extensions loaded.")
+        def _draw_general_tab(self):
+            layout = self.layout
+            hub = get_registry_hub()
+            prefs = UserConfigStore().load_general_prefs()
+
+            box_def = layout.box()
+            box_def.label(text="Startup Game", icon="HOME")
+            gdef_def = hub.games.get(prefs.default_game_id)
+            cur_def_label = gdef_def.display_name if gdef_def else prefs.default_game_id
+            def_row = box_def.row(align=True)
+            def_row.label(text="Default Game:")
+            def_row.menu("CSW_MT_default_game_selector_menu", text=f"Game:  {cur_def_label}")
+
+            box_games = layout.box()
+            games_header = box_games.row(align=True)
+            games_header.label(text="Visible Games in Selector", icon="CHECKBOX_HLT")
+            g_all = games_header.operator("gacha.set_all_games_visibility", text="Show All")
+            g_all.hidden = False
+            g_none = games_header.operator("gacha.set_all_games_visibility", text="Hide All")
+            g_none.hidden = True
+            hidden_games = set(prefs.hidden_games or ())
+            grid = box_games.grid_flow(columns=2, align=True)
+            for g in hub.games.values():
+                is_visible = g.id not in hidden_games
+                op = grid.operator(
+                    "gacha.toggle_hidden_game",
+                    text=g.display_name,
+                    icon="HIDE_OFF" if is_visible else "HIDE_ON",
+                    depress=is_visible,
+                )
+                op.game_id = g.id
+
+            box_utils = layout.box()
+            header = box_utils.row(align=True)
+            header.label(text="Visible Utilities", icon="TOOL_SETTINGS")
+            op_all = header.operator("gacha.set_all_utilities_visibility", text="Show All")
+            op_all.hidden = False
+            op_none = header.operator("gacha.set_all_utilities_visibility", text="Hide All")
+            op_none.hidden = True
+
+            hidden_utils = set(prefs.hidden_utilities or ())
+            utils_grid = box_utils.grid_flow(columns=2, align=True)
+            for u in hub.ordered_utilities():
+                is_visible = u.id not in hidden_utils
+                vis = utils_grid.operator(
+                    "gacha.toggle_hidden_utility",
+                    text=u.display_name,
+                    icon="HIDE_OFF" if is_visible else "HIDE_ON",
+                    depress=is_visible,
+                )
+                vis.utility_id = u.id
+
+        def _draw_shaders_tab(self):
+            layout = self.layout
+            hub = get_registry_hub()
+
+            box_shd = layout.box()
+            box_shd.label(text="Default Shaders", icon="SHADING_RENDERED")
+            box_shd.prop(self, "gi_default_shader", text="Genshin Impact")
+            box_shd.prop(self, "zzz_default_shader", text="Zenless Zone Zero")
+
+            # Show additional games only if extensions added extra shaders for them
+            extra_games = [
+                g for g in hub.games.values()
+                if g.id not in ("GENSHIN_IMPACT", "ZENLESS_ZONE_ZERO")
+                and len(hub.shaders_for_game(g.id)) > 1
+            ]
+            if extra_games:
+                box_ext_shd = layout.box()
+                box_ext_shd.label(text="Games with Extension Shaders", icon="PLUGIN")
+                store = UserConfigStore()
+                for g in extra_games:
+                    cur = store.get_preferred_shader(g.id) or g.default_shader_id
+                    box_ext_shd.label(text=f"{g.display_name}: {cur}")
+
+            store = UserConfigStore()
+            locked = [ov for ov in store.load_shader_defaults() if ov.locked]
+            box_locks = layout.box()
+            box_locks.label(text=f"Locked User Overrides ({len(locked)})", icon="LOCKED")
+            for ov in locked[:8]:
+                box_locks.label(text=f"{ov.game_id} / {ov.target_socket} = {ov.value}")
+            if not locked:
+                box_locks.label(text="No locked overrides saved yet.")
+            box_locks.label(text="Overrides persist outside the addon directory.", icon="INFO")
+
+        def _draw_rig_tab(self):
+            layout = self.layout
+            box_shapes = layout.box()
+            box_shapes.label(text="Bone Shapes & Limb Behavior", icon="BONE_DATA")
+            box_shapes.prop(self, "widget_pack_id")
+
+            row_poles = box_shapes.row(align=True)
+            row_poles.prop(self, "use_arm_ik_poles")
+            row_poles.prop(self, "use_leg_ik_poles")
+
+            row_ikfk = box_shapes.row(align=True)
+            row_ikfk.prop(self, "arm_ik_fk_default", slider=True)
+            row_ikfk.prop(self, "leg_ik_fk_default", slider=True)
+
+            row_stretch = box_shapes.row(align=True)
+            row_stretch.prop(self, "allow_arm_ik_stretch")
+            row_stretch.prop(self, "allow_leg_ik_stretch")
+
+            box_parents = layout.box()
+            box_parents.label(text="IK & Pole Parents", icon="CON_CHILDOF")
+            row_ik_p = box_parents.row(align=True)
+            row_ik_p.prop(self, "arm_ik_parent", text="Hand IK")
+            row_ik_p.prop(self, "leg_ik_parent", text="Foot IK")
+            row_pole_p = box_parents.row(align=True)
+            row_pole_p.prop(self, "arm_pole_parent", text="Arm Pole")
+            row_pole_p.prop(self, "leg_pole_parent", text="Leg Pole")
+
+            box_feat = layout.box()
+            box_feat.label(text="Head, Shoulders & Features", icon="MODIFIER")
+            row_head = box_feat.row(align=True)
+            row_head.prop(self, "head_follow_default", slider=True)
+            row_head.prop(self, "neck_follow_default", slider=True)
+            box_feat.prop(self, "use_head_tracker")
+
+            row_feat = box_feat.row(align=True)
+            row_feat.prop(self, "enable_finger_ik")
+            row_feat.prop(self, "enable_auto_shoulders")
+            row_feat.prop(self, "enable_wrist_twist")
+            if self.enable_auto_shoulders:
+                box_feat.prop(self, "auto_shoulder_strength", slider=True)
+
+            box_feat.prop(self, "add_children_of_constraints")
+
+            box_phys = layout.box()
+            box_phys.prop(self, "enable_hair_clothes_physics")
+            if self.enable_hair_clothes_physics:
+                row_phys = box_phys.row(align=True)
+                row_phys.prop(self, "hair_physics_influence", slider=True)
+                row_phys.prop(self, "clothes_physics_influence", slider=True)
+
+            layout.operator("gacha.reset_rig_defaults", text="Reset Rig Defaults", icon="LOOP_BACK")
+
+        def _draw_rig_layers_tab(self):
+            layout = self.layout
+            box_colls = layout.box()
+            box_colls.label(text="Default Visible Bone Collections (Rig Layers)", icon="OUTLINER_COLLECTION")
+            col = box_colls.column(align=True)
+            for row_props in RIG_LAYERS_TOGGLE_ROWS:
+                if not row_props:
+                    col.separator(factor=0.6)
+                    continue
+                row = col.row(align=True)
+                for prop_name in row_props:
+                    row.prop(self, prop_name, text=_COLL_LABELS[prop_name], toggle=True)
+
+            layout.operator("gacha.reset_rig_defaults", text="Reset Rig Defaults", icon="LOOP_BACK")
+
+        def _draw_extensions_tab(self):
+            layout = self.layout
+            hub = get_registry_hub()
+            box_ext = layout.box()
+            box_ext.label(text="Extensions & Local Packs", icon="PLUGIN")
+            row_btn = box_ext.row(align=True)
+            row_btn.operator("gacha.open_extensions_folder", text="Open Folder", icon="FILE_FOLDER")
+            row_btn.operator("gacha.reload_extensions", text="Reload Extensions", icon="FILE_REFRESH")
+
+            exts = hub.list_extensions()
+            if exts:
+                for eid in exts:
+                    util_count = sum(
+                        1
+                        for uid in hub.utilities.ids()
+                        if hub.utilities.get_extension_id(uid) == eid
+                    )
+                    label = f"{eid} ({util_count} utilities)" if util_count else eid
+                    box_ext.label(text=label, icon="CHECKMARK")
+            else:
+                box_ext.label(text="No external extensions loaded.")
+
+            box_api = layout.box()
+            box_api.label(text="Supported Extension Points (setup_wizard.api)", icon="INFO")
+            box_api.label(text="Games • Shaders • Utilities • Character Settings")
+            box_api.label(text="Bone Shapes • Material/Texture Rules • Profiles • Formats")
+
+    class GACHA_OT_SelectDefaultGame(Operator):
+        """Select the startup default game for Gacha Setup"""
+
+        bl_idname = "gacha.select_default_game"
+        bl_label = "Select Default Game"
+        bl_options = {"INTERNAL"}
+
+        game_id: StringProperty()
+
+        def execute(self, context):
+            store = UserConfigStore()
+            prefs = store.load_general_prefs()
+            prefs.default_game_id = self.game_id
+            store.save_general_prefs(prefs)
+            if not bpy.data.filepath and not context.scene.get("_gacha_user_selected_game"):
+                try:
+                    context.scene.game_type_dropdown = self.game_id
+                except Exception:
+                    pass
+            return {"FINISHED"}
+
+    class CSW_MT_DefaultGameSelectorMenu(bpy.types.Menu):
+        bl_label = "Select Default Game"
+        bl_idname = "CSW_MT_default_game_selector_menu"
+
+        def draw(self, context):
+            layout = self.layout
+            prefs = UserConfigStore().load_general_prefs()
+            current_default = prefs.default_game_id
+            hub = get_registry_hub()
+            grouped: Dict[str, List[Tuple[str, str]]] = {}
+            for gdef in hub.games.values():
+                grouped.setdefault(gdef.category or "Extensions", []).append((gdef.id, gdef.display_name))
+
+            row = layout.row()
+            ordered_cats = [c for c in ("Hoyoverse", "Others") if c in grouped] + sorted(
+                c for c in grouped if c not in ("Hoyoverse", "Others")
+            )
+            for cat in ordered_cats:
+                col = row.column()
+                col.label(text=cat)
+                col.separator()
+                for g_id, g_label in grouped[cat]:
+                    icon = "CHECKMARK" if current_default == g_id else "BLANK1"
+                    op = col.operator("gacha.select_default_game", text=g_label, icon=icon)
+                    op.game_id = g_id
+
+    class GACHA_OT_SetAllGamesVisibility(Operator):
+        """Show or hide all games in the Game Selector menu"""
+
+        bl_idname = "gacha.set_all_games_visibility"
+        bl_label = "Set All Games Visibility"
+        bl_options = {"INTERNAL"}
+
+        hidden: BoolProperty(default=False)
+
+        def execute(self, context):
+            store = UserConfigStore()
+            prefs = store.load_general_prefs()
+            if self.hidden:
+                prefs.hidden_games = tuple(sorted(g.id for g in get_registry_hub().games.values()))
+            else:
+                prefs.hidden_games = ()
+            store.save_general_prefs(prefs)
+            return {"FINISHED"}
+
+    class GACHA_OT_ToggleHiddenGame(Operator):
+        """Show or hide a game from the Game Selector menu"""
+
+        bl_idname = "gacha.toggle_hidden_game"
+        bl_label = "Toggle Game Visibility"
+        bl_options = {"INTERNAL"}
+
+        game_id: StringProperty()
+
+        def execute(self, context):
+            store = UserConfigStore()
+            prefs = store.load_general_prefs()
+            hidden = set(prefs.hidden_games or ())
+            if self.game_id in hidden:
+                hidden.remove(self.game_id)
+            else:
+                hidden.add(self.game_id)
+            prefs.hidden_games = tuple(sorted(hidden))
+            store.save_general_prefs(prefs)
+            return {"FINISHED"}
+
+    class GACHA_OT_ToggleHiddenUtility(Operator):
+        """Show or hide a button in the Utilities panel"""
+
+        bl_idname = "gacha.toggle_hidden_utility"
+        bl_label = "Toggle Utility Visibility"
+        bl_options = {"INTERNAL"}
+
+        utility_id: StringProperty()
+
+        def execute(self, context):
+            store = UserConfigStore()
+            prefs = store.load_general_prefs()
+            hidden = set(prefs.hidden_utilities or ())
+            if self.utility_id in hidden:
+                hidden.remove(self.utility_id)
+            else:
+                hidden.add(self.utility_id)
+            prefs.hidden_utilities = tuple(sorted(hidden))
+            store.save_general_prefs(prefs)
+            return {"FINISHED"}
+
+    class GACHA_OT_SetAllUtilitiesVisibility(Operator):
+        """Show or hide all buttons in the Utilities panel"""
+
+        bl_idname = "gacha.set_all_utilities_visibility"
+        bl_label = "Set All Utilities Visibility"
+        bl_options = {"INTERNAL"}
+
+        hidden: BoolProperty(default=False)
+
+        def execute(self, context):
+            store = UserConfigStore()
+            prefs = store.load_general_prefs()
+            if self.hidden:
+                prefs.hidden_utilities = tuple(sorted(u.id for u in get_registry_hub().utilities.values()))
+            else:
+                prefs.hidden_utilities = ()
+            store.save_general_prefs(prefs)
+            return {"FINISHED"}
 
     class GACHA_OT_ResetRigDefaults(Operator):
         """Reset saved RigConfig back to built-in defaults (Genshin bone shapes)"""
@@ -419,6 +819,12 @@ if bpy is not None:
 
     CLASSES = (
         GACHA_OT_OpenGlobalSettings,
+        GACHA_OT_SelectDefaultGame,
+        CSW_MT_DefaultGameSelectorMenu,
+        GACHA_OT_SetAllGamesVisibility,
+        GACHA_OT_ToggleHiddenGame,
+        GACHA_OT_ToggleHiddenUtility,
+        GACHA_OT_SetAllUtilitiesVisibility,
         GACHA_OT_ResetRigDefaults,
         GACHA_OT_OpenExtensionsFolder,
         GACHA_OT_ReloadExtensions,

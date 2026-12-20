@@ -72,6 +72,7 @@ def test_refactored_packages_have_no_global_bpy_data_material_or_node_group_swee
 def test_all_11_builtin_games_have_plugin_modules():
     modules = list_builtin_game_modules()
     assert len(modules) == len(GameType) == 11
+    assert modules[0] == "genshin"
 
 
 @pytest.mark.unit
@@ -83,3 +84,15 @@ def test_shader_capabilities_driven_by_registry():
     assert shader_supports_lights_plus("ZENLESS_ZONE_ZERO", "zzz_kythera_v2", hub=hub) is False
     assert shader_light_dir_attribute("ZENLESS_ZONE_ZERO", "zzz_kythera_v2", hub=hub) == "SUN"
     assert shader_light_dir_attribute("SILVER_PALACE", "sp_shader", hub=hub) == "SP_LightDir"
+
+
+@pytest.mark.unit
+def test_legacy_old_setup_panels_and_render_checker_retired():
+    assert not (SETUP_WIZARD / "ui" / "ui_render_checker.py").exists()
+    offenders = []
+    for py_file in sorted((SETUP_WIZARD / "ui").rglob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name.endswith("_PT_Basic_Setup_Wizard_UI_Layout"):
+                offenders.append(f"{py_file.relative_to(REPO_ROOT)}:{node.name}")
+    assert not offenders, f"Legacy Basic Setup panels still present: {offenders}"

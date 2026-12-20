@@ -15,6 +15,7 @@ from setup_wizard.api.types import (
     ShaderDefaultOverride,
     ShaderDefinition,
     TextureResolverSpec,
+    UtilityActionSpec,
     WidgetPackSpec,
 )
 
@@ -220,6 +221,38 @@ def parse_widget_packs_json(data: Any, pack_dir: Path) -> List[WidgetPackSpec]:
                 source_type=str(entry.get("source_type", "blend")),
                 blend_path=_resolve_pack_path(pack_dir, str(entry.get("blend_path", ""))),
                 role_map={str(k): str(v) for k, v in (entry.get("role_map", {}) or {}).items()},
+                builtin=False,
+            )
+        )
+    return result
+
+
+def parse_utilities_json(data: Any) -> List[UtilityActionSpec]:
+    """Validate and parse a declarative ``utilities.json`` extension pack file."""
+    result: List[UtilityActionSpec] = []
+    for entry in _extract_items(data, "utilities"):
+        util_id = str(entry.get("id", "")).strip()
+        operator = str(entry.get("operator", "")).strip()
+        if not util_id:
+            raise ManifestValidationError("Utility entry missing required 'id'.")
+        if not operator or "." not in operator:
+            raise ManifestValidationError(
+                f"Utility entry '{util_id}' requires 'operator' in 'category.name' format."
+            )
+        cat, op_name = operator.split(".", 1)
+        if not cat.strip() or not op_name.strip():
+            raise ManifestValidationError(
+                f"Utility entry '{util_id}' has invalid operator '{operator}'."
+            )
+        result.append(
+            UtilityActionSpec(
+                id=util_id,
+                display_name=str(entry.get("display_name", util_id)).strip() or util_id,
+                operator=operator,
+                icon=str(entry.get("icon", "TOOL_SETTINGS")).strip() or "TOOL_SETTINGS",
+                doc_url=str(entry.get("doc_url", "")).strip(),
+                order=int(entry.get("order", 100)),
+                min_blender_version=_as_version_tuple(entry.get("min_blender_version"), (4, 1, 0)),
                 builtin=False,
             )
         )

@@ -311,10 +311,10 @@ class SP_OT_ResetCharacterSettings(Operator):
 def _draw_sockets(layout, node, names):
     if not node:
         return
+    from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket
     for name in names:
         sock = node.inputs.get(name)
-        if sock and not sock.is_linked:
-            layout.prop(sock, "default_value", text=name, slider=(sock.type == "VALUE"))
+        draw_animatable_socket(layout, sock, name)
 
 
 def draw_sp_character_settings(layout, context):
@@ -368,23 +368,33 @@ def draw_sp_character_settings(layout, context):
     except Exception:
         pass
 
-    # 3. Rim Light, Fresnel & Outlines (clean NTE/WuWa layout)
+    # 3. Rim Light, Fresnel & Outlines (clean NTE/WuWa layout with zero-lag socket keyframes)
     if tree and out:
+        from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket
+
         box_rim = layout.box()
         box_rim.label(text="Rim Light", icon="LIGHT_SUN")
         col_rim = box_rim.column(align=True)
         _draw_sockets(col_rim, out, ("Rim Color",))
-        col_rim.prop(tree, "sp_rim_intensity", text="Rim Intensity", slider=True)
+        if not draw_animatable_socket(col_rim, out.inputs.get("Rim Intensity"), "Rim Intensity", slider=True):
+            col_rim.prop(tree, "sp_rim_intensity", text="Rim Intensity", slider=True)
         if not is_lp_mode:
             _draw_sockets(col_rim, out, ("Rim Lit", "Rim Shadow"))
 
         box_fresnel = layout.box()
         box_fresnel.label(text="Fresnel", icon="SHADING_RENDERED")
-        box_fresnel.prop(tree, "sp_use_fresnel", text="Use Fresnel")
-        if getattr(tree, "sp_use_fresnel", False):
+        fresnel_sock = out.inputs.get("Use Fresnel")
+        if draw_animatable_socket(box_fresnel, fresnel_sock, "Use Fresnel"):
+            raw_fv = fresnel_sock.default_value
+            use_fresnel_on = bool(raw_fv > 0.5) if isinstance(raw_fv, (int, float)) and not isinstance(raw_fv, bool) else bool(raw_fv)
+        else:
+            box_fresnel.prop(tree, "sp_use_fresnel", text="Use Fresnel")
+            use_fresnel_on = bool(getattr(tree, "sp_use_fresnel", False))
+        if use_fresnel_on:
             col_fres = box_fresnel.column(align=True)
             _draw_sockets(col_fres, out, ("Fresnel Color",))
-            col_fres.prop(tree, "sp_fresnel_strength", text="Fresnel Strength", slider=True)
+            if not draw_animatable_socket(col_fres, out.inputs.get("Fresnel Strength"), "Fresnel Strength", slider=True):
+                col_fres.prop(tree, "sp_fresnel_strength", text="Fresnel Strength", slider=True)
 
         box_ol = layout.box()
         box_ol.label(text="Outlines", icon="STROKE")

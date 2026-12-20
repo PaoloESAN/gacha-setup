@@ -42,9 +42,6 @@ else:
     import setup_wizard.services.isolation
     import setup_wizard.ui.addon_icon_manager as addon_icon_manager
     import setup_wizard.ui.gi_ui_setup_wizard_menu
-    import setup_wizard.ui.pgr_ui_setup_wizard_menu
-    import setup_wizard.ui.hi3_ui_setup_wizard_menu
-    import setup_wizard.ui.hna_ui_setup_wizard_menu
     from setup_wizard.sp_operations import (
         SP_OT_SilverPalaceSetupWizardUI,
         SP_OT_SetUpCharacter,
@@ -53,11 +50,6 @@ else:
         SP_OT_SetUpHeadDriver,
         SP_OT_FinishSetup,
         SP_OT_CreateShapekeyPanel,
-    )
-    from setup_wizard.ui.sp_ui_setup_wizard_menu import (
-        SP_PT_Setup_Wizard_UI_Layout,
-        SP_PT_Basic_Setup_Wizard_UI_Layout,
-        SP_PT_Advanced_Setup_Wizard_UI_Layout,
     )
     from setup_wizard.ui.sp_character_settings import (
         SP_OT_ResetCharacterSettings,
@@ -184,14 +176,6 @@ else:
     from setup_wizard.character_rig_setup.hi3_face_rig import HI3_OT_SetupFaceRig
     from setup_wizard.character_rig_setup.hna_face_rig import HNA_OT_SetupFaceRig
     from setup_wizard.ui.ake_ui_setup_wizard_menu import (
-        AKE_PT_Setup_Wizard_UI_Layout,
-        AKE_PT_Basic_Setup_Wizard_UI_Layout,
-        AKE_PT_Advanced_Setup_Wizard_UI_Layout,
-        AKE_PT_UI_Character_Model_Menu,
-        AKE_PT_UI_Materials_Menu,
-        AKE_PT_UI_Outlines_Menu,
-        AKE_PT_UI_Rig_Character_Menu,
-        AKE_PT_UI_Finish_Setup_Menu,
         AKE_PT_Rig_Character_Settings,
         register_ake_properties,
         unregister_ake_properties,
@@ -213,15 +197,6 @@ else:
     )
     from setup_wizard.preferences import CharacterSetupWizardAddonPreferences
     from setup_wizard.ui.gi_ui_setup_wizard_menu import (
-        GI_PT_Advanced_Setup_Wizard_UI_Layout,
-        GI_PT_Basic_Setup_Wizard_UI_Layout,
-        GI_PT_Setup_Wizard_UI_Layout,
-        GI_PT_UI_Character_Model_Menu,
-        GI_PT_UI_Character_Rig_Setup_Menu,
-        GI_PT_UI_Finish_Setup_Menu,
-        GI_PT_UI_Materials_Menu,
-        GI_PT_UI_Outlines_Menu,
-        GI_PT_UI_Post_Processing_Setup_Menu,
         GI_PT_Rig_Character_Settings,
         GI_OT_SetupLightingPanel,
         GI_OT_SelectLightingPanel,
@@ -231,44 +206,22 @@ else:
         UI_Properties,
     )
     from setup_wizard.ui.hsr_ui_setup_wizard_menu import (
-        HSR_PT_Advanced_Setup_Wizard_UI_Layout,
-        HSR_PT_Basic_Setup_Wizard_UI_Layout,
-        HSR_PT_Setup_Wizard_UI_Layout,
-        HSR_PT_UI_Character_Model_Menu,
-        HSR_PT_UI_Character_Rig_Setup_Menu,
-        HSR_PT_UI_Finish_Setup_Menu,
-        HSR_PT_UI_Materials_Menu,
-        HSR_PT_UI_Outlines_Menu,
         HSR_PT_Rig_Character_Settings,
         register_hsr_properties,
         unregister_hsr_properties,
     )
     from setup_wizard.ui.nte_ui_setup_wizard_menu import (
-        NTE_PT_Setup_Wizard_UI_Layout,
-        NTE_PT_Basic_Setup_Wizard_UI_Layout,
-        NTE_PT_Advanced_Setup_Wizard_UI_Layout,
-        NTE_PT_UI_Character_Model_Menu,
-        NTE_PT_UI_Materials_Menu,
-        NTE_PT_UI_Outlines_Menu,
-        NTE_PT_UI_Rig_Character_Menu,
-        NTE_PT_UI_Finish_Setup_Menu,
         NTE_PT_Rig_Character_Settings,
     )
     from setup_wizard.ui.wuwa_ui_setup_wizard_menu import (
-        WW_PT_Setup_Wizard_UI_Layout,
-        WW_PT_Basic_Setup_Wizard_UI_Layout,
-        WW_PT_Advanced_Setup_Wizard_UI_Layout,
-        WW_PT_UI_Character_Model_Menu,
-        WW_PT_UI_Materials_Menu,
-        WW_PT_UI_Outlines_Menu,
-        WW_PT_UI_Rig_Character_Menu,
-        WW_PT_UI_Finish_Setup_Menu,
         WW_PT_Rig_Character_Settings,
     )
     from setup_wizard.ui.unified_ui_setup_wizard_menu import (
         CSW_PT_Updater_UI_Layout,
         CSW_PT_Unified_Character_Setup_Wizard_UI_Layout,
         CSW_PT_Old_Setup_UI_Layout,
+        CSW_PT_Manual_Basic_Steps,
+        CSW_PT_Manual_Advanced_Steps,
         CSW_OT_SelectGame,
         CSW_MT_GameSelectorMenu,
     )
@@ -278,58 +231,27 @@ else:
     from setup_wizard.utilites.eye_through_hair import CSW_OT_EyeThroughHair
     from setup_wizard.utilites.hair_shadows import CSW_OT_HairShadows
 
-    # HSR_PT_UI_Compositing_Panel_Post_Processing_UI_Layout
     from setup_wizard.ui.zzz_ui_setup_wizard_menu import (
-        ZZZ_PT_Advanced_Setup_Wizard_UI_Layout,
-        ZZZ_PT_Basic_Setup_Wizard_UI_Layout,
-        ZZZ_PT_Setup_Wizard_UI_Layout,
-        ZZZ_PT_UI_Character_Model_Menu,
-        ZZZ_PT_UI_Character_Rig_Setup_Menu,
-        ZZZ_PT_UI_Finish_Setup_Menu,
-        ZZZ_PT_UI_Materials_Menu,
-        ZZZ_PT_UI_Outlines_Menu,
         ZZZ_PT_Rig_Character_Settings,
         ZZZ_OT_SelectLightingPanel,
         ZZZ_OT_ToggleLightingPanelVisibility,
         register_zzz_properties,
         unregister_zzz_properties,
     )
-    from setup_wizard.ui.pgr_ui_setup_wizard_menu import (
+    from setup_wizard.ui.pgr_character_settings import (
         PGR_PT_CharacterSettings,
         PGR_OT_CharacterLightingPreset,
-        PGR_PT_Setup_Wizard_UI_Layout,
-        PGR_PT_Basic_Setup_Wizard_UI_Layout,
-        PGR_PT_Advanced_Setup_Wizard_UI_Layout,
-        PGR_PT_UI_Character_Model_Menu,
-        PGR_PT_UI_Materials_Menu,
-        PGR_PT_UI_Outlines_Menu,
-        PGR_PT_UI_Character_Rig_Setup_Menu,
-        PGR_PT_UI_Finish_Setup_Menu,
     )
-    from setup_wizard.ui.hi3_ui_setup_wizard_menu import (
-        HI3_PT_Setup_Wizard_UI_Layout,
-        HI3_PT_Basic_Setup_Wizard_UI_Layout,
-        HI3_PT_Advanced_Setup_Wizard_UI_Layout,
-        HI3_PT_UI_Character_Model_Menu,
-        HI3_PT_UI_Materials_Menu,
-        HI3_PT_UI_Outlines_Menu,
-        HI3_PT_UI_Character_Rig_Setup_Menu,
-        HI3_PT_UI_Finish_Setup_Menu,
+    from setup_wizard.ui.hi3_character_settings import (
         HI3_PT_CharacterSettings,
         HI3_OT_CharacterLightingPreset,
         register_hi3_properties,
         unregister_hi3_properties,
     )
-    from setup_wizard.ui.hna_ui_setup_wizard_menu import (
-        HNA_PT_CharacterSettings, register_hna_properties, unregister_hna_properties,
-        HNA_PT_Setup_Wizard_UI_Layout,
-        HNA_PT_Basic_Setup_Wizard_UI_Layout,
-        HNA_PT_Advanced_Setup_Wizard_UI_Layout,
-        HNA_PT_UI_Character_Model_Menu,
-        HNA_PT_UI_Materials_Menu,
-        HNA_PT_UI_Outlines_Menu,
-        HNA_PT_UI_Character_Rig_Setup_Menu,
-        HNA_PT_UI_Finish_Setup_Menu,
+    from setup_wizard.ui.hna_character_settings import (
+        HNA_PT_CharacterSettings,
+        register_hna_properties,
+        unregister_hna_properties,
     )
 
     setup_dependencies()
@@ -352,18 +274,12 @@ else:
         CSW_OT_EyeThroughHair,
         CSW_OT_HairShadows,
         CSW_PT_Old_Setup_UI_Layout,
-        GI_PT_Basic_Setup_Wizard_UI_Layout,
-        GI_PT_Advanced_Setup_Wizard_UI_Layout,
-        GI_PT_UI_Character_Model_Menu,
-        GI_PT_UI_Materials_Menu,
-        GI_PT_UI_Outlines_Menu,
-        GI_PT_UI_Finish_Setup_Menu,
-        GI_PT_UI_Character_Rig_Setup_Menu,
+        CSW_PT_Manual_Basic_Steps,
+        CSW_PT_Manual_Advanced_Steps,
         GI_PT_Rig_Character_Settings,
         GI_OT_SetupLightingPanel,
         GI_OT_SelectLightingPanel,
         GI_OT_ToggleLightingPanelVisibility,
-        GI_PT_UI_Post_Processing_Setup_Menu,
         GACHA_OT_RunCompositing,
         GACHA_PT_CompositorSetup,
         GACHA_PT_CompositorBasicSetup,
@@ -381,15 +297,7 @@ else:
         GI_OT_ApplyHairClothesPhysicsOperator,
         GI_OT_ApplyHairDressPhysicsOperator,
         GI_OT_PostProcessingCompositingSetup,
-        HSR_PT_Basic_Setup_Wizard_UI_Layout,
-        HSR_PT_Advanced_Setup_Wizard_UI_Layout,
-        HSR_PT_UI_Character_Model_Menu,
-        HSR_PT_UI_Materials_Menu,
-        HSR_PT_UI_Outlines_Menu,
-        HSR_PT_UI_Finish_Setup_Menu,
-        HSR_PT_UI_Character_Rig_Setup_Menu,
         HSR_PT_Rig_Character_Settings,
-        # HSR_PT_UI_Compositing_Panel_Post_Processing_UI_Layout,
         HSR_OT_HonkaiStarRailSetupWizardUI,
         HSR_OT_SetUpCharacter,
         HSR_OT_SetUpMaterials,
@@ -398,27 +306,11 @@ else:
         # Punishing: Gray Raven
         PGR_PT_CharacterSettings,
         PGR_OT_CharacterLightingPreset,
-        PGR_PT_Setup_Wizard_UI_Layout,
-        PGR_PT_Basic_Setup_Wizard_UI_Layout,
-        PGR_PT_Advanced_Setup_Wizard_UI_Layout,
-        PGR_PT_UI_Character_Model_Menu,
-        PGR_PT_UI_Materials_Menu,
-        PGR_PT_UI_Outlines_Menu,
-        PGR_PT_UI_Character_Rig_Setup_Menu,
-        PGR_PT_UI_Finish_Setup_Menu,
         PGR_OT_SetupWizardUI,
         PGR_OT_SetUpCharacter,
         PGR_OT_SetUpMaterials,
         PGR_OT_SetUpOutlines,
         # Honkai Impact 3rd
-        HI3_PT_Setup_Wizard_UI_Layout,
-        HI3_PT_Basic_Setup_Wizard_UI_Layout,
-        HI3_PT_Advanced_Setup_Wizard_UI_Layout,
-        HI3_PT_UI_Character_Model_Menu,
-        HI3_PT_UI_Materials_Menu,
-        HI3_PT_UI_Outlines_Menu,
-        HI3_PT_UI_Character_Rig_Setup_Menu,
-        HI3_PT_UI_Finish_Setup_Menu,
         HI3_PT_CharacterSettings,
         HI3_OT_CharacterLightingPreset,
         HI3_OT_SetupWizardUI,
@@ -426,25 +318,10 @@ else:
         HI3_OT_SetUpMaterials,
         HI3_OT_SetUpOutlines,
         # Honkai: Nexus Anima
-        HNA_PT_Setup_Wizard_UI_Layout,
-        HNA_PT_Basic_Setup_Wizard_UI_Layout,
-        HNA_PT_Advanced_Setup_Wizard_UI_Layout,
-        HNA_PT_UI_Character_Model_Menu,
-        HNA_PT_UI_Materials_Menu,
-        HNA_PT_UI_Outlines_Menu,
-        HNA_PT_UI_Character_Rig_Setup_Menu,
-        HNA_PT_UI_Finish_Setup_Menu,
         HNA_OT_SetupWizardUI,
         HNA_OT_SetUpCharacter,
         HNA_OT_SetUpMaterials,
         HNA_OT_SetUpOutlines,
-        ZZZ_PT_Basic_Setup_Wizard_UI_Layout,
-        ZZZ_PT_Advanced_Setup_Wizard_UI_Layout,
-        ZZZ_PT_UI_Character_Model_Menu,
-        ZZZ_PT_UI_Materials_Menu,
-        ZZZ_PT_UI_Outlines_Menu,
-        ZZZ_PT_UI_Character_Rig_Setup_Menu,
-        ZZZ_PT_UI_Finish_Setup_Menu,
         ZZZ_PT_Rig_Character_Settings,
         ZZZ_OT_SetupWizardUI,
         ZZZ_OT_SetUpCharacter,
@@ -460,13 +337,6 @@ else:
         ZZZ_OT_CreateFaceOutlineMask,
         ZZZ_OT_SelectLightingPanel,
         ZZZ_OT_ToggleLightingPanelVisibility,
-        NTE_PT_Basic_Setup_Wizard_UI_Layout,
-        NTE_PT_Advanced_Setup_Wizard_UI_Layout,
-        NTE_PT_UI_Character_Model_Menu,
-        NTE_PT_UI_Materials_Menu,
-        NTE_PT_UI_Outlines_Menu,
-        NTE_PT_UI_Rig_Character_Menu,
-        NTE_PT_UI_Finish_Setup_Menu,
         NTE_PT_Rig_Character_Settings,
         NTE_OT_SetupWizardUI,
         NTE_OT_SetUpCharacter,
@@ -476,13 +346,6 @@ else:
         NTE_OT_SetupCompositorNodes,
         NTE_OT_FinishSetup,
         # Wuthering Waves (Gustling Waters)
-        WW_PT_Basic_Setup_Wizard_UI_Layout,
-        WW_PT_Advanced_Setup_Wizard_UI_Layout,
-        WW_PT_UI_Character_Model_Menu,
-        WW_PT_UI_Materials_Menu,
-        WW_PT_UI_Outlines_Menu,
-        WW_PT_UI_Rig_Character_Menu,
-        WW_PT_UI_Finish_Setup_Menu,
         WW_PT_Rig_Character_Settings,
         WW_OT_WutheringWavesSetupWizardUI,
         WW_OT_SetUpCharacter,
@@ -503,13 +366,6 @@ else:
         WW_OT_SetPerformanceMode,
         WW_OT_SetQualityMode,
         # Arknights: Endfield
-        AKE_PT_Basic_Setup_Wizard_UI_Layout,
-        AKE_PT_Advanced_Setup_Wizard_UI_Layout,
-        AKE_PT_UI_Character_Model_Menu,
-        AKE_PT_UI_Materials_Menu,
-        AKE_PT_UI_Outlines_Menu,
-        AKE_PT_UI_Rig_Character_Menu,
-        AKE_PT_UI_Finish_Setup_Menu,
         AKE_PT_Rig_Character_Settings,
         AKE_OT_ArknightsEndfieldSetupWizardUI,
         AKE_OT_SetUpCharacter,
@@ -535,12 +391,25 @@ else:
         SP_OT_SetUpHeadDriver,
         SP_OT_FinishSetup,
         SP_OT_CreateShapekeyPanel,
-        SP_PT_Setup_Wizard_UI_Layout,
-        SP_PT_Basic_Setup_Wizard_UI_Layout,
-        SP_PT_Advanced_Setup_Wizard_UI_Layout,
         SP_OT_ResetCharacterSettings,
         SP_PT_CharacterSettings,
     ]
+
+    def _apply_default_game_pref():
+        try:
+            from setup_wizard.api.registries import get_registry_hub
+            from setup_wizard.core.user_store import UserConfigStore
+            scene = getattr(bpy.context, "scene", None)
+            if scene is None or not hasattr(scene, "game_type_dropdown"):
+                return None
+            prefs = UserConfigStore().load_general_prefs()
+            target = prefs.default_game_id
+            hub = get_registry_hub()
+            if target and target in hub.games and not bpy.data.filepath and not scene.get("_gacha_user_selected_game"):
+                scene.game_type_dropdown = target
+        except Exception:
+            pass
+        return None
 
     def _gacha_prewarm():
         """Warm lookup caches without changing the saved scene's shaders.
@@ -554,6 +423,7 @@ else:
             invalidate_caches()
             from setup_wizard.ui.character_settings_tabs import hide_registered_rig_layers
             hide_registered_rig_layers()
+            _apply_default_game_pref()
         except Exception:
             pass
         return None
@@ -569,6 +439,7 @@ else:
 
     def register():
         global _EXTENSION_LOADER
+        sys.modules.setdefault("setup_wizard", sys.modules[__name__])
         try:
             from setup_wizard.core.builtins import register_builtin_definitions
             register_builtin_definitions()
@@ -653,6 +524,10 @@ else:
             if getattr(h, "__name__", None) != gacha_rig_ui_load_post_handler.__name__
         ]
         bpy.app.handlers.load_post.append(gacha_rig_ui_load_post_handler)
+        try:
+            bpy.app.timers.register(_apply_default_game_pref, first_interval=0.0)
+        except Exception:
+            pass
         try:
             bpy.app.timers.register(_gacha_prewarm, first_interval=1.0)
         except Exception:

@@ -93,3 +93,69 @@ def test_default_visible_collections_uses_canonical_torso_ik():
     assert "Torso (IK)" in DEFAULT_VISIBLE_BONE_COLLECTIONS
     assert "Face" in DEFAULT_VISIBLE_BONE_COLLECTIONS
     assert "Root" in DEFAULT_VISIBLE_BONE_COLLECTIONS
+    assert "Props" in DEFAULT_VISIBLE_BONE_COLLECTIONS
+    assert "Lighting" in DEFAULT_VISIBLE_BONE_COLLECTIONS
+    assert "Light Panel" not in DEFAULT_VISIBLE_BONE_COLLECTIONS
+    assert RigConfig().pole_parent == 0
+
+
+@pytest.mark.unit
+def test_resolve_rootshapes_bone_color_groups_and_exclusions():
+    from setup_wizard.rigging.widget_packs import (
+        COLOR_EYE_TRACK,
+        COLOR_FINGERS_MASTER,
+        COLOR_FK,
+        COLOR_LIMBS_L,
+        COLOR_LIMBS_R,
+        COLOR_ROOT,
+        COLOR_TORSO,
+        COLOR_TWEAKS,
+        resolve_rootshapes_bone_color,
+    )
+
+    assert resolve_rootshapes_bone_color("root") == COLOR_ROOT
+    assert resolve_rootshapes_bone_color("root.001") == COLOR_ROOT
+    assert resolve_rootshapes_bone_color("root.002") == COLOR_ROOT
+    assert resolve_rootshapes_bone_color("plate-settings") == COLOR_ROOT
+
+    assert resolve_rootshapes_bone_color("torso") == COLOR_TORSO
+    assert resolve_rootshapes_bone_color("hips") == COLOR_TORSO
+    assert resolve_rootshapes_bone_color("chest") == COLOR_TORSO
+    assert resolve_rootshapes_bone_color("neck") == COLOR_TORSO
+    assert resolve_rootshapes_bone_color("head") == COLOR_TORSO
+    assert resolve_rootshapes_bone_color("head-controller") == COLOR_TORSO
+    assert resolve_rootshapes_bone_color("breast.L") == COLOR_TORSO
+
+    assert resolve_rootshapes_bone_color("foot_ik.L") == COLOR_LIMBS_L
+    assert resolve_rootshapes_bone_color("hand_ik.L") == COLOR_LIMBS_L
+    assert resolve_rootshapes_bone_color("thigh_parent.L") == COLOR_LIMBS_L
+    assert resolve_rootshapes_bone_color("upper_arm_ik_target.L") == COLOR_LIMBS_L
+    assert resolve_rootshapes_bone_color("VIS-thigh_ik_target.L") == COLOR_LIMBS_L
+    assert resolve_rootshapes_bone_color("shin_tweak-pin.L") == COLOR_LIMBS_L
+
+    assert resolve_rootshapes_bone_color("foot_ik.R") == COLOR_LIMBS_R
+    assert resolve_rootshapes_bone_color("hand_ik.R") == COLOR_LIMBS_R
+    assert resolve_rootshapes_bone_color("thigh_parent.R") == COLOR_LIMBS_R
+    assert resolve_rootshapes_bone_color("upper_arm_ik_target.R") == COLOR_LIMBS_R
+    assert resolve_rootshapes_bone_color("VIS-upper_arm_ik_target.R") == COLOR_LIMBS_R
+    assert resolve_rootshapes_bone_color("forearm_tweak-pin.R") == COLOR_LIMBS_R
+
+    assert resolve_rootshapes_bone_color("f_index.01_master.L") == COLOR_FINGERS_MASTER
+    assert resolve_rootshapes_bone_color("thumb.01_ik.R") == COLOR_FINGERS_MASTER
+    assert resolve_rootshapes_bone_color("palm.L") == COLOR_FINGERS_MASTER
+
+    assert resolve_rootshapes_bone_color("upper_arm_fk.L") == COLOR_FK
+    assert resolve_rootshapes_bone_color("toe_fk.R") == COLOR_FK
+    assert resolve_rootshapes_bone_color("f_middle.02.L") == COLOR_FK
+
+    assert resolve_rootshapes_bone_color("spine_fk.001") == COLOR_TWEAKS
+    assert resolve_rootshapes_bone_color("forearm_tweak.L") == COLOR_TWEAKS
+    assert resolve_rootshapes_bone_color("tweak_spine.002") == COLOR_TWEAKS
+
+    assert resolve_rootshapes_bone_color("eyetrack") == COLOR_EYE_TRACK
+    assert resolve_rootshapes_bone_color("eyetrack_L") == COLOR_EYE_TRACK
+    assert resolve_rootshapes_bone_color("eyetrack_R") == COLOR_EYE_TRACK
+
+    # Must NEVER touch WuWa/SP/Isaac/ZZZ face controls or secondary physics bones
+    for excluded in ("EyeTracker", "Eye.L", "Eye.R", "Eyes", "CTRL-SP_Mouth_Pad", "LABEL-Eye", "FacePanel-Root", "Hair_01", "Skirt_01"):
+        assert resolve_rootshapes_bone_color(excluded) is None, f"Should not color {excluded}"

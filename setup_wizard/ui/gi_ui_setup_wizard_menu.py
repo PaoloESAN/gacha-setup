@@ -7,7 +7,6 @@ from bpy.types import Panel, UILayout, Operator
 
 from setup_wizard.domain.game_types import GameType
 from setup_wizard.domain.shader_material_names import DURIN_NORMAL_EYE_MATERIAL_NAME
-from setup_wizard.ui.ui_render_checker import GenshinImpactUIRenderChecker
 
 class UI_Properties:
     @staticmethod
@@ -63,365 +62,22 @@ class UI_Properties:
         )
 
 
-class GI_PT_Setup_Wizard_UI_Layout(Panel, GenshinImpactUIRenderChecker):
-    bl_label = "Genshin Impact Setup Wizard"
-    bl_idname = "GI_PT_Setup_Wizard_UI_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "Gacha Setup"
-
-    @classmethod
-    def poll(cls, context):
-        return False
-
-    def draw(self, context):
-        layout = self.layout
-        window_manager = context.window_manager
-
-        sub_layout = layout.box()
-        run_entire_setup_column = sub_layout.column()
-        OperatorFactory.create(
-            run_entire_setup_column,
-            'genshin.setup_wizard_ui',
-            'Setup Character',
-            'PLAY',
-            game_type=GameType.GENSHIN_IMPACT.name
-        )
-        from setup_wizard.utils.better_fbx_utils import should_show_better_fbx_warning
-        if should_show_better_fbx_warning(GameType.GENSHIN_IMPACT.name):
-            warn_col = run_entire_setup_column.column()
-            warn_col.alert = True
-            warn_col.label(text="FBX import requires BetterFBX add-on", icon="ERROR")
-        from setup_wizard.services.isolation import isolation_service
-        isolation_service.draw_setup_status_box(sub_layout, context, run_entire_setup_column)
-
-        settings_box = layout.box()
-        settings_header = settings_box.row()
-        settings_header.label(text="Setup Settings", icon="PREFERENCES")
-
-        settings_col = settings_box.column()
-        settings_col.prop(context.scene, "gi_shader_type", text="Shader")
-        props = context.scene.character_rigger_props
-        settings_col.prop(props, "disable_rigging", text="Disable Rigging")
 
 
-class GI_PT_Basic_Setup_Wizard_UI_Layout(Panel, GenshinImpactUIRenderChecker):
-    bl_label = 'Basic Setup'
-    bl_idname = 'GI_PT_UI_Basic_Setup_Layout'
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = "Gacha Setup"
-    bl_parent_id = 'CSW_PT_Old_Setup_UI_Layout'
-    bl_order = 1
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.box()
-
-        OperatorFactory.create(
-            sub_layout,
-            'genshin.set_up_character',
-            'Set Up Character',
-            icon='OUTLINER_OB_ARMATURE',
-            game_type=GameType.GENSHIN_IMPACT.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            'genshin.set_up_materials',
-            'Set Up Materials',
-            icon='MATERIAL',
-            game_type=GameType.GENSHIN_IMPACT.name,
-        )
-        if bpy.app.version >= (3,3,0):
-            OperatorFactory.create(
-                sub_layout,
-                'genshin.set_up_outlines',
-                'Set Up Outlines',
-                icon='GEOMETRY_NODES',
-                game_type=GameType.GENSHIN_IMPACT.name,
-            )
-        else:
-            layout.label(text='(Outlines Disabled < v3.3.0)')
-        OperatorFactory.create(
-            sub_layout,
-            'genshin.fix_transformations',
-            'Fix Transformations',
-            'OBJECT_DATA'
-        )
-
-        OperatorFactory.create_rig_character_ui(sub_layout)
-
-        OperatorFactory.create(
-            sub_layout,
-            'genshin.finish_setup',
-            'Finish Setup',
-            icon='CHECKMARK',
-            game_type=GameType.GENSHIN_IMPACT.name,
-        )
 
 
-class GI_PT_Advanced_Setup_Wizard_UI_Layout(Panel, GenshinImpactUIRenderChecker):
-    bl_label = 'Advanced Setup'
-    bl_idname = 'GI_PT_UI_Advanced_Setup_Layout'
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = "Gacha Setup"
-    bl_parent_id = 'CSW_PT_Old_Setup_UI_Layout'
-    bl_order = 2
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        layout = self.layout
 
 
-class GI_PT_UI_Character_Model_Menu(Panel, GenshinImpactUIRenderChecker):
-    bl_label = 'Set Up Character Menu'
-    bl_idname = 'GI_PT_UI_Character_Model_Menu'
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_parent_id = 'GI_PT_UI_Advanced_Setup_Layout'
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column()
-
-        OperatorFactory.create(
-            sub_layout,
-            'genshin.import_model',
-            'Import Character Model',
-            'OUTLINER_OB_ARMATURE',
-        )
-        OperatorFactory.create(
-            sub_layout,
-            'genshin.delete_empties',
-            'Delete Empties',
-            'TRASH'
-        )
-        OperatorFactory.create(
-            sub_layout,
-            'genshin.clear_pose',
-            'Clear Pose',
-            'POSE_HLT',
-            game_type=GameType.GENSHIN_IMPACT.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            'genshin.reorient_bones',
-            'Fix Orientation',
-            'BONE_DATA'
-        )
 
 
-class GI_PT_UI_Materials_Menu(Panel, GenshinImpactUIRenderChecker):
-    bl_label = 'Set Up Materials Menu'
-    bl_idname = 'GI_PT_UI_Materials_Menu'
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_parent_id = 'GI_PT_UI_Advanced_Setup_Layout'
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column()
-
-        OperatorFactory.create(
-            sub_layout,
-            'genshin.import_materials',
-            'Import Genshin Materials',
-            'MATERIAL',
-            game_type=GameType.GENSHIN_IMPACT.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            'genshin.replace_default_materials',
-            'Replace Default Materials',
-            'ARROW_LEFTRIGHT',
-            game_type=GameType.GENSHIN_IMPACT.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            'genshin.import_textures',
-            'Import Character Textures',
-            'TEXTURE',
-            game_type=GameType.GENSHIN_IMPACT.name,
-        )
 
 
-class GI_PT_UI_Outlines_Menu(Panel, GenshinImpactUIRenderChecker):
-    bl_label = 'Set Up Outlines Menu'
-    bl_idname = 'GI_PT_UI_Outlines_Menu'
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_parent_id = 'GI_PT_UI_Advanced_Setup_Layout'
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column()
-        scene = context.scene
-
-        if bpy.app.version >= (3,3,0):
-            OperatorFactory.create(
-                sub_layout,
-                'genshin.import_outlines',
-                'Import Outlines',
-                'FILE_FOLDER',
-                game_type=GameType.GENSHIN_IMPACT.name,
-            )
-            OperatorFactory.create(
-                sub_layout,
-                'genshin.setup_geometry_nodes',
-                'Set Up Geometry Nodes',
-                'GEOMETRY_NODES',
-                game_type=GameType.GENSHIN_IMPACT.name,
-            )
-            OperatorFactory.create(
-                sub_layout,
-                'genshin.import_outline_lightmaps',
-                'Import Outline Lightmaps',
-                'FILE_FOLDER',
-                game_type=GameType.GENSHIN_IMPACT.name,
-            )
-
-            sub_layout = layout.box()
-            sub_layout.prop_search(scene, 'setup_wizard_material_for_material_data_import', bpy.data, 'materials')
-            sub_layout.prop_search(scene, 'setup_wizard_outlines_material_for_material_data_import', bpy.data, 'materials')
-            OperatorFactory.create(
-                sub_layout,
-                'genshin.import_material_data',
-                'Import Material Data',
-                'FILE',
-                game_type=GameType.GENSHIN_IMPACT.name,
-                setup_mode='ADVANCED',
-            )
-        else:
-            layout.label(text='(Outlines Disabled < v3.3.0)')
 
 
-class GI_PT_UI_Finish_Setup_Menu(Panel, GenshinImpactUIRenderChecker):
-    bl_label = 'Finish Setup Menu'
-    bl_idname = 'GI_PT_UI_Misc_Setup_Menu'
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_parent_id = 'GI_PT_UI_Advanced_Setup_Layout'
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column()
-
-        OperatorFactory.create(
-            sub_layout,
-            'genshin.setup_head_driver',
-            'Set Up Head Driver',
-            'CONSTRAINT',
-            game_type=GameType.GENSHIN_IMPACT.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            'genshin.set_color_management_to_standard',
-            'Set Color Mgmt to Standard',
-            'SCENE'
-        )
-        OperatorFactory.create(
-            sub_layout,
-            'genshin.delete_specific_objects',
-            'Clean Up Extra Meshes',
-            'TRASH'
-        )
-        OperatorFactory.create(
-            sub_layout,
-            'hoyoverse.rename_shader_materials',
-            'Rename Shader Materials',
-            'GREASEPENCIL',
-            game_type=GameType.GENSHIN_IMPACT.name,
-        )
 
 
-class GI_PT_UI_Character_Rig_Setup_Menu(Panel, GenshinImpactUIRenderChecker):
-    bl_label = 'Character Rig Menu'
-    bl_idname = 'GI_PT_Rigify_Setup_Menu'
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_parent_id = 'GI_PT_UI_Advanced_Setup_Layout'
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column()
-        box = sub_layout.box()
-
-        character_rigger_props = context.scene.character_rigger_props
-
-        OperatorFactory.create_rig_character_ui(box)
-        OperatorFactory.create(
-            box,
-            'hoyoverse.fix_light_direction',
-            'Fix Light Direction',
-            'LIGHT_SUN',
-            game_type=GameType.GENSHIN_IMPACT.name,
-        )
-        OperatorFactory.create(
-            box,
-            'hoyoverse.apply_hair_clothes_physics',
-            'Apply Hair & Clothes Physics',
-            'PHYSICS',
-        )
-
-        box = sub_layout.box()        
-        box.label(text='Settings')
-
-        col = box.column()
-        OperatorFactory.create(
-            col,
-            'hoyoverse.rootshape_filepath_setter',
-            'Override RootShape Filepath',
-            'FILE_FOLDER',
-            game_type=GameType.GENSHIN_IMPACT.name,
-            operator_context='INVOKE_DEFAULT'
-        )
-        col = box.column()
-        col.prop(character_rigger_props, 'set_up_lighting_panel')
-        col.prop(character_rigger_props, 'allow_arm_ik_stretch')
-        col.prop(character_rigger_props, 'allow_leg_ik_stretch')
-        col.prop(character_rigger_props, 'use_arm_ik_poles')
-        col.prop(character_rigger_props, 'use_leg_ik_poles')
-        col.prop(character_rigger_props, 'add_children_of_constraints')
-        col.prop(character_rigger_props, 'use_head_tracker')
-        enable_physics = getattr(character_rigger_props, "enable_hair_clothes_physics", getattr(character_rigger_props, "enable_hair_dress_physics", False))
-        col.prop(character_rigger_props, 'enable_hair_clothes_physics', text="Hair & Clothes Physics")
-        if enable_physics:
-            sliders_col = col.column()
-            sliders_col.prop(character_rigger_props, 'hair_physics_influence', text='Hair', slider=True)
-            sliders_col.prop(character_rigger_props, 'clothes_physics_influence', text='Clothes', slider=True)
 
 
-class GI_PT_UI_Post_Processing_Setup_Menu(Panel, GenshinImpactUIRenderChecker):
-    bl_label = 'Post Processing Menu'
-    bl_idname = 'GI_PT_UI_Post_Processing_Setup_Menu'
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_parent_id = 'GI_PT_UI_Advanced_Setup_Layout'
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.box()
-
-        OperatorFactory.create(
-            sub_layout,
-            'hoyoverse.custom_composite_node_setup',
-            'Set Up Compositing Nodes',
-            'NODE_COMPOSITING'
-        )
-        OperatorFactory.create(
-            sub_layout,
-            'hoyoverse.post_processing_default_settings',
-            'Set HYV-PP Defaults',
-            'FILE_REFRESH'
-        )
 
 
 '''
@@ -2057,6 +1713,68 @@ def has_genshin_outline_tint(context, arm=None):
     return found
 
 
+def _find_gi_character_gmp_output(context, arm):
+    """Read-only lookup for the active GI character's Global Material Properties Group Output."""
+    if not arm:
+        return None
+    from setup_wizard.ui.character_settings_utils import get_character_materials
+    _, materials = get_character_materials(context, arm)
+    for mat in materials:
+        if not getattr(mat, "use_nodes", False) or not mat.node_tree:
+            continue
+        for node in mat.node_tree.nodes:
+            if node.type == 'GROUP' and node.node_tree and "global material properties" in node.node_tree.name.lower():
+                tree = node.node_tree
+                out_node = tree.nodes.get("Global Properties") or tree.nodes.get("Group Output")
+                if out_node is not None:
+                    return out_node
+    return None
+
+
+def _find_gi_character_blush_socket(context, arm):
+    """Read-only lookup for the active GI character's unlinked Blush Strength socket."""
+    if not arm:
+        return None
+    from setup_wizard.ui.character_settings_utils import get_character_materials
+    _, materials = get_character_materials(context, arm)
+    for mat in materials:
+        if not getattr(mat, "use_nodes", False) or not mat.node_tree:
+            continue
+        for node in mat.node_tree.nodes:
+            if node.type != 'GROUP' or not node.node_tree:
+                continue
+            sock = node.inputs.get('Blush Strength') or node.inputs.get('Face Blush Strength')
+            if sock is not None and not sock.is_linked and hasattr(sock, "default_value"):
+                return sock
+    return None
+
+
+def _draw_gi_socket_or_fallback(layout, gmp_out, socket_names, text, fallback_data, fallback_prop, *, slider=None):
+    from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket, find_unlinked_socket
+    sock = find_unlinked_socket(gmp_out, socket_names)
+    if draw_animatable_socket(layout, sock, text, slider=slider):
+        return sock
+    if slider is None:
+        layout.prop(fallback_data, fallback_prop, text=text)
+    else:
+        layout.prop(fallback_data, fallback_prop, text=text, slider=slider)
+    return None
+
+
+def _draw_gi_custom_colors(col_preset, scene, gmp_out):
+    box_col = col_preset.box()
+    box_col.label(text="Custom Colors", icon="COLOR")
+    col_colors = box_col.column(align=True)
+    _draw_gi_socket_or_fallback(col_colors, gmp_out, ("Ambient Colour", "Ambient Color"), "Ambient", scene, "gi_amb_color")
+    _draw_gi_socket_or_fallback(col_colors, gmp_out, ("Sharp Lit Colour", "Sharp Lit Color"), "Sharp Lit", scene, "gi_sharp_lit_color")
+    _draw_gi_socket_or_fallback(col_colors, gmp_out, ("Soft Lit Colour", "Soft Lit Color"), "Soft Lit", scene, "gi_soft_lit_color")
+    _draw_gi_socket_or_fallback(col_colors, gmp_out, ("Sharp Shadow Colour", "Sharp Shadow Color"), "Sharp Shadow", scene, "gi_sharp_shadow_color")
+    _draw_gi_socket_or_fallback(col_colors, gmp_out, ("Soft Shadow Colour", "Soft Shadow Color"), "Soft Shadow", scene, "gi_soft_shadow_color")
+    _draw_gi_socket_or_fallback(col_colors, gmp_out, ("Rim Lit",), "Rim Lit", scene, "gi_rim_lit_color")
+    _draw_gi_socket_or_fallback(col_colors, gmp_out, ("Rim Shadow",), "Rim Shadow", scene, "gi_rim_shadow_color")
+    _draw_gi_socket_or_fallback(col_colors, gmp_out, ("Rim Scale",), "Rim Scale", scene, "gi_rim_scale")
+
+
 class GI_PT_Rig_Character_Settings(Panel):
     bl_label = "Character Settings"
     bl_idname = "GI_PT_Rig_Character_Settings_Main"
@@ -2120,6 +1838,10 @@ class GI_PT_Rig_Character_Settings(Panel):
             except Exception:
                 pass
 
+        # Read-only per-character sockets for zero-lag native keyframing
+        gmp_out = _find_gi_character_gmp_output(context, arm)
+        blush_sock = _find_gi_character_blush_socket(context, arm)
+
         # 0. Animate Mode (fast playback: lightweight materials, no outlines)
         from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
         is_anim = is_genshin_animate_mode(arm, context=context)
@@ -2149,17 +1871,7 @@ class GI_PT_Rig_Character_Settings(Panel):
                 col_preset.label(text="Lighting Mode:")
                 col_preset.prop(scene, "gi_light_mode", text="")
                 if getattr(scene, "gi_light_mode", "0") == "6":
-                    box_col = col_preset.box()
-                    box_col.label(text="Custom Colors", icon="COLOR")
-                    col_colors = box_col.column(align=True)
-                    col_colors.prop(scene, "gi_amb_color", text="Ambient")
-                    col_colors.prop(scene, "gi_sharp_lit_color", text="Sharp Lit")
-                    col_colors.prop(scene, "gi_soft_lit_color", text="Soft Lit")
-                    col_colors.prop(scene, "gi_sharp_shadow_color", text="Sharp Shadow")
-                    col_colors.prop(scene, "gi_soft_shadow_color", text="Soft Shadow")
-                    col_colors.prop(scene, "gi_rim_lit_color", text="Rim Lit")
-                    col_colors.prop(scene, "gi_rim_shadow_color", text="Rim Shadow")
-                    col_colors.prop(scene, "gi_rim_scale", text="Rim Scale")
+                    _draw_gi_custom_colors(col_preset, scene, gmp_out)
         else:
             # Rig does not have lighting panel (e.g. pre-3.7.3 models):
             # Hide Lighting Type completely, and show Lighting Mode preset selector directly.
@@ -2168,17 +1880,7 @@ class GI_PT_Rig_Character_Settings(Panel):
             col_preset.label(text="Lighting Mode:")
             col_preset.prop(scene, "gi_light_mode", text="")
             if getattr(scene, "gi_light_mode", "0") == "6":
-                box_col = col_preset.box()
-                box_col.label(text="Custom Colors", icon="COLOR")
-                col_colors = box_col.column(align=True)
-                col_colors.prop(scene, "gi_amb_color", text="Ambient")
-                col_colors.prop(scene, "gi_sharp_lit_color", text="Sharp Lit")
-                col_colors.prop(scene, "gi_soft_lit_color", text="Soft Lit")
-                col_colors.prop(scene, "gi_sharp_shadow_color", text="Sharp Shadow")
-                col_colors.prop(scene, "gi_soft_shadow_color", text="Soft Shadow")
-                col_colors.prop(scene, "gi_rim_lit_color", text="Rim Lit")
-                col_colors.prop(scene, "gi_rim_shadow_color", text="Rim Shadow")
-                col_colors.prop(scene, "gi_rim_scale", text="Rim Scale")
+                _draw_gi_custom_colors(col_preset, scene, gmp_out)
 
         draw_lights_plus(layout, context)
 
@@ -2186,14 +1888,26 @@ class GI_PT_Rig_Character_Settings(Panel):
         # In Lighting Panel mode, Toggle Fresnel must NOT be visible
         if not is_lp_mode:
             col_fresnel = layout.column(align=True)
-            col_fresnel.prop(scene, "gi_use_fresnel", text="Toggle Fresnel")
-            if getattr(scene, "gi_use_fresnel", False):
+            fresnel_sock = _draw_gi_socket_or_fallback(
+                col_fresnel,
+                gmp_out,
+                ("Toggle Fresnel", "Use Fresnel"),
+                "Toggle Fresnel",
+                scene,
+                "gi_use_fresnel",
+            )
+            if fresnel_sock is not None:
+                raw_fv = fresnel_sock.default_value
+                fresnel_on = bool(raw_fv > 0.5) if isinstance(raw_fv, (int, float)) and not isinstance(raw_fv, bool) else bool(raw_fv)
+            else:
+                fresnel_on = bool(getattr(scene, "gi_use_fresnel", False))
+            if fresnel_on:
                 box_fr = col_fresnel.box()
                 box_fr.label(text="Fresnel Options", icon="SHADING_RENDERED")
                 col_fr_props = box_fr.column(align=True)
-                col_fr_props.prop(scene, "gi_fresnel_color", text="Fresnel Color")
-                col_fr_props.prop(scene, "gi_fresnel_power", text="Fresnel Power", slider=True)
-                col_fr_props.prop(scene, "gi_fresnel_scaler", text="Fresnel Scaler", slider=True)
+                _draw_gi_socket_or_fallback(col_fr_props, gmp_out, ("Fresnel Color",), "Fresnel Color", scene, "gi_fresnel_color")
+                _draw_gi_socket_or_fallback(col_fr_props, gmp_out, ("Fresnel Power",), "Fresnel Power", scene, "gi_fresnel_power", slider=True)
+                _draw_gi_socket_or_fallback(col_fr_props, gmp_out, ("Fresnel Scaler",), "Fresnel Scaler", scene, "gi_fresnel_scaler", slider=True)
 
         # 4. Outlines Settings
         box_outlines = layout.box()
@@ -2201,7 +1915,7 @@ class GI_PT_Rig_Character_Settings(Panel):
         col_outlines = box_outlines.column(align=True)
         col_outlines.prop(scene, "gi_enable_outlines", text="Enable Outlines")
         if has_genshin_outline_tint(context, arm):
-            col_outlines.prop(scene, "gi_outline_tint", text="Outline Tint")
+            _draw_gi_socket_or_fallback(col_outlines, gmp_out, ("Outline Tint",), "Outline Tint", scene, "gi_outline_tint")
 
         if character_has_night_soul(context):
             box_ns = layout.box()
@@ -2223,11 +1937,35 @@ class GI_PT_Rig_Character_Settings(Panel):
         col_shadow = box_shadow.column(align=True)
         # In Lighting Panel mode, Shadow Position and Day / Night must NOT be visible
         if not is_lp_mode:
-            col_shadow.prop(scene, "gi_shadow_position", text="Shadow Position", slider=True)
-        col_shadow.prop(scene, "gi_catch_shadows", text="Catch Shadows")
+            _draw_gi_socket_or_fallback(
+                col_shadow,
+                gmp_out,
+                ("Shadow Position Offset", "Shadow Position"),
+                "Shadow Position",
+                scene,
+                "gi_shadow_position",
+                slider=True,
+            )
+        _draw_gi_socket_or_fallback(
+            col_shadow,
+            gmp_out,
+            ("Toggle Catch Shadows", "Catch Shadows"),
+            "Catch Shadows",
+            scene,
+            "gi_catch_shadows",
+        )
         if not is_lp_mode:
-            col_shadow.prop(scene, "gi_day_night", text="Day / Night", slider=True)
-        col_shadow.prop(scene, "gi_blush_strength", text="Blush Strength", slider=True)
+            _draw_gi_socket_or_fallback(
+                col_shadow,
+                gmp_out,
+                ("Warm / Cold Ramps", "Day/Night"),
+                "Day / Night",
+                scene,
+                "gi_day_night",
+            )
+        from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket
+        if not draw_animatable_socket(col_shadow, blush_sock, "Blush Strength", slider=True):
+            col_shadow.prop(scene, "gi_blush_strength", text="Blush Strength", slider=True)
 
         # 5. Hair & Clothes Physics (Below Shadow & Scene Settings)
         box_physics = layout.box()

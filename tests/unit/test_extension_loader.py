@@ -97,3 +97,83 @@ def test_extension_loader_isolates_overwrite_attempts_and_broken_packs(tmp_path)
 
     assert statuses["good_pack"].loaded is True
     assert "GOOD_GAME" in hub.games
+
+
+@pytest.mark.unit
+def test_utilities_json_validation_and_builtin_protection(tmp_path):
+    hub = RegistryHub()
+    register_builtin_definitions(hub)
+
+    # Invalid operator format must fail cleanly
+    invalid_pack = tmp_path / "invalid_util"
+    invalid_pack.mkdir()
+    _write_json(invalid_pack / "manifest.json", {"id": "invalid_util", "name": "Invalid Util"})
+    _write_json(invalid_pack / "utilities.json", [{"id": "bad_op", "operator": "no_dot_operator"}])
+
+    # Built-in utility overwrite must fail cleanly
+    overwrite_pack = tmp_path / "overwrite_util"
+    overwrite_pack.mkdir()
+    _write_json(overwrite_pack / "manifest.json", {"id": "overwrite_util", "name": "Overwrite Util"})
+    _write_json(overwrite_pack / "utilities.json", [{"id": "apply_vmd", "operator": "evil.op"}])
+
+    loader = ExtensionLoader(hub=hub, search_dirs=[tmp_path])
+    statuses = {s.extension_id: s for s in loader.load_all()}
+
+    assert statuses["invalid_util"].loaded is False
+    assert "category.name" in statuses["invalid_util"].error
+    assert statuses["overwrite_util"].loaded is False
+    assert "Cannot overwrite built-in" in statuses["overwrite_util"].error
+    assert hub.utilities.get("apply_vmd").operator == "setup_wizard.apply_vmd"
+
+
+@pytest.mark.unit
+def test_multi_extension_utilities_auto_namespace_and_module_isolation(tmp_path):
+    hub = RegistryHub()
+    register_builtin_definitions(hub)
+
+    for ext_id, marker in (("ext_a", "FROM_A"), ("ext_b", "FROM_B")):
+        pack = tmp_path / ext_id
+        pack.mkdir()
+        _write_json(pack / "manifest.json", {"id": ext_id, "name": ext_id.upper()})
+        _write_json(
+            pack / "utilities.json",
+            [{"id": "apply_pose", "display_name": f"Pose {marker}", "operator": f"{ext_id}.apply_pose", "order": 50}],
+        )
+        (pack / "helpers.py").write_text(f"MARKER = '{marker}'\n", encoding="utf-8")
+        (pack / "extension.py").write_text(
+            "from . import helpers\n"
+            "SEEN = helpers.MARKER\n"
+            "def register(api):\n"
+            "    pass\n"
+            "def unregister(api):\n"
+            "    pass\n",
+            encoding="utf-8",
+        )
+
+    loader = ExtensionLoader(hub=hub, search_dirs=[tmp_path])
+    statuses = {s.extension_id: s for s in loader.load_all()}
+
+    assert statuses["ext_a"].loaded is True
+    assert statuses["ext_b"].loaded is True
+    assert statuses["ext_a"].registered_counts["utilities"] == 1
+    assert statuses["ext_b"].registered_counts["utilities"] == 1
+
+    # Both extensions coexist without overwriting each other
+    assert "apply_pose" in hub.utilities
+    assert "ext_b:apply_pose" in hub.utilities
+    assert hub.utilities.get("apply_pose").operator == "ext_a.apply_pose"
+    assert hub.utilities.get("ext_b:apply_pose").operator == "ext_b.apply_pose"
+
+    # Relative sibling imports stay isolated per extension
+    assert loader._loaded_modules["ext_a"].SEEN == "FROM_A"
+    assert loader._loaded_modules["ext_b"].SEEN == "FROM_B"
+
+    # Unloading ext_b leaves ext_a intact
+    loader.unload_pack("ext_b")
+    assert "apply_pose" in hub.utilities
+    assert "ext_b:apply_pose" not in hub.utilities
+    assert "_sw_ext_ext_b" not in __import__("sys").modules
+    assert "_sw_ext_ext_a" in __import__("sys").modules
+
+    loader.unload_all()
+    assert "apply_pose" not in hub.utilities

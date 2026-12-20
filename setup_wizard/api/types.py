@@ -122,6 +122,7 @@ class TextureResolverSpec:
 
 
 DEFAULT_VISIBLE_BONE_COLLECTIONS: Tuple[str, ...] = (
+    "Props",
     "Face",
     "Torso (IK)",
     "Fingers",
@@ -147,7 +148,9 @@ class RigConfig:
     allow_leg_ik_stretch: bool = False
     arm_ik_parent: int = 1
     leg_ik_parent: int = 1
-    pole_parent: int = 1
+    pole_parent: int = 0
+    arm_pole_parent: int = -1
+    leg_pole_parent: int = -1
     head_follow_default: float = 1.0
     neck_follow_default: float = 1.0
     use_head_tracker: bool = False
@@ -175,6 +178,8 @@ class RigConfig:
             "arm_ik_parent": int(self.arm_ik_parent),
             "leg_ik_parent": int(self.leg_ik_parent),
             "pole_parent": int(self.pole_parent),
+            "arm_pole_parent": int(self.arm_pole_parent),
+            "leg_pole_parent": int(self.leg_pole_parent),
             "head_follow_default": float(self.head_follow_default),
             "neck_follow_default": float(self.neck_follow_default),
             "use_head_tracker": bool(self.use_head_tracker),
@@ -314,3 +319,54 @@ class GameSettingsSchema:
     def __post_init__(self) -> None:
         object.__setattr__(self, "tabs", tuple(self.tabs))
         object.__setattr__(self, "sections", tuple(self.sections))
+
+
+@dataclass(frozen=True)
+class UtilityActionSpec:
+    """Declarative action button shown in the Utilities panel (built-in or extension)."""
+
+    id: str
+    display_name: str
+    operator: str
+    icon: str = "TOOL_SETTINGS"
+    doc_url: str = ""
+    order: int = 100
+    min_blender_version: Tuple[int, int, int] = (4, 1, 0)
+    availability_checker: Optional[Callable[[], bool]] = None
+    builtin: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "min_blender_version", tuple(self.min_blender_version))
+
+
+@dataclass
+class GeneralPreferences:
+    """User-customizable General UI preferences stored outside the addon directory."""
+
+    default_game_id: str = "GENSHIN_IMPACT"
+    hidden_games: Tuple[str, ...] = ()
+    hidden_utilities: Tuple[str, ...] = ()
+    utilities_order: Tuple[str, ...] = ()
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "default_game_id": str(self.default_game_id or "GENSHIN_IMPACT"),
+            "hidden_games": list(self.hidden_games),
+            "hidden_utilities": list(self.hidden_utilities),
+            "utilities_order": list(self.utilities_order),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Optional[Mapping[str, Any]]) -> "GeneralPreferences":
+        if not data:
+            return cls()
+        default_game = str(data.get("default_game_id", "GENSHIN_IMPACT") or "GENSHIN_IMPACT")
+        hidden_games = tuple(str(x) for x in data.get("hidden_games", ())) if isinstance(data.get("hidden_games"), (list, tuple)) else ()
+        hidden_utils = tuple(str(x) for x in data.get("hidden_utilities", ())) if isinstance(data.get("hidden_utilities"), (list, tuple)) else ()
+        util_order = tuple(str(x) for x in data.get("utilities_order", ())) if isinstance(data.get("utilities_order"), (list, tuple)) else ()
+        return cls(
+            default_game_id=default_game,
+            hidden_games=hidden_games,
+            hidden_utilities=hidden_utils,
+            utilities_order=util_order,
+        )

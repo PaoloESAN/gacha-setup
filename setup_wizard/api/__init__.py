@@ -8,7 +8,27 @@ IDs are immutable and cannot be overwritten.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Dict
+
+from setup_wizard.api.helpers import (
+    AddonsAPI,
+    CharacterAPI,
+    ExtensionScope,
+    MotionAPI,
+    RigAPI,
+    UIAPI,
+    VPDBonePose,
+    VPDPoseData,
+    addons,
+    character,
+    motion,
+    parse_vpd_file,
+    parse_vpd_text,
+    rig,
+    scoped,
+    ui,
+)
 
 from setup_wizard.api.registries import (
     BuiltInOverwriteError,
@@ -22,6 +42,7 @@ from setup_wizard.api.types import (
     GameDefinition,
     GamePipelineHooks,
     GameSettingsSchema,
+    GeneralPreferences,
     MaterialRule,
     RigConfig,
     RigProfileSpec,
@@ -29,6 +50,7 @@ from setup_wizard.api.types import (
     ShaderDefaultOverride,
     ShaderDefinition,
     TextureResolverSpec,
+    UtilityActionSpec,
     WidgetPackSpec,
 )
 
@@ -135,28 +157,66 @@ def register_shader_default_override(
     return target.shader_default_overrides.register(override.id, override, extension_id=extension_id, builtin=False)
 
 
+def register_utility(
+    utility: UtilityActionSpec,
+    *,
+    extension_id: str = "external",
+    hub: RegistryHub | None = None,
+) -> UtilityActionSpec:
+    target = hub or get_registry_hub()
+    if utility.id in target.utilities and not target.utilities.is_builtin(utility.id):
+        existing_owner = target.utilities.get_extension_id(utility.id)
+        if existing_owner is not None and existing_owner != extension_id:
+            base_id = f"{extension_id}:{utility.id}"
+            candidate = base_id
+            suffix = 2
+            while candidate in target.utilities:
+                owner = target.utilities.get_extension_id(candidate)
+                if owner == extension_id and not target.utilities.is_builtin(candidate):
+                    break
+                candidate = f"{base_id}_{suffix}"
+                suffix += 1
+            utility = replace(utility, id=candidate)
+    return target.utilities.register(utility.id, utility, extension_id=extension_id, builtin=utility.builtin)
+
+
 def unregister_extension(extension_id: str, *, hub: RegistryHub | None = None) -> Dict[str, int]:
     target = hub or get_registry_hub()
     return target.unregister_extension(extension_id)
 
 
 __all__ = [
+    "AddonsAPI",
     "BuiltInOverwriteError",
+    "CharacterAPI",
     "DEFAULT_VISIBLE_BONE_COLLECTIONS",
     "ExtensionRegistry",
+    "ExtensionScope",
     "GameDefinition",
     "GamePipelineHooks",
     "GameSettingsSchema",
+    "GeneralPreferences",
     "MaterialRule",
+    "MotionAPI",
     "RegistryHub",
+    "RigAPI",
     "RigConfig",
     "RigProfileSpec",
     "SettingsSectionSpec",
     "ShaderDefaultOverride",
     "ShaderDefinition",
     "TextureResolverSpec",
+    "UIAPI",
+    "UtilityActionSpec",
+    "VPDBonePose",
+    "VPDPoseData",
     "WidgetPackSpec",
+    "addons",
+    "character",
     "get_registry_hub",
+    "motion",
+    "parse_vpd_file",
+    "parse_vpd_text",
     "register_character_profile",
     "register_game",
     "register_material_rule",
@@ -166,7 +226,11 @@ __all__ = [
     "register_shader",
     "register_shader_default_override",
     "register_texture_resolver",
+    "register_utility",
     "register_widget_pack",
     "reset_registry_hub",
+    "rig",
+    "scoped",
+    "ui",
     "unregister_extension",
 ]

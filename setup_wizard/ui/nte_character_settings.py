@@ -353,10 +353,10 @@ class NTE_OT_ToggleLightingPanelVisibility(Operator):
 def _draw_sockets(layout, node, names):
     if not node:
         return
+    from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket
     for name in names:
         sock = node.inputs.get(name)
-        if sock and not sock.is_linked:
-            layout.prop(sock, 'default_value', text=name, slider=(sock.type == 'VALUE'))
+        draw_animatable_socket(layout, sock, name)
 
 
 def draw_nte_character_settings(layout, context):

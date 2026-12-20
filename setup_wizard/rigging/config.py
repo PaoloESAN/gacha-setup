@@ -65,6 +65,8 @@ def apply_collection_visibility(rig: Any, visible_collections: Sequence[str]) ->
     wanted = {str(name) for name in visible_collections}
     if "Torso" in wanted:
         wanted.add("Torso (IK)")
+    if "Lighting" in wanted:
+        wanted.add("Light Panel")
 
     updated = 0
     for coll in collections:
@@ -110,8 +112,10 @@ def apply_rig_config_to_armature(
                 counts["limb_props"] += 1
             if _set_pb_prop_if_exists(arm_pb, "IK_parent", int(config.arm_ik_parent)):
                 counts["limb_props"] += 1
-            if _set_pb_prop_if_exists(arm_pb, "pole_parent", int(config.pole_parent)):
-                counts["limb_props"] += 1
+            eff_arm_pole = int(config.arm_pole_parent) if int(config.arm_pole_parent) >= 0 else (int(config.pole_parent) if int(config.pole_parent) > 0 else -1)
+            if eff_arm_pole >= 0:
+                if _set_pb_prop_if_exists(arm_pb, "pole_parent", eff_arm_pole):
+                    counts["limb_props"] += 1
 
         leg_pb = pose_bones.get(f"thigh_parent.{side}")
         if leg_pb is not None:
@@ -123,8 +127,10 @@ def apply_rig_config_to_armature(
                 counts["limb_props"] += 1
             if _set_pb_prop_if_exists(leg_pb, "IK_parent", int(config.leg_ik_parent)):
                 counts["limb_props"] += 1
-            if _set_pb_prop_if_exists(leg_pb, "pole_parent", int(config.pole_parent)):
-                counts["limb_props"] += 1
+            eff_leg_pole = int(config.leg_pole_parent) if int(config.leg_pole_parent) >= 0 else (int(config.pole_parent) if int(config.pole_parent) > 0 else -1)
+            if eff_leg_pole >= 0:
+                if _set_pb_prop_if_exists(leg_pb, "pole_parent", eff_leg_pole):
+                    counts["limb_props"] += 1
 
     # Head / Neck follow
     torso_pb = pose_bones.get("torso")
@@ -150,7 +156,7 @@ def apply_rig_config_to_armature(
 
     # WidgetPack / overrides (Bangboo retains specialized non-humanoid widgets)
     is_bangboo = bool(getattr(rig, "data", None) and rig.data.get("bangboo_widget_unit"))
-    if not is_bangboo and (config.widget_pack_id != "default_genshin" or config.widget_overrides):
+    if not is_bangboo:
         from setup_wizard.rigging.widget_packs import apply_widget_pack_to_rig
 
         counts["widgets"] = apply_widget_pack_to_rig(

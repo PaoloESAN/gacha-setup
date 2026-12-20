@@ -1445,6 +1445,8 @@ def rig_wuthering_waves_character(context=None):
                     # 'root' pudo quedar apuntando al 'root plate' de 3 anillos.
                     _ensure_wuwa_root_widgets()
                     _assign_wuwa_root_shapes(obj)
+                    from setup_wizard.rigging.widget_packs import apply_rootshapes_pack
+                    apply_rootshapes_pack(obj)
                 except Exception as ex_hsh:
                     print(f"[WUWA RIG] root shape heal notice: {ex_hsh}")
             except Exception as ex_heal:

@@ -65,8 +65,12 @@ if bpy is not None:
     def register():
         for cls in CLASSES:
             bpy.utils.register_class(cls)
+        from setup_wizard.ui.settings_engine.bindings import register_shader_action_pruner
+        register_shader_action_pruner()
 
     def unregister():
+        from setup_wizard.ui.settings_engine.bindings import unregister_shader_action_pruner
+        unregister_shader_action_pruner()
         for cls in reversed(CLASSES):
             try:
                 bpy.utils.unregister_class(cls)

@@ -182,10 +182,10 @@ class PGR_OT_CharacterLightingPreset(Operator):
 
 def _draw_sockets(layout, node, names):
     if node:
+        from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket
         for name in names:
             socket = node.inputs.get(name)
-            if socket and not socket.is_linked:
-                layout.prop(socket, 'default_value', text=name, slider=socket.type == 'VALUE')
+            draw_animatable_socket(layout, socket, name)
 
 
 class PGR_PT_CharacterSettings(Panel):

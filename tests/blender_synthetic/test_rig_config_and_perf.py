@@ -26,10 +26,19 @@ bpy.context.scene.collection.objects.link(arm)
 bpy.context.view_layer.objects.active = arm
 
 bpy.ops.object.mode_set(mode="EDIT")
-for bname in ("root", "torso", "plate-settings", "upper_arm_parent.L", "upper_arm_parent.R", "thigh_parent.L", "thigh_parent.R"):
+for bname in (
+    "root", "root.001", "root.002", "torso", "hips", "chest", "neck", "head",
+    "head-controller", "plate-settings",
+    "upper_arm_parent.L", "upper_arm_parent.R", "thigh_parent.L", "thigh_parent.R",
+    "foot_ik.L", "foot_ik.R", "hand_ik.L", "hand_ik.R",
+    "shoulder.L", "shoulder.R",
+    "thigh_ik_target.L", "thigh_ik_target.R",
+    "VIS-thigh_ik_target.L", "VIS-thigh_ik_target.R",
+    "upper_arm_fk.L", "forearm_tweak.L", "f_index.01_master.L",
+):
     eb = arm_data.edit_bones.new(bname)
-    eb.head = (0.0, 0.0, 0.0)
-    eb.tail = (0.0, 0.0, 0.2)
+    eb.head = (0.0, 0.0, 0.5 if bname == "foot_ik.L" or bname == "foot_ik.R" else 0.0)
+    eb.tail = (0.0, 0.0, 0.7 if bname == "foot_ik.L" or bname == "foot_ik.R" else 0.2)
 bpy.ops.object.mode_set(mode="OBJECT")
 
 for side in ("L", "R"):
@@ -38,13 +47,13 @@ for side in ("L", "R"):
     apb["IK_FK"] = 0.0
     apb["IK_Stretch"] = 0.0
     apb["IK_parent"] = 1
-    apb["pole_parent"] = 1
+    apb["pole_parent"] = 6
     lpb = arm.pose.bones[f"thigh_parent.{side}"]
     lpb["pole_vector"] = False
     lpb["IK_FK"] = 0.0
     lpb["IK_Stretch"] = 0.0
     lpb["IK_parent"] = 1
-    lpb["pole_parent"] = 1
+    lpb["pole_parent"] = 3
 
 arm.pose.bones["torso"]["head_follow"] = 1.0
 arm.pose.bones["torso"]["neck_follow"] = 1.0
@@ -77,6 +86,58 @@ assert arm_data.collections["Arm.L (FK)"].is_visible is True
 assert arm_data.collections["Arm.L (IK)"].is_visible is False
 assert arm_data.collections["Clothes"].is_visible is False
 assert abs(arm.pose.bones["root"].custom_shape_scale_xyz[0] - 1.5) < 1e-5
+# RootShapes (By Llama) shapes & canonical colors applied uniformly
+assert arm.pose.bones["root"].custom_shape and len(arm.pose.bones["root"].custom_shape.data.vertices) == 64
+assert arm.pose.bones["root.001"].custom_shape and len(arm.pose.bones["root.001"].custom_shape.data.vertices) == 96
+assert arm.pose.bones["root.002"].custom_shape and len(arm.pose.bones["root.002"].custom_shape.data.vertices) == 96
+assert arm.pose.bones["foot_ik.L"].custom_shape and len(arm.pose.bones["foot_ik.L"].custom_shape.data.vertices) == 5
+assert arm.pose.bones["foot_ik.R"].custom_shape and len(arm.pose.bones["foot_ik.R"].custom_shape.data.vertices) == 5
+assert arm.pose.bones["foot_ik.R"].custom_shape_scale_xyz[0] < 0
+assert arm.pose.bones["hand_ik.L"].custom_shape and len(arm.pose.bones["hand_ik.L"].custom_shape.data.vertices) == 5
+assert arm.pose.bones["hand_ik.R"].custom_shape and len(arm.pose.bones["hand_ik.R"].custom_shape.data.vertices) == 5
+assert arm.pose.bones["torso"].custom_shape and len(arm.pose.bones["torso"].custom_shape.data.vertices) == 10
+assert arm.pose.bones["hips"].custom_shape and len(arm.pose.bones["hips"].custom_shape.data.vertices) == 32
+assert arm.pose.bones["chest"].custom_shape and len(arm.pose.bones["chest"].custom_shape.data.vertices) == 32
+assert arm.pose.bones["neck"].custom_shape and len(arm.pose.bones["neck"].custom_shape.data.vertices) == 32
+assert arm.pose.bones["head"].custom_shape and len(arm.pose.bones["head"].custom_shape.data.vertices) == 32
+assert arm.pose.bones["head-controller"].custom_shape and len(arm.pose.bones["head-controller"].custom_shape.data.vertices) == 84
+assert arm.pose.bones["plate-settings"].custom_shape and len(arm.pose.bones["plate-settings"].custom_shape.data.vertices) == 64
+assert arm.pose.bones["thigh_parent.L"].custom_shape and len(arm.pose.bones["thigh_parent.L"].custom_shape.data.vertices) == 64
+assert arm.pose.bones["upper_arm_parent.R"].custom_shape and len(arm.pose.bones["upper_arm_parent.R"].custom_shape.data.vertices) == 64
+
+def _rgb_eq(pb, expected):
+    assert pb.color.palette == "CUSTOM", f"{pb.name}: palette={pb.color.palette}"
+    got = tuple(pb.color.custom.normal)
+    assert all(abs(g - e) < 1e-3 for g, e in zip(got, expected)), f"{pb.name}: got {got}, expected {expected}"
+
+_rgb_eq(arm.pose.bones["root"], (0.0, 1.0, 0.169))
+_rgb_eq(arm.pose.bones["torso"], (1.0, 0.867, 0.0))
+_rgb_eq(arm.pose.bones["foot_ik.L"], (1.0, 0.0, 1.0))
+_rgb_eq(arm.pose.bones["foot_ik.R"], (0.0, 0.839, 1.0))
+_rgb_eq(arm.pose.bones["hand_ik.L"], (1.0, 0.0, 1.0))
+_rgb_eq(arm.pose.bones["hand_ik.R"], (0.0, 0.839, 1.0))
+_rgb_eq(arm.pose.bones["thigh_ik_target.L"], (1.0, 0.0, 1.0))
+_rgb_eq(arm.pose.bones["thigh_ik_target.R"], (0.0, 0.839, 1.0))
+_rgb_eq(arm.pose.bones["upper_arm_fk.L"], (0.376, 0.78, 0.208))
+_rgb_eq(arm.pose.bones["forearm_tweak.L"], (0.22, 0.498, 0.784))
+_rgb_eq(arm.pose.bones["f_index.01_master.L"], (0.984, 0.537, 0.337))
+# pole_parent=0 preserves each limb's natural rig default
+assert arm.pose.bones["upper_arm_parent.L"]["pole_parent"] == 6
+assert arm.pose.bones["thigh_parent.L"]["pole_parent"] == 3
+# Explicit pole_parent > 0 overrides uniformly
+apply_rig_config_to_armature(arm, RigConfig(pole_parent=2), game_id="GENSHIN_IMPACT")
+assert arm.pose.bones["upper_arm_parent.L"]["pole_parent"] == 2
+assert arm.pose.bones["thigh_parent.L"]["pole_parent"] == 2
+# Independent Hand IK / Foot IK / Arm Pole / Leg Pole parents
+apply_rig_config_to_armature(
+    arm,
+    RigConfig(arm_ik_parent=2, leg_ik_parent=3, arm_pole_parent=6, leg_pole_parent=5),
+    game_id="GENSHIN_IMPACT",
+)
+assert arm.pose.bones["upper_arm_parent.L"]["IK_parent"] == 2
+assert arm.pose.bones["thigh_parent.L"]["IK_parent"] == 3
+assert arm.pose.bones["upper_arm_parent.L"]["pole_parent"] == 6
+assert arm.pose.bones["thigh_parent.L"]["pole_parent"] == 5
 
 # 2. Single-pass shape-key slider bone batch
 specs = [(f"Slider_{i:02d}", (i * 0.05, 0.0, 1.0), 0.1) for i in range(20)]

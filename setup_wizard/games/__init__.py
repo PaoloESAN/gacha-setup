@@ -9,12 +9,29 @@ from typing import List, Optional
 from setup_wizard.api.registries import RegistryHub
 
 
+_CANONICAL_GAME_ORDER = (
+    "genshin",
+    "hsr",
+    "zzz",
+    "hi3",
+    "hna",
+    "milastra",
+    "wuwa",
+    "pgr",
+    "nte",
+    "ake",
+    "silver_palace",
+)
+
+
 def list_builtin_game_modules() -> List[str]:
-    return sorted(
+    found = [
         mod_name
         for _finder, mod_name, _is_pkg in pkgutil.iter_modules(__path__)
         if not mod_name.startswith("_")
-    )
+    ]
+    order_index = {name: idx for idx, name in enumerate(_CANONICAL_GAME_ORDER)}
+    return sorted(found, key=lambda name: (order_index.get(name, 1000), name))
 
 
 def register_all_builtin_games(hub: Optional[RegistryHub] = None) -> List[str]:

@@ -397,6 +397,7 @@ class HI3_PT_CharacterSettings(Panel):
         lighting = layout.column(align=True)
         lighting.label(text='Lighting Mode:', icon='LIGHT')
         lighting.prop(output.id_data, 'hi3_light_mode', text='')
+        from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket
         if mode == '6':
             custom = lighting.box()
             custom.label(text='Custom Colors', icon='COLOR')
@@ -405,8 +406,7 @@ class HI3_PT_CharacterSettings(Panel):
                 if key == 'shadow_position':
                     continue
                 socket = output.inputs.get(name)
-                if socket:
-                    colors.prop(socket, 'default_value', text=name.replace(' Colour', ''))
+                draw_animatable_socket(colors, socket, name.replace(' Colour', ''))
         draw_lights_plus(layout, context)
 
         outlines = layout.box()
@@ -414,13 +414,11 @@ class HI3_PT_CharacterSettings(Panel):
         outline_controls = outlines.column(align=True)
         for name in OUTLINE_SOCKETS:
             socket = output.inputs.get(name)
-            if socket:
-                outline_controls.prop(socket, 'default_value', text=name, slider=socket.type == 'VALUE')
+            draw_animatable_socket(outline_controls, socket, name)
         shadow = layout.box()
         shadow.label(text='Shadow Settings', icon='SHADING_SOLID')
         shadow_position = output.inputs.get('Shadow Position')
-        if shadow_position:
-            shadow.column(align=True).prop(shadow_position, 'default_value', text='Shadow Position', slider=True)
+        draw_animatable_socket(shadow.column(align=True), shadow_position, 'Shadow Position', slider=True)
         _draw_physics(layout, context)
 
 
@@ -467,15 +465,12 @@ def draw_face_settings(layout, arm, context=None):
     if blush or left_eye or right_eye or mouth_type:
         face = layout.box()
         face.label(text='Face', icon='FACESEL')
+        from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket
         face_col = face.column(align=True)
-        if blush:
-            face_col.prop(blush, 'default_value', text='Exp Blush Intensity', slider=True)
-        if left_eye:
-            face_col.prop(left_eye, 'default_value', text='Left Eye Type', slider=True)
-        if right_eye:
-            face_col.prop(right_eye, 'default_value', text='Right Eye Type', slider=True)
-        if mouth_type:
-            face_col.prop(mouth_type, 'default_value', text='Mouth Type', slider=True)
+        draw_animatable_socket(face_col, blush, 'Exp Blush Intensity', slider=True)
+        draw_animatable_socket(face_col, left_eye, 'Left Eye Type', slider=True)
+        draw_animatable_socket(face_col, right_eye, 'Right Eye Type', slider=True)
+        draw_animatable_socket(face_col, mouth_type, 'Mouth Type', slider=True)
     else:
         layout.label(text='No face settings on this character', icon='INFO')
 

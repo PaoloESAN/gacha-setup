@@ -13,7 +13,13 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from setup_wizard.api.types import RigConfig, ShaderDefaultOverride
+from setup_wizard.api.types import GeneralPreferences, RigConfig, ShaderDefaultOverride
+
+_GENERAL_PREFS_CACHE: Dict[str, GeneralPreferences] = {}
+
+
+def invalidate_general_prefs_cache() -> None:
+    _GENERAL_PREFS_CACHE.clear()
 
 
 def get_default_user_config_dir() -> Path:
@@ -44,6 +50,10 @@ class UserConfigStore:
     @property
     def shader_defaults_path(self) -> Path:
         return self.config_dir / "shader_defaults.json"
+
+    @property
+    def general_prefs_path(self) -> Path:
+        return self.config_dir / "general_prefs.json"
 
     def _read_json_safe(self, path: Path) -> Dict[str, Any]:
         if not path.is_file():
@@ -111,3 +121,17 @@ class UserConfigStore:
         preferred = data.setdefault("preferred_shaders", {})
         preferred[str(game_id).strip().upper()] = str(shader_id)
         self._write_json(self.shader_defaults_path, data)
+
+    # -- General UI preferences (cached in memory for fast Panel/Menu draw) --
+    def load_general_prefs(self, *, use_cache: bool = True) -> GeneralPreferences:
+        cache_key = str(self.config_dir)
+        if use_cache and cache_key in _GENERAL_PREFS_CACHE:
+            return _GENERAL_PREFS_CACHE[cache_key]
+        data = self._read_json_safe(self.general_prefs_path)
+        prefs = GeneralPreferences.from_dict(data)
+        _GENERAL_PREFS_CACHE[cache_key] = prefs
+        return prefs
+
+    def save_general_prefs(self, prefs: GeneralPreferences) -> None:
+        self._write_json(self.general_prefs_path, prefs.to_dict())
+        _GENERAL_PREFS_CACHE[str(self.config_dir)] = prefs
