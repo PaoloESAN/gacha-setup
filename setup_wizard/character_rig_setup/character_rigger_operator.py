@@ -7,7 +7,7 @@ import bpy
 # ImportHelper is a helper class, defines filename and
 # invoke() function which calls the file selector.
 from bpy_extras.io_utils import ImportHelper
-from bpy.props import StringProperty
+from bpy.props import BoolProperty, StringProperty
 from bpy.types import Operator
 
 from setup_wizard.domain.game_types import GameType
@@ -42,6 +42,37 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
         default="*.*",
         options={'HIDDEN'},
         maxlen=255,  # Max internal buffer length, longer would be clamped.
+    )
+
+    target_armature: StringProperty(
+        name="Target Armature",
+        description="Optional armature object name to rig explicitly (avoids touching other characters)",
+        default="",
+        options={'HIDDEN'},
+    )
+    skip_face_rig: BoolProperty(
+        name="Skip Face Rig",
+        description="Skip built-in face rig setup (useful for extensions providing their own face rig)",
+        default=False,
+        options={'HIDDEN'},
+    )
+    skip_lighting_panel: BoolProperty(
+        name="Skip Lighting Panel",
+        description="Skip importing/attaching built-in 3D lighting panel",
+        default=False,
+        options={'HIDDEN'},
+    )
+    skip_physics: BoolProperty(
+        name="Skip Physics",
+        description="Skip built-in hair/clothes physics setup",
+        default=False,
+        options={'HIDDEN'},
+    )
+    stamp_game_type: StringProperty(
+        name="Stamp Game Type",
+        description="Optional game ID stamped onto the generated rig (e.g. extension game reusing a base rig)",
+        default="",
+        options={'HIDDEN'},
     )
 
     GAME_TYPES_FULL_SETUP_RIGGING_ENABLED = [
@@ -96,7 +127,13 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
             super().clear_custom_properties()
             return {'FINISHED'}
 
-        selected_armatures = [obj for obj in context.selected_objects if obj.type == 'ARMATURE' and not obj.name.startswith('RIG-')]
+        selected_armatures = []
+        if self.target_armature:
+            explicit = bpy.data.objects.get(self.target_armature)
+            if explicit and explicit.type == 'ARMATURE':
+                selected_armatures = [explicit]
+        if not selected_armatures:
+            selected_armatures = [obj for obj in context.selected_objects if obj.type == 'ARMATURE' and not obj.name.startswith('RIG-')]
         if not selected_armatures:
             for obj in context.scene.objects:
                 if obj.type == 'MESH':
@@ -185,6 +222,28 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
             try:
                 rigify_character_service = RigifyCharacterService(self.game_type, self, context)
                 rigify_character_service.rig_character()
+                target_stamp = (self.stamp_game_type or "").strip()
+                hook_game_id = target_stamp or self.game_type
+                try:
+                    from setup_wizard.character_rig_setup.rig_ui_utils import find_target_armature
+                    from setup_wizard.ui.character_settings_utils import stamp_rig_game
+                    final_rig = find_target_armature(context)
+                    if target_stamp and final_rig is not None:
+                        stamp_rig_game(final_rig, target_stamp)
+                    if hook_game_id and final_rig is not None:
+                        from setup_wizard.api.registries import get_registry_hub
+                        from setup_wizard.core.context import SetupContext
+                        gdef = get_registry_hub().games.get(hook_game_id)
+                        if gdef is not None and callable(gdef.hooks.on_after_rig):
+                            gdef.hooks.on_after_rig(
+                                SetupContext(
+                                    game_id=hook_game_id,
+                                    armature=final_rig,
+                                    blender_context=context,
+                                )
+                            )
+                except Exception as hook_ex:
+                    print(f"[SETUP WIZARD] Post-rig extension hook notice: {hook_ex}")
             except Exception as ex:
                 import traceback
                 traceback.print_exc()

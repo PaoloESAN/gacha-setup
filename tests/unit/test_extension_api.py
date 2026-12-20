@@ -255,3 +255,61 @@ def test_public_helpers_vpd_parser_scoped_and_limb_mode(tmp_path):
     assert bones["upper_arm_parent.R"]["pole_vector"] is True
     assert bones["upper_arm_parent.L"]["IK_Stretch"] == 1.0
     assert bones["thigh_parent.L"]["IK_Stretch"] == 0.0
+
+
+@pytest.mark.unit
+def test_rig_api_run_base_rig_forwards_extension_flags_and_hook(monkeypatch):
+    import sys
+    import types
+    from types import SimpleNamespace
+
+    captured = {}
+    hook_calls = []
+
+    class _FakeRig(dict):
+        name = "StrinovaRig"
+        type = "ARMATURE"
+
+    final_rig = _FakeRig()
+    arm_in = SimpleNamespace(name="Bip001_Body", select_set=lambda _v: None)
+
+    fake_bpy = types.ModuleType("bpy")
+    fake_bpy.ops = SimpleNamespace(
+        hoyoverse=SimpleNamespace(
+            rig_character=lambda **kw: captured.update(kw)
+        )
+    )
+    monkeypatch.setitem(sys.modules, "bpy", fake_bpy)
+
+    fake_rig_ui = types.ModuleType("setup_wizard.character_rig_setup.rig_ui_utils")
+    fake_rig_ui.find_target_armature = lambda _ctx: final_rig
+    monkeypatch.setitem(sys.modules, "setup_wizard.character_rig_setup.rig_ui_utils", fake_rig_ui)
+
+    stamped = []
+    fake_cs_utils = types.ModuleType("setup_wizard.ui.character_settings_utils")
+    fake_cs_utils.stamp_rig_game = lambda rig, game_id: (stamped.append((rig, game_id)), rig.__setitem__("gacha_game", game_id))
+    monkeypatch.setitem(sys.modules, "setup_wizard.ui.character_settings_utils", fake_cs_utils)
+
+    ctx = SimpleNamespace(view_layer=SimpleNamespace(objects=SimpleNamespace(active=None)))
+    out = sw_api.rig.run_base_rig(
+        ctx,
+        base_game_type="NEVERNESS_TO_EVERNESS",
+        armature=arm_in,
+        stamp_game_id="STRINOVA",
+        skip_face_rig=True,
+        skip_lighting_panel=True,
+        skip_physics=True,
+        on_after_rig=lambda rig, c: hook_calls.append((rig.name, c is ctx)),
+    )
+    assert out is final_rig
+    assert captured == {
+        "game_type": "NEVERNESS_TO_EVERNESS",
+        "target_armature": "Bip001_Body",
+        "skip_face_rig": True,
+        "skip_lighting_panel": True,
+        "skip_physics": True,
+        "stamp_game_type": "STRINOVA",
+    }
+    assert stamped == [(final_rig, "STRINOVA")]
+    assert final_rig["gacha_game"] == "STRINOVA"
+    assert hook_calls == [("StrinovaRig", True)]

@@ -361,6 +361,58 @@ class RigAPI:
 
         return HumanoidRigPipeline(profile, config, **kwargs)
 
+    @staticmethod
+    def run_base_rig(
+        context: Any,
+        *,
+        base_game_type: str = "NEVERNESS_TO_EVERNESS",
+        armature: Any = None,
+        stamp_game_id: str = "",
+        skip_face_rig: bool = False,
+        skip_lighting_panel: bool = False,
+        skip_physics: bool = False,
+        config: Optional[RigConfig] = None,
+        on_after_rig: Optional[Any] = None,
+        hub: Optional[RegistryHub] = None,
+    ) -> Any:
+        """Run a built-in base rigger cleanly for an extension game without monkey-patching.
+
+        Allows third-party addons (e.g. Strinova) to target a specific armature, skip the
+        base game's face rig / lighting panel / physics, stamp their own ``gacha_game`` ID,
+        apply a ``RigConfig``, and run custom post-rig logic via ``on_after_rig(rig, context)``.
+        """
+        import bpy
+        from setup_wizard.character_rig_setup.rig_ui_utils import find_target_armature
+        from setup_wizard.ui.character_settings_utils import stamp_rig_game
+
+        target_name = getattr(armature, "name", "") if armature is not None else ""
+        if armature is not None and hasattr(context, "view_layer"):
+            try:
+                for o in context.view_layer.objects:
+                    o.select_set(False)
+                context.view_layer.objects.active = armature
+                armature.select_set(True)
+            except Exception:
+                pass
+
+        bpy.ops.hoyoverse.rig_character(
+            game_type=str(base_game_type),
+            target_armature=str(target_name),
+            skip_face_rig=bool(skip_face_rig),
+            skip_lighting_panel=bool(skip_lighting_panel),
+            skip_physics=bool(skip_physics),
+            stamp_game_type=str(stamp_game_id or ""),
+        )
+        final_rig = find_target_armature(context)
+        if final_rig is not None:
+            if stamp_game_id:
+                stamp_rig_game(final_rig, stamp_game_id)
+            if config is not None:
+                RigAPI.apply_config(final_rig, config, game_id=stamp_game_id or base_game_type, hub=hub)
+            if callable(on_after_rig):
+                on_after_rig(final_rig, context)
+        return final_rig
+
 
 class CharacterAPI:
     """Public character-scoped discovery helpers (never sweep global bpy.data.materials)."""

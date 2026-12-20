@@ -18,7 +18,18 @@ def has_character_settings(context):
         resolve_settings_armature, detect_armature_game,
     )
     arm = resolve_settings_armature(context)
-    return bool(arm and detect_armature_game(arm) in SUPPORTED_GAMES)
+    if not arm:
+        return False
+    game = detect_armature_game(arm)
+    if not game:
+        return False
+    if game in SUPPORTED_GAMES:
+        return True
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        return game in get_registry_hub().games
+    except Exception:
+        return False
 
 
 def draw_character_settings_tabs(layout, context):

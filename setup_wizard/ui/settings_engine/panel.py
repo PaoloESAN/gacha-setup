@@ -32,16 +32,17 @@ if bpy is not None:
                 arm = resolve_settings_armature(context)
                 if arm is None:
                     return False
-                if getattr(arm, "gacha_settings_tab", "CHARACTER") != "CHARACTER":
-                    return False
                 game_id = detect_armature_game(arm) or ""
                 if not game_id:
                     return False
                 hub = get_registry_hub()
-                if hub.settings_sections_for_game(game_id):
-                    return True
                 gdef = hub.games.get(game_id)
-                return bool(gdef is not None and not gdef.builtin)
+                is_ext_game = bool(gdef is not None and not gdef.builtin)
+                if is_ext_game:
+                    return True
+                if getattr(arm, "gacha_settings_tab", "CHARACTER") != "CHARACTER":
+                    return False
+                return bool(hub.settings_sections_for_game(game_id))
             except Exception:
                 return False
 
@@ -58,9 +59,11 @@ if bpy is not None:
             game_id = detect_armature_game(arm) or ""
             hub = get_registry_hub()
             gdef = hub.games.get(game_id)
-            if gdef is not None:
-                layout.label(text=f"Game: {gdef.display_name}", icon="OUTLINER_OB_ARMATURE")
             is_builtin = bool(gdef is not None and gdef.builtin)
+            if not is_builtin:
+                from setup_wizard.ui.character_settings_tabs import draw_character_settings_tabs
+                if draw_character_settings_tabs(layout, context):
+                    return
             draw_registered_extension_sections(
                 layout, context, arm, game_id, hub=hub, include_profile_ui=not is_builtin
             )

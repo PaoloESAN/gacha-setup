@@ -1827,52 +1827,54 @@ class NevernessToEvernessCharacterRigger(CharacterRigger):
             except Exception as ex:
                 raise RuntimeError(f"Failed to rig NTE character: {ex}") from ex
 
-        try:
-            from setup_wizard.character_rig_setup.nte_face_rig import nte_face_rig_main
-            nte_face_rig_main()
-        except Exception as e:
-            print(f"NTE face rig skipped/notice: {e}")
+        if not getattr(self.blender_operator, "skip_face_rig", False):
+            try:
+                from setup_wizard.character_rig_setup.nte_face_rig import nte_face_rig_main
+                nte_face_rig_main()
+            except Exception as e:
+                print(f"NTE face rig skipped/notice: {e}")
 
         # Attach ZZZ/HSR-style 3D Lighting Panel to NTE rig & connect to Global Material Properties
-        try:
-            from setup_wizard.character_rig_setup.rig_ui_utils import find_target_armature
-            from setup_wizard.character_rig_setup.lighting_panel_setup import (
-                import_nte_lighting_panel,
-                attach_nte_lighting_panel_to_rig,
-                connect_nte_lighting_panel,
-                disconnect_nte_lighting_panel,
-                set_lighting_panel_visibility,
-            )
-            from setup_wizard.ui.character_settings_utils import (
-                get_character_materials,
-                ensure_character_node_trees_isolated,
-            )
+        if not getattr(self.blender_operator, "skip_lighting_panel", False):
+            try:
+                from setup_wizard.character_rig_setup.rig_ui_utils import find_target_armature
+                from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                    import_nte_lighting_panel,
+                    attach_nte_lighting_panel_to_rig,
+                    connect_nte_lighting_panel,
+                    disconnect_nte_lighting_panel,
+                    set_lighting_panel_visibility,
+                )
+                from setup_wizard.ui.character_settings_utils import (
+                    get_character_materials,
+                    ensure_character_node_trees_isolated,
+                )
 
-            active_rig = find_target_armature(self.context, armature) or armature
-            if active_rig and active_rig.type == 'ARMATURE':
-                if import_nte_lighting_panel():
-                    attached = attach_nte_lighting_panel_to_rig(self.context, active_rig)
-                    if attached:
-                        _, nte_mats = get_character_materials(self.context, active_rig)
-                        if nte_mats:
-                            ensure_character_node_trees_isolated(active_rig, nte_mats)
-                        ctrl_type = getattr(self.context.scene, "nte_lighting_control_type", "PANEL")
-                        if ctrl_type not in ("PANEL", "THIS_PANEL"):
-                            ctrl_type = "PANEL"
-                        active_rig["nte_lighting_control_type"] = ctrl_type
-                        if hasattr(self.context.scene, "nte_lighting_control_type"):
-                            self.context.scene.nte_lighting_control_type = ctrl_type
-                        if ctrl_type == "PANEL":
-                            connect_nte_lighting_panel(target_materials=nte_mats or None)
-                            set_lighting_panel_visibility(active_rig, True)
-                        else:
-                            disconnect_nte_lighting_panel(target_materials=nte_mats or None)
-                            set_lighting_panel_visibility(active_rig, False)
-        except Exception as e_lp:
-            print(f"[NTE RIG] Lighting Panel setup notice: {e_lp}")
+                active_rig = find_target_armature(self.context, armature) or armature
+                if active_rig and active_rig.type == 'ARMATURE':
+                    if import_nte_lighting_panel():
+                        attached = attach_nte_lighting_panel_to_rig(self.context, active_rig)
+                        if attached:
+                            _, nte_mats = get_character_materials(self.context, active_rig)
+                            if nte_mats:
+                                ensure_character_node_trees_isolated(active_rig, nte_mats)
+                            ctrl_type = getattr(self.context.scene, "nte_lighting_control_type", "PANEL")
+                            if ctrl_type not in ("PANEL", "THIS_PANEL"):
+                                ctrl_type = "PANEL"
+                            active_rig["nte_lighting_control_type"] = ctrl_type
+                            if hasattr(self.context.scene, "nte_lighting_control_type"):
+                                self.context.scene.nte_lighting_control_type = ctrl_type
+                            if ctrl_type == "PANEL":
+                                connect_nte_lighting_panel(target_materials=nte_mats or None)
+                                set_lighting_panel_visibility(active_rig, True)
+                            else:
+                                disconnect_nte_lighting_panel(target_materials=nte_mats or None)
+                                set_lighting_panel_visibility(active_rig, False)
+            except Exception as e_lp:
+                print(f"[NTE RIG] Lighting Panel setup notice: {e_lp}")
 
         character_rigger_props: CharacterRiggerPropertyGroup = self.context.scene.character_rigger_props
-        if getattr(character_rigger_props, "enable_hair_clothes_physics", False) or getattr(character_rigger_props, "enable_hair_dress_physics", False) or getattr(self.context.scene, "enable_hair_clothes_physics", False) or getattr(self.context.scene, "enable_hair_dress_physics", False):
+        if not getattr(self.blender_operator, "skip_physics", False) and (getattr(character_rigger_props, "enable_hair_clothes_physics", False) or getattr(character_rigger_props, "enable_hair_dress_physics", False) or getattr(self.context.scene, "enable_hair_clothes_physics", False) or getattr(self.context.scene, "enable_hair_dress_physics", False)):
             from setup_wizard.character_rig_setup.rig_ui_utils import apply_hair_and_clothes_physics, find_target_armature
             target_rig = find_target_armature(self.context, armature)
             apply_hair_and_clothes_physics(target_rig, self.context)
@@ -2038,44 +2040,46 @@ class SilverPalaceCharacterRigger(CharacterRigger):
             active_rig["gacha_game"] = GameType.SILVER_PALACE.name
             if active_rig.data:
                 active_rig.data["gacha_game"] = GameType.SILVER_PALACE.name
-            try:
-                create_sp_face_rig(armature=active_rig)
-            except Exception as exc:
-                print(f"[SP RIG] Face panel notice: {exc}")
+            if not getattr(self.blender_operator, "skip_face_rig", False):
+                try:
+                    create_sp_face_rig(armature=active_rig)
+                except Exception as exc:
+                    print(f"[SP RIG] Face panel notice: {exc}")
 
             # Attach 3D Lighting Panel & connect to Global Material Properties (same as NTE/HSR/ZZZ)
-            try:
-                from setup_wizard.character_rig_setup.lighting_panel_setup import (
-                    import_nte_lighting_panel,
-                    attach_nte_lighting_panel_to_rig,
-                    connect_nte_lighting_panel,
-                    disconnect_nte_lighting_panel,
-                    set_lighting_panel_visibility,
-                )
-                from setup_wizard.ui.character_settings_utils import (
-                    get_character_materials,
-                    ensure_character_node_trees_isolated,
-                )
-                if import_nte_lighting_panel():
-                    attached = attach_nte_lighting_panel_to_rig(self.context, active_rig)
-                    if attached:
-                        _, sp_mats = get_character_materials(self.context, active_rig)
-                        if sp_mats:
-                            ensure_character_node_trees_isolated(active_rig, sp_mats)
-                        ctrl_type = getattr(self.context.scene, "sp_lighting_control_type", "PANEL")
-                        if ctrl_type not in ("PANEL", "THIS_PANEL"):
-                            ctrl_type = "PANEL"
-                        active_rig["sp_lighting_control_type"] = ctrl_type
-                        if ctrl_type == "PANEL":
-                            connect_nte_lighting_panel(target_materials=sp_mats or None)
-                            set_lighting_panel_visibility(active_rig, True)
-                        else:
-                            disconnect_nte_lighting_panel(target_materials=sp_mats or None)
-                            set_lighting_panel_visibility(active_rig, False)
-            except Exception as exc:
-                print(f"[SP RIG] Lighting Panel notice: {exc}")
+            if not getattr(self.blender_operator, "skip_lighting_panel", False):
+                try:
+                    from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                        import_nte_lighting_panel,
+                        attach_nte_lighting_panel_to_rig,
+                        connect_nte_lighting_panel,
+                        disconnect_nte_lighting_panel,
+                        set_lighting_panel_visibility,
+                    )
+                    from setup_wizard.ui.character_settings_utils import (
+                        get_character_materials,
+                        ensure_character_node_trees_isolated,
+                    )
+                    if import_nte_lighting_panel():
+                        attached = attach_nte_lighting_panel_to_rig(self.context, active_rig)
+                        if attached:
+                            _, sp_mats = get_character_materials(self.context, active_rig)
+                            if sp_mats:
+                                ensure_character_node_trees_isolated(active_rig, sp_mats)
+                            ctrl_type = getattr(self.context.scene, "sp_lighting_control_type", "PANEL")
+                            if ctrl_type not in ("PANEL", "THIS_PANEL"):
+                                ctrl_type = "PANEL"
+                            active_rig["sp_lighting_control_type"] = ctrl_type
+                            if ctrl_type == "PANEL":
+                                connect_nte_lighting_panel(target_materials=sp_mats or None)
+                                set_lighting_panel_visibility(active_rig, True)
+                            else:
+                                disconnect_nte_lighting_panel(target_materials=sp_mats or None)
+                                set_lighting_panel_visibility(active_rig, False)
+                except Exception as exc:
+                    print(f"[SP RIG] Lighting Panel notice: {exc}")
 
-            if getattr(props, "enable_hair_clothes_physics", False) or getattr(props, "enable_hair_dress_physics", False):
+            if not getattr(self.blender_operator, "skip_physics", False) and (getattr(props, "enable_hair_clothes_physics", False) or getattr(props, "enable_hair_dress_physics", False)):
                 try:
                     from setup_wizard.character_rig_setup.rig_ui_utils import apply_hair_and_clothes_physics
                     apply_hair_and_clothes_physics(active_rig, self.context)
