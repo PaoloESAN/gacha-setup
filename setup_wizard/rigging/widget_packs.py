@@ -50,7 +50,17 @@ ROOTSHAPE_EXPECTED_VERTS: Mapping[str, int] = {
     "neck": 32,
     "setting-circle": 64,
     "head-control-shape": 84,
+    "eye controller": 32,
+    "eye circle": 48,
 }
+
+_EYE_TRACKER_TRIPLETS: Tuple[Tuple[str, str, str], ...] = (
+    ("eyetrack", "eyetrack_L", "eyetrack_R"),
+    ("CTRL-Eye_Master", "CTRL-Eye.L", "CTRL-Eye.R"),
+    ("Eye-Track-Master", "Eye-Scale-Control.L", "Eye-Scale-Control.R"),
+    ("Eye-Track-Master", "Eye.L", "Eye.R"),
+    ("Eyes", "Eye.L", "Eye.R"),
+)
 
 # Canonical RootShapes (By Llama) bone colors (verified against collei-genshin.blend & rig_script.py).
 ROOTSHAPES_SELECT_COLOR: Tuple[float, float, float] = (0.596, 0.898, 1.00)
@@ -90,7 +100,12 @@ _LIMBS_R_COLOR_BONES = frozenset({
     "thigh_ik_target.R", "VIS-thigh_ik_target.R", "VIS_thigh_ik_pole.R",
     "thigh_parent.R", "thigh_ik.R", "shin_tweak-pin.R",
 })
-_GENSHIN_EYE_TRACK_BONES = frozenset({"eyetrack", "eyetrack_L", "eyetrack_R"})
+_GENSHIN_EYE_TRACK_BONES = frozenset({
+    "eyetrack", "eyetrack_L", "eyetrack_R",
+    "CTRL-Eye_Master", "CTRL-Eye.L", "CTRL-Eye.R",
+    "Eye-Track-Master", "Eye-Scale-Control.L", "Eye-Scale-Control.R",
+    "Eyes",
+})
 
 _FINGERS_MASTER_RE = re.compile(r"^(thumb|f_index|f_middle|f_ring|f_pinky)\.01_(master|ik)\.[LR]$")
 _FK_LIMB_RE = re.compile(r"^(upper_arm|forearm|hand|thigh|shin|foot|toe)_fk\.[LR]$")
@@ -252,13 +267,162 @@ def _has_shape(pb: Any, expected_verts: int, name_tokens: Sequence[str]) -> bool
     cs = getattr(pb, "custom_shape", None)
     if cs is None or getattr(cs, "type", None) != "MESH" or getattr(cs, "data", None) is None:
         return False
+    low = cs.name.lower()
+    base = re.sub(r"\.\d+$", "", low)
+    if base.startswith("wgt-"):
+        return False
     try:
         if len(cs.data.vertices) != expected_verts:
             return False
     except Exception:
         return False
-    low = cs.name.lower()
     return any(tok in low for tok in name_tokens)
+
+
+def _is_wuwa_on_face_rig(rig: Any) -> bool:
+    pose_bones = getattr(getattr(rig, "pose", None), "bones", None)
+    return bool(rig.get("ww_face_rig_version")) or (pose_bones is not None and "EyeTracker" in pose_bones)
+
+
+def _anchor_rot_inv(pb: Any) -> Any:
+    anchor = pb.custom_shape_transform or pb
+    return anchor.bone.matrix_local.to_3x3().normalized().inverted()
+
+
+def _set_world_basis(pb: Any, target_world_basis: Any) -> None:
+    local_rot = _anchor_rot_inv(pb) @ target_world_basis
+    pb.custom_shape_rotation_euler = local_rot.to_euler("XYZ")
+
+
+def _widget_armature_bounds(pb: Any) -> Optional[Tuple[Any, Any, Any, Any]]:
+    from mathutils import Vector
+
+    cs = getattr(pb, "custom_shape", None)
+    if cs is None or getattr(cs, "type", None) != "MESH" or not cs.data.vertices:
+        return None
+    anchor = pb.custom_shape_transform or pb
+    bmat = anchor.bone.matrix_local
+    sz = anchor.bone.length if pb.use_custom_shape_bone_size else 1.0
+    rot = pb.custom_shape_rotation_euler.to_matrix()
+    sc = pb.custom_shape_scale_xyz
+    tr = pb.custom_shape_translation
+    pts = [
+        bmat @ (tr + rot @ Vector((v.co.x * sc.x * sz, v.co.y * sc.y * sz, v.co.z * sc.z * sz)))
+        for v in cs.data.vertices
+    ]
+    low = Vector(tuple(min(p[i] for p in pts) for i in range(3)))
+    high = Vector(tuple(max(p[i] for p in pts) for i in range(3)))
+    return low, high, (low + high) * 0.5, high - low
+
+
+def _clean_bone_collections(
+    rig: Any,
+    bone_name: str,
+    remove_names: Sequence[str] = (),
+) -> None:
+    bone = rig.data.bones.get(bone_name)
+    if bone is None or not remove_names:
+        return
+    remove_set = set(remove_names)
+    current = list(getattr(bone, "collections", ()))
+    remaining = [c for c in current if c.name not in remove_set]
+    if not remaining:
+        return
+    for coll in current:
+        if coll.name in remove_set:
+            try:
+                coll.unassign(bone)
+            except Exception:
+                pass
+
+
+def _assign_bone_to_single_collection(
+    rig: Any,
+    bone_name: str,
+    target_name: str,
+    *,
+    default_visible: Optional[bool] = None,
+) -> bool:
+    arm_data = getattr(rig, "data", None)
+    bones = getattr(arm_data, "bones", None)
+    collections = getattr(arm_data, "collections", None)
+    if bones is None or collections is None:
+        return False
+    bone = bones.get(bone_name)
+    if bone is None:
+        return False
+    target = collections.get(target_name)
+    if target is None:
+        target = collections.new(target_name)
+        if default_visible is not None:
+            target.is_visible = default_visible
+    changed = False
+    for coll in list(getattr(bone, "collections", ())):
+        if coll != target:
+            try:
+                coll.unassign(bone)
+                changed = True
+            except Exception:
+                pass
+    if all(coll != target for coll in getattr(bone, "collections", ())):
+        try:
+            target.assign(bone)
+            changed = True
+        except Exception:
+            pass
+    return changed
+
+
+def _organize_mch_bones_to_other(rig: Any) -> int:
+    arm_data = getattr(rig, "data", None)
+    bones = getattr(arm_data, "bones", None)
+    collections = getattr(arm_data, "collections", None)
+    if bones is None or collections is None:
+        return 0
+    other_coll = collections.get("Other") or collections.get("Others")
+    if other_coll is None:
+        other_coll = collections.new("Other")
+        other_coll.is_visible = False
+    updated = 0
+    for bone in bones:
+        if not (
+            bone.name.startswith(("MCH-", "mch-"))
+            or bone.name in ("Eye-Track-Follow.L", "Eye-Track-Follow.R")
+        ):
+            continue
+        current = list(getattr(bone, "collections", ()))
+        if not current or any(c.name not in ("Other", "Others") for c in current):
+            for coll in current:
+                try:
+                    coll.unassign(bone)
+                except Exception:
+                    pass
+            try:
+                other_coll.assign(bone)
+                updated += 1
+            except Exception:
+                pass
+    return updated
+
+
+def _find_eye_tracker_triplet(pose_bones: Any) -> Optional[Tuple[str, str, str]]:
+    for master, left, right in _EYE_TRACKER_TRIPLETS:
+        if master in pose_bones:
+            return (master, left, right)
+    return None
+
+
+def _set_custom_rgb(pb: Any, rgb: Tuple[float, float, float]) -> bool:
+    if pb is None or not hasattr(pb, "color"):
+        return False
+    try:
+        pb.color.palette = "CUSTOM"
+        pb.color.custom.normal = rgb
+        pb.color.custom.select = ROOTSHAPES_SELECT_COLOR
+        pb.color.custom.active = ROOTSHAPES_ACTIVE_COLOR
+        return True
+    except Exception:
+        return False
 
 
 def _align_foot_widget(rig: Any, pb: Any, side: str, meshes: Sequence[Any]) -> None:
@@ -329,7 +493,7 @@ def _align_hand_widget(rig: Any, pb: Any, side: str) -> None:
     from mathutils import Matrix
 
     pb.use_custom_shape_bone_size = False
-    pb.custom_shape_scale_xyz = (0.85, 0.85, 0.85)
+    pb.custom_shape_scale_xyz = (1.0, 1.0, 1.0)
 
     def _find_bone(*names: str) -> Any:
         for n in names:
@@ -391,36 +555,133 @@ def _align_torso_widget(rig: Any, pb: Any) -> None:
     pb.custom_shape_translation = (anchor.bone.matrix_local.inverted() @ target) - center
 
 
+def retire_duplicate_eyetrack_for_on_face_rig(rig: Any) -> int:
+    """Hide duplicate Genshin/legacy eye trackers when a WuWa on-face rig provides EyeTracker/Eye.L/Eye.R.
+
+    If bone-driven eye constraints target ``eyetrack`` / ``eyetrack_L`` / ``eyetrack_R``,
+    bridges gaze location and uniform X-scale from the on-face controls onto the hidden
+    followers so eye bones continue tracking without rest-pose drift or blink squishing.
+    """
+    pose_bones = getattr(getattr(rig, "pose", None), "bones", None)
+    if pose_bones is None or not _is_wuwa_on_face_rig(rig):
+        return 0
+
+    duplicate_names = ("eyetrack", "eyetrack_L", "eyetrack_R", "Eye-Track-Master")
+    present_dupes = [name for name in duplicate_names if name in pose_bones]
+    if not present_dupes:
+        return 0
+
+    legacy_targets = {"eyetrack", "eyetrack_L", "eyetrack_R"}
+    has_eye_bone_driver = any(
+        getattr(con, "subtarget", "") in legacy_targets
+        for pb in pose_bones
+        for con in getattr(pb, "constraints", ())
+    )
+
+    updated = 0
+    if has_eye_bone_driver:
+        for follower_name, gaze_driver in (
+            ("eyetrack", "EyeTracker"),
+            ("eyetrack_L", "Eye.L"),
+            ("eyetrack_R", "Eye.R"),
+        ):
+            follower_pb = pose_bones.get(follower_name)
+            if follower_pb is None or gaze_driver not in pose_bones:
+                continue
+            for con in list(follower_pb.constraints):
+                if getattr(con, "name", "").startswith("SW_OnFace_"):
+                    follower_pb.constraints.remove(con)
+
+            gaze_con = follower_pb.constraints.new("TRANSFORM")
+            gaze_con.name = "SW_OnFace_Gaze"
+            gaze_con.target = rig
+            gaze_con.subtarget = gaze_driver
+            gaze_con.owner_space = "LOCAL"
+            gaze_con.target_space = "LOCAL"
+            gaze_con.map_from = "LOCATION"
+            gaze_con.map_to = "LOCATION"
+            gaze_con.use_motion_extrapolate = True
+            gaze_con.mix_mode = "ADD"
+            gaze_con.from_min_x = -0.1
+            gaze_con.from_max_x = 0.1
+            gaze_con.to_min_x = -0.35
+            gaze_con.to_max_x = 0.35
+            gaze_con.from_min_y = -0.1
+            gaze_con.from_max_y = 0.1
+            gaze_con.to_min_y = -0.35
+            gaze_con.to_max_y = 0.35
+            gaze_con.map_to_x_from = "X"
+            gaze_con.map_to_y_from = "Y"
+            gaze_con.map_to_z_from = "Z"
+
+            scale_driver = "EyeScale" if follower_name == "eyetrack" else gaze_driver
+            if scale_driver in pose_bones:
+                scale_con = follower_pb.constraints.new("TRANSFORM")
+                scale_con.name = "SW_OnFace_Scale"
+                scale_con.target = rig
+                scale_con.subtarget = scale_driver
+                scale_con.owner_space = "LOCAL"
+                scale_con.target_space = "LOCAL"
+                scale_con.map_from = "SCALE"
+                scale_con.map_to = "SCALE"
+                scale_con.mix_mode_scale = "MULTIPLY"
+                scale_con.use_motion_extrapolate = True
+                scale_con.from_min_x = 0.5
+                scale_con.from_max_x = 1.5
+                scale_con.to_min_x = 0.5
+                scale_con.to_max_x = 1.5
+                scale_con.to_min_y = 0.5
+                scale_con.to_max_y = 1.5
+                scale_con.to_min_z = 0.5
+                scale_con.to_max_z = 1.5
+                scale_con.map_to_x_from = "X"
+                scale_con.map_to_y_from = "X"
+                scale_con.map_to_z_from = "X"
+            updated += 1
+
+    for bname in present_dupes:
+        pb = pose_bones[bname]
+        _assign_bone_to_single_collection(rig, bname, "Other", default_visible=False)
+        pb.custom_shape = None
+        pb.bone.hide = True
+        pb.bone.hide_select = True
+        updated += 1
+
+    return updated
+
+
 def apply_rootshapes_colors(rig: Any) -> int:
     """Apply canonical RootShapes (By Llama) bone colors without touching face rigs or secondary bones."""
     pose_bones = getattr(getattr(rig, "pose", None), "bones", None)
     if pose_bones is None:
         return 0
 
+    is_wuwa_face = _is_wuwa_on_face_rig(rig)
     updated = 0
     for pb in pose_bones:
-        color = resolve_rootshapes_bone_color(pb.name)
-        if color is None or not hasattr(pb, "color"):
+        if is_wuwa_face and pb.name in ("eyetrack", "eyetrack_L", "eyetrack_R"):
             continue
-        try:
-            pb.color.palette = "CUSTOM"
-            pb.color.custom.normal = color
-            pb.color.custom.select = ROOTSHAPES_SELECT_COLOR
-            pb.color.custom.active = ROOTSHAPES_ACTIVE_COLOR
+        color = resolve_rootshapes_bone_color(pb.name)
+        if color is None and not is_wuwa_face and pb.name in ("Eye.L", "Eye.R"):
+            color = COLOR_EYE_TRACK
+        if color is None:
+            continue
+        if _set_custom_rgb(pb, color):
             updated += 1
-        except Exception:
-            pass
     return updated
 
 
 def apply_rootshapes_pack(rig: Any, blend_path: Optional[str] = None) -> int:
-    """Ensure canonical RootShapes (By Llama) shapes and colors on any humanoid Rigify rig."""
+    """Ensure canonical RootShapes (By Llama) shapes, orientations, positions, collections, and colors."""
     import bpy
-    from mathutils import Matrix
+    from mathutils import Matrix, Vector
 
     pose_bones = getattr(getattr(rig, "pose", None), "bones", None)
     if pose_bones is None:
         return 0
+
+    is_wuwa_face = _is_wuwa_on_face_rig(rig)
+    eye_triplet = None if is_wuwa_face else _find_eye_tracker_triplet(pose_bones)
 
     path = str(blend_path or ROOT_SHAPE_BLEND)
     needed: list[str] = []
@@ -445,33 +706,60 @@ def apply_rootshapes_pack(rig: Any, blend_path: Optional[str] = None) -> int:
     need_hips = _need("hips", "hips", 32, ("hips",))
     need_chest = _need("chest", "chest", 32, ("chest",))
     need_neck = _need("neck", "neck", 32, ("neck",))
-    need_head = _need("head", "neck", 32, ("neck", "head-pgr"))
+    need_head = _need("head", "neck", 32, ("neck",))
     need_hc = _need("head-controller", "head-control-shape", 84, ("head-control-shape",))
     need_plate_settings = _need("plate-settings", "setting-circle", 64, ("setting-circle",))
     need_settings: dict[str, bool] = {
         bn: _need(bn, "setting-circle", 64, ("setting-circle",))
         for bn in ("thigh_parent.L", "thigh_parent.R", "upper_arm_parent.L", "upper_arm_parent.R")
     }
+    need_eye_master = False
+    need_eye_l = False
+    need_eye_r = False
+    if eye_triplet is not None:
+        m_name, l_name, r_name = eye_triplet
+        need_eye_master = _need(m_name, "eye controller", 32, ("eye controller",))
+        need_eye_l = _need(l_name, "eye circle", 48, ("eye circle",))
+        need_eye_r = _need(r_name, "eye circle", 48, ("eye circle",))
 
     shapes = _ensure_rootshape_widgets(rig, path, needed) if needed else {}
     updated = 0
 
-    # Root trio
+    # Shared world-space target bases matching Genshin Impact
+    target_front = Matrix(((1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, -1.0, 0.0))).transposed()
+    thigh_l_basis = Matrix(((0.0, -1.0, 0.0), (0.0, 0.0, 1.0), (-1.0, 0.0, 0.0))).transposed()
+    thigh_r_basis = Matrix(((0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))).transposed()
+    arm_y = Vector((0.0, -1.0, 0.0))
+    arm_l_n = Vector((0.78, 0.0, 0.625)).normalized()
+    arm_r_n = Vector((-0.78, 0.0, 0.625)).normalized()
+    arm_l_basis = Matrix((arm_y.cross(arm_l_n).normalized(), arm_y, arm_l_n)).transposed()
+    arm_r_basis = Matrix((arm_y.cross(arm_r_n).normalized(), arm_y, arm_r_n)).transposed()
+    limb_bases = {
+        "thigh_parent.L": thigh_l_basis,
+        "thigh_parent.R": thigh_r_basis,
+        "upper_arm_parent.L": arm_l_basis,
+        "upper_arm_parent.R": arm_r_basis,
+    }
+
+    # 1. Root trio (always enforce canonical scale=1, bone_size=False)
     for do_set, bname, sname in (
         (need_root, "root", "root plate"),
         (need_root1, "root.001", "root plate.001"),
         (need_root2, "root.002", "root plate.002"),
     ):
+        pb = pose_bones.get(bname)
+        if pb is None:
+            continue
         if do_set and sname in shapes:
-            pb = pose_bones[bname]
             pb.custom_shape = shapes[sname]
+        if pb.custom_shape is not None and _has_shape(pb, ROOTSHAPE_EXPECTED_VERTS[sname], (sname,)):
             pb.use_custom_shape_bone_size = False
             pb.custom_shape_scale_xyz = (1.0, 1.0, 1.0)
             pb.custom_shape_translation = (0.0, 0.0, 0.0)
             pb.custom_shape_rotation_euler = (0.0, 0.0, 0.0)
             updated += 1
 
-    # Feet
+    # 2. Feet
     meshes = []
     if need_foot_l or need_foot_r:
         meshes = [
@@ -495,15 +783,21 @@ def apply_rootshapes_pack(rig: Any, blend_path: Optional[str] = None) -> int:
                 pb.custom_shape_scale_xyz = (-abs(sx), sy, sz)
                 updated += 1
 
-    # Hands
+    # 3. Hands
     for do_set, side in ((need_hand_l, "L"), (need_hand_r, "R")):
+        pb = pose_bones.get(f"hand_ik.{side}")
+        if pb is None:
+            continue
         if do_set and "hand" in shapes:
-            pb = pose_bones[f"hand_ik.{side}"]
             pb.custom_shape = shapes["hand"]
             _align_hand_widget(rig, pb, side)
             updated += 1
+        elif _has_shape(pb, 5, ("hand",)):
+            pb.use_custom_shape_bone_size = False
+            pb.custom_shape_scale_xyz = (1.0, 1.0, 1.0)
+            updated += 1
 
-    # Torso
+    # 4. Torso
     if need_torso and "pelvis2" in shapes:
         pb = pose_bones["torso"]
         pb.custom_shape = shapes["pelvis2"]
@@ -513,83 +807,214 @@ def apply_rootshapes_pack(rig: Any, blend_path: Optional[str] = None) -> int:
         _align_torso_widget(rig, pb)
         updated += 1
 
-    # Hips
-    if need_hips and "hips" in shapes:
-        pb = pose_bones["hips"]
-        pb.custom_shape = shapes["hips"]
-        pb.use_custom_shape_bone_size = False
-        pb.custom_shape_scale_xyz = (1.0, 1.0, 1.0)
-        pb.custom_shape_translation = (0.0, -0.04, 0.044)
-        pb.custom_shape_rotation_euler = (1.309, 0.0, 0.0)
-        updated += 1
+    # 5. Hips
+    hips_pb = pose_bones.get("hips")
+    if hips_pb is not None:
+        was_bs = bool(hips_pb.use_custom_shape_bone_size)
+        if need_hips and "hips" in shapes:
+            hips_pb.custom_shape = shapes["hips"]
+        if _has_shape(hips_pb, 32, ("hips",)):
+            hips_pb.use_custom_shape_bone_size = False
+            hips_pb.custom_shape_scale_xyz = (1.0, 1.0, 1.0)
+            if need_hips or was_bs or abs(hips_pb.custom_shape_rotation_euler.x - 1.309) > 0.25:
+                hips_pb.custom_shape_translation = (0.0, -0.04, 0.044)
+                hips_pb.custom_shape_rotation_euler = (1.309, 0.0, 0.0)
+            updated += 1
 
-    # Chest
-    if need_chest and "chest" in shapes:
-        pb = pose_bones["chest"]
-        pb.custom_shape = shapes["chest"]
-        pb.use_custom_shape_bone_size = False
-        pb.custom_shape_scale_xyz = (0.6, 0.6, 0.6)
-        pb.custom_shape_translation = (0.0, 0.18, 0.0)
-        pb.custom_shape_rotation_euler = (1.5708, 0.0, 0.0)
-        updated += 1
+    # 6. Chest
+    chest_pb = pose_bones.get("chest")
+    if chest_pb is not None:
+        was_bs = bool(chest_pb.use_custom_shape_bone_size)
+        if need_chest and "chest" in shapes:
+            chest_pb.custom_shape = shapes["chest"]
+        if _has_shape(chest_pb, 32, ("chest",)):
+            chest_pb.use_custom_shape_bone_size = False
+            chest_pb.custom_shape_scale_xyz = (0.6, 0.6, 0.6)
+            if need_chest or was_bs or abs(chest_pb.custom_shape_rotation_euler.x - 1.5708) > 0.25:
+                chest_pb.custom_shape_translation = (0.0, 0.18, 0.0)
+                chest_pb.custom_shape_rotation_euler = (1.5708, 0.0, 0.0)
+            _clean_bone_collections(rig, "chest", remove_names=("Other",))
+            updated += 1
 
-    # Neck
-    if need_neck and "neck" in shapes:
-        pb = pose_bones["neck"]
-        pb.custom_shape = shapes["neck"]
-        pb.use_custom_shape_bone_size = False
-        pb.custom_shape_scale_xyz = (1.0, 1.0, 1.0)
-        pb.custom_shape_translation = (0.0, 0.035, 0.007)
-        pb.custom_shape_rotation_euler = (1.5708, 0.0, 0.0)
-        updated += 1
+    # 7. Neck (handles arbitrary bone roll such as WuWa's 90°-rolled neck)
+    neck_pb = pose_bones.get("neck")
+    if neck_pb is not None:
+        was_bs = bool(neck_pb.use_custom_shape_bone_size)
+        if need_neck and "neck" in shapes:
+            neck_pb.custom_shape = shapes["neck"]
+        if _has_shape(neck_pb, 32, ("neck",)):
+            neck_pb.use_custom_shape_bone_size = False
+            neck_pb.custom_shape_scale_xyz = (1.0, 1.0, 1.0)
+            if need_neck or was_bs or abs(neck_pb.custom_shape_rotation_euler.x - 1.5708) > 0.25:
+                neck_pb.custom_shape_rotation_euler = (1.5708, 0.0, 0.0)
+                local_fwd = _anchor_rot_inv(neck_pb) @ Vector((0.0, -0.007, 0.0))
+                neck_pb.custom_shape_translation = Vector((0.0, 0.035, 0.0)) + local_fwd
+            updated += 1
 
-    # Head (preserves WuWa's 32-vert WGT-WuWa-Head-PGR ring!)
-    if need_head and "neck" in shapes:
-        pb = pose_bones["head"]
-        pb.custom_shape = shapes["neck"]
-        pb.use_custom_shape_bone_size = False
-        pb.custom_shape_scale_xyz = (1.65, 1.65, 1.65)
-        pb.custom_shape_translation = (0.0, 0.255, 0.0)
-        pb.custom_shape_rotation_euler = (1.5708, 0.0, 0.0)
-        updated += 1
+    # 8. Head (canonical Genshin neck ring at scale 1.65, flat horizontal world orientation)
+    head_pb = pose_bones.get("head")
+    if head_pb is not None:
+        if need_head and "neck" in shapes:
+            head_pb.custom_shape = shapes["neck"]
+        if _has_shape(head_pb, 32, ("neck",)):
+            head_pb.use_custom_shape_bone_size = False
+            head_pb.custom_shape_scale_xyz = (1.65, 1.65, 1.65)
+            head_horiz_basis = Matrix(((1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, -1.0))).transposed()
+            _set_world_basis(head_pb, head_horiz_basis)
+            head_pb.custom_shape_translation = _anchor_rot_inv(head_pb) @ Vector((0.0, 0.0, 0.255))
+            updated += 1
 
-    # Head controller
-    if need_hc and "head-control-shape" in shapes:
-        pb = pose_bones["head-controller"]
-        pb.custom_shape = shapes["head-control-shape"]
-        pb.use_custom_shape_bone_size = False
-        pb.custom_shape_scale_xyz = (0.02, 0.02, 0.02)
-        pb.custom_shape_translation = (0.0, 0.0, 0.0)
-        pb.custom_shape_rotation_euler = (0.0, 0.0, 0.0)
-        updated += 1
+    # 9. Settings gears (plate-settings upright facing -Y at 0.8; limb gears lateral at 0.5)
+    sc_obj = shapes.get("setting-circle") or bpy.data.objects.get("setting-circle")
+    plate_pb = pose_bones.get("plate-settings")
+    if plate_pb is not None:
+        if need_plate_settings and sc_obj is not None:
+            plate_pb.custom_shape = sc_obj
+        if _has_shape(plate_pb, 64, ("setting-circle",)):
+            plate_pb.use_custom_shape_bone_size = False
+            plate_pb.custom_shape_scale_xyz = (0.8, 0.8, 0.8)
+            _set_world_basis(plate_pb, target_front)
+            if abs(plate_pb.custom_shape_translation.y + 0.1) < 0.02:
+                plate_pb.custom_shape_translation = (0.0, -0.1, 0.0)
+            else:
+                plate_pb.custom_shape_translation = (0.0, 0.0, 0.0)
+            _clean_bone_collections(rig, "plate-settings", remove_names=("Face",))
+            updated += 1
 
-    # Settings circles
-    sc_obj = shapes.get("setting-circle")
-    if sc_obj is not None:
-        if need_plate_settings:
-            pb = pose_bones["plate-settings"]
+    for bn, do_set in need_settings.items():
+        pb = pose_bones.get(bn)
+        if pb is None:
+            continue
+        if do_set and sc_obj is not None:
             pb.custom_shape = sc_obj
+        if _has_shape(pb, 64, ("setting-circle",)):
             pb.use_custom_shape_bone_size = False
             pb.custom_shape_scale_xyz = (0.5, 0.5, 0.5)
             pb.custom_shape_translation = (0.0, 0.0, 0.0)
-            pb.custom_shape_rotation_euler = (1.5708, 0.0, 0.0)
+            _set_world_basis(pb, limb_bases[bn])
             updated += 1
 
-        target_basis = Matrix(((1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, -1.0, 0.0))).transposed()
-        for bn, do_set in need_settings.items():
-            if not do_set:
-                continue
-            pb = pose_bones[bn]
-            pb.custom_shape = sc_obj
-            pb.use_custom_shape_bone_size = False
-            pb.custom_shape_scale_xyz = (0.5, 0.5, 0.5)
-            pb.custom_shape_translation = (0.0, 0.0, 0.0)
-            if pb.custom_shape_transform is None:
-                local_rot = pb.bone.matrix_local.to_3x3().normalized().inverted() @ target_basis
-                pb.custom_shape_rotation_euler = local_rot.to_euler("XYZ")
+    # 10. Eye tracker unification (all non-WuWa games with eye-tracker controls)
+    eye_master_pb = None
+    if eye_triplet is not None:
+        m_name, l_name, r_name = eye_triplet
+        eye_master_pb = pose_bones.get(m_name)
+        eye_l_pb = pose_bones.get(l_name)
+        eye_r_pb = pose_bones.get(r_name)
+        ec_obj = shapes.get("eye controller") or bpy.data.objects.get("eye controller")
+        eo_obj = shapes.get("eye circle") or bpy.data.objects.get("eye circle")
+
+        if m_name == "eyetrack" and not (need_eye_master or need_eye_l or need_eye_r):
+            # Preserve exact Genshin/Milastra goggle scales; just enforce upright front & Red color
+            for epb in (eye_master_pb, eye_l_pb, eye_r_pb):
+                if epb is not None and epb.custom_shape is not None:
+                    _set_world_basis(epb, target_front)
+                    _set_custom_rgb(epb, COLOR_EYE_TRACK)
+                    updated += 1
+        elif eye_master_pb is not None:
+            if eye_l_pb is not None and eye_r_pb is not None:
+                sep = abs(eye_l_pb.bone.head_local.x - eye_r_pb.bone.head_local.x) * 0.5
+            else:
+                sep = 0.028
+            circle_r = min(0.020, max(0.014, sep * 0.72))
+            half_w = max(0.065, sep + circle_r + 0.014)
+            scale_y = half_w * (0.050 / 0.065)
+
+            if need_eye_master and ec_obj is not None:
+                eye_master_pb.custom_shape = ec_obj
+            if _has_shape(eye_master_pb, 32, ("eye controller",)):
+                eye_master_pb.use_custom_shape_bone_size = False
+                eye_master_pb.custom_shape_scale_xyz = (half_w, scale_y, 1.0)
+                eye_master_pb.custom_shape_translation = (0.0, 0.0, 0.0)
+                _set_world_basis(eye_master_pb, target_front)
+                _set_custom_rgb(eye_master_pb, COLOR_EYE_TRACK)
+                updated += 1
+
+            for do_set, epb in ((need_eye_l, eye_l_pb), (need_eye_r, eye_r_pb)):
+                if epb is None:
+                    continue
+                if do_set and eo_obj is not None:
+                    epb.custom_shape = eo_obj
+                if _has_shape(epb, 48, ("eye circle",)):
+                    epb.use_custom_shape_bone_size = False
+                    epb.custom_shape_scale_xyz = (circle_r, circle_r, circle_r)
+                    epb.custom_shape_translation = (0.0, 0.0, 0.0)
+                    _set_world_basis(epb, target_front)
+                    _set_custom_rgb(epb, COLOR_EYE_TRACK)
+                    updated += 1
+
+        # All eye tracker controls belong exclusively to the canonical 'Face' collection
+        for ename in (m_name, l_name, r_name):
+            if _assign_bone_to_single_collection(rig, ename, "Face"):
+                updated += 1
+
+    # 11. Head controller (run AFTER eye tracker so bounds match final unified goggle)
+    hc_pb = pose_bones.get("head-controller")
+    if hc_pb is not None:
+        if need_hc and "head-control-shape" in shapes:
+            hc_pb.custom_shape = shapes["head-control-shape"]
+        if _has_shape(hc_pb, 84, ("head-control-shape",)):
+            preserve_gi_hc = False
+            if eye_triplet is not None and eye_triplet[0] == "eyetrack" and eye_master_pb is not None:
+                hc_bounds = _widget_armature_bounds(hc_pb)
+                eye_bounds = _widget_armature_bounds(eye_master_pb)
+                if hc_bounds and eye_bounds:
+                    _, _, hc_ctr, hc_span_v = hc_bounds
+                    _, _, eye_ctr, _ = eye_bounds
+                    if (
+                        0.025 <= hc_span_v.x <= 0.038
+                        and hc_ctr.z < eye_ctr.z
+                        and abs(hc_ctr.y - eye_ctr.y) < 0.01
+                    ):
+                        preserve_gi_hc = True
+
+            _set_world_basis(hc_pb, target_front)
+            if not preserve_gi_hc:
+                head_b = rig.data.bones.get("head")
+                head_z = head_b.head_local.z if head_b is not None else 1.40
+                height_factor = min(1.30, max(0.85, head_z / 1.40))
+                hc_scale = 0.017 * height_factor
+                hc_span = 2.0 * hc_scale
+                hc_pb.use_custom_shape_bone_size = False
+                hc_pb.custom_shape_scale_xyz = (hc_scale, hc_scale, hc_scale)
+
+                verts = hc_pb.custom_shape.data.vertices
+                mesh_c = Vector(tuple(
+                    (min(v.co[i] for v in verts) + max(v.co[i] for v in verts)) * 0.5
+                    for i in range(3)
+                )) if verts else Vector((0.0, 1.8089, 0.0))
+                rot_mat = hc_pb.custom_shape_rotation_euler.to_matrix()
+                anchor = hc_pb.custom_shape_transform or hc_pb
+
+                if eye_master_pb is not None and not is_wuwa_face:
+                    eye_bounds = _widget_armature_bounds(eye_master_pb)
+                    if eye_bounds is not None:
+                        _, _, eye_ctr, eye_span = eye_bounds
+                        eye_h = eye_span.z
+                        target_z = eye_ctr.z - (eye_h * 0.5 + hc_span * 0.5 - 0.008)
+                        target_arm = Vector((eye_ctr.x, eye_ctr.y, target_z))
+                    else:
+                        target_arm = Vector((0.0, anchor.bone.head_local.y, head_z + 0.03 * height_factor))
+                elif is_wuwa_face and "EyeTracker" in pose_bones:
+                    eye_ctr_z = pose_bones["EyeTracker"].bone.head_local.z
+                    target_arm = Vector((0.0, anchor.bone.head_local.y, eye_ctr_z - 0.038))
+                else:
+                    target_arm = Vector((0.0, anchor.bone.head_local.y, head_z + 0.03 * height_factor))
+
+                hc_pb.custom_shape_translation = (anchor.bone.matrix_local.inverted() @ target_arm) - (
+                    rot_mat @ (mesh_c * hc_scale)
+                )
+            _clean_bone_collections(rig, "head-controller", remove_names=("Torso (IK)",))
             updated += 1
 
-    # Canonical colors (never touches face rigs or secondary bones)
+    # 11b. Retire duplicate Genshin/legacy eye trackers when WuWa on-face rig is present
+    if is_wuwa_face:
+        updated += retire_duplicate_eyetrack_for_on_face_rig(rig)
+
+    # 11c. Ensure every MCH-* / Eye-Track-Follow bone lives strictly in hidden 'Other'/'Others'
+    updated += _organize_mch_bones_to_other(rig)
+
+    # 12. Canonical colors (never touches WuWa/ZZZ face rigs or secondary bones)
     updated += apply_rootshapes_colors(rig)
     return updated
 

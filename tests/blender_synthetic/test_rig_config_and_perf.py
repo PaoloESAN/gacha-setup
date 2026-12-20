@@ -35,6 +35,8 @@ for bname in (
     "thigh_ik_target.L", "thigh_ik_target.R",
     "VIS-thigh_ik_target.L", "VIS-thigh_ik_target.R",
     "upper_arm_fk.L", "forearm_tweak.L", "f_index.01_master.L",
+    "Eye-Track-Master", "Eye-Scale-Control.L", "Eye-Scale-Control.R",
+    "MCH-Isaac-IrisScale.L",
 ):
     eb = arm_data.edit_bones.new(bname)
     eb.head = (0.0, 0.0, 0.5 if bname == "foot_ik.L" or bname == "foot_ik.R" else 0.0)
@@ -59,9 +61,21 @@ arm.pose.bones["torso"]["head_follow"] = 1.0
 arm.pose.bones["torso"]["neck_follow"] = 1.0
 arm.pose.bones["plate-settings"]["Toggle Shoulder Constraints"] = 1.0
 
-for cname in ("Face", "Torso (IK)", "Arm.L (IK)", "Arm.L (FK)", "Hair", "Clothes", "Root", "Lighting"):
+# Attach fake 32-vert Rigify default WGT-* shapes to hips/chest/neck to ensure they are replaced!
+for bname in ("hips", "chest", "neck"):
+    wgt_mesh = bpy.data.meshes.new(f"WGT-SynthRig_{bname}_data")
+    wgt_mesh.from_pydata([(i * 0.01, 0.0, 0.0) for i in range(32)], [], [])
+    wgt_obj = bpy.data.objects.new(f"WGT-SynthRig_{bname}", wgt_mesh)
+    bpy.context.scene.collection.objects.link(wgt_obj)
+    arm.pose.bones[bname].custom_shape = wgt_obj
+    arm.pose.bones[bname].use_custom_shape_bone_size = True
+
+for cname in ("Face", "Face (Primary)", "Torso (IK)", "Arm.L (IK)", "Arm.L (FK)", "Hair", "Clothes", "Root", "Lighting"):
     coll = arm_data.collections.new(cname)
     coll.is_visible = True
+
+for ename in ("Eye-Track-Master", "Eye-Scale-Control.L", "Eye-Scale-Control.R"):
+    arm_data.collections["Face (Primary)"].assign(arm_data.bones[ename])
 
 cfg = RigConfig(
     use_arm_ik_poles=True,
@@ -97,13 +111,26 @@ assert arm.pose.bones["hand_ik.L"].custom_shape and len(arm.pose.bones["hand_ik.
 assert arm.pose.bones["hand_ik.R"].custom_shape and len(arm.pose.bones["hand_ik.R"].custom_shape.data.vertices) == 5
 assert arm.pose.bones["torso"].custom_shape and len(arm.pose.bones["torso"].custom_shape.data.vertices) == 10
 assert arm.pose.bones["hips"].custom_shape and len(arm.pose.bones["hips"].custom_shape.data.vertices) == 32
+assert not arm.pose.bones["hips"].custom_shape.name.lower().startswith("wgt-")
 assert arm.pose.bones["chest"].custom_shape and len(arm.pose.bones["chest"].custom_shape.data.vertices) == 32
+assert not arm.pose.bones["chest"].custom_shape.name.lower().startswith("wgt-")
 assert arm.pose.bones["neck"].custom_shape and len(arm.pose.bones["neck"].custom_shape.data.vertices) == 32
+assert not arm.pose.bones["neck"].custom_shape.name.lower().startswith("wgt-")
 assert arm.pose.bones["head"].custom_shape and len(arm.pose.bones["head"].custom_shape.data.vertices) == 32
 assert arm.pose.bones["head-controller"].custom_shape and len(arm.pose.bones["head-controller"].custom_shape.data.vertices) == 84
 assert arm.pose.bones["plate-settings"].custom_shape and len(arm.pose.bones["plate-settings"].custom_shape.data.vertices) == 64
+from mathutils import Vector
+ps = arm.pose.bones["plate-settings"]
+ps_nrm = (ps.bone.matrix_local.to_3x3().normalized() @ ps.custom_shape_rotation_euler.to_matrix() @ Vector((0, 0, 1))).normalized()
+assert abs(ps_nrm.y) > 0.95, f"plate-settings should face camera -Y, got nrm={tuple(ps_nrm)}"
+assert all(abs(c - 0.8) < 1e-4 for c in ps.custom_shape_scale_xyz), f"plate-settings scale={tuple(ps.custom_shape_scale_xyz)}"
 assert arm.pose.bones["thigh_parent.L"].custom_shape and len(arm.pose.bones["thigh_parent.L"].custom_shape.data.vertices) == 64
 assert arm.pose.bones["upper_arm_parent.R"].custom_shape and len(arm.pose.bones["upper_arm_parent.R"].custom_shape.data.vertices) == 64
+for ename in ("Eye-Track-Master", "Eye-Scale-Control.L", "Eye-Scale-Control.R"):
+    assert [c.name for c in arm_data.bones[ename].collections] == ["Face"], f"{ename} colls={[c.name for c in arm_data.bones[ename].collections]}"
+assert [c.name for c in arm_data.bones["MCH-Isaac-IrisScale.L"].collections] == ["Other"], (
+    f"MCH-Isaac-IrisScale.L colls={[c.name for c in arm_data.bones['MCH-Isaac-IrisScale.L'].collections]}"
+)
 
 def _rgb_eq(pb, expected):
     assert pb.color.palette == "CUSTOM", f"{pb.name}: palette={pb.color.palette}"
@@ -168,6 +195,32 @@ with bpy.data.libraries.load(rootshape, link=False) as (df, dt):
     sample_colls = list(df.collections)[:2]
 loaded_colls = batch_load_rootshape_collections(rootshape, sample_colls)
 assert len(loaded_colls) == len(sample_colls) and len(loaded_colls) >= 1
+
+# 5. On-face rig retires duplicate eyetrack* bones to hidden 'Other'
+of_data = bpy.data.armatures.new("OnFaceRigData")
+of_arm = bpy.data.objects.new("OnFaceRig", of_data)
+bpy.context.scene.collection.objects.link(of_arm)
+bpy.context.view_layer.objects.active = of_arm
+bpy.ops.object.mode_set(mode="EDIT")
+for bn in ("EyeTracker", "Eye.L", "Eye.R", "EyeScale", "eyetrack", "eyetrack_L", "eyetrack_R"):
+    eb = of_data.edit_bones.new(bn)
+    eb.head = (0.0, 0.0, 1.4)
+    eb.tail = (0.0, 0.0, 1.5)
+bpy.ops.object.mode_set(mode="OBJECT")
+of_arm["ww_face_rig_version"] = "WuWaRigify V3 on-face"
+face_c = of_data.collections.new("Face")
+face_c.is_visible = True
+other_c = of_data.collections.new("Other")
+other_c.is_visible = False
+for bn in ("EyeTracker", "Eye.L", "Eye.R", "EyeScale", "eyetrack", "eyetrack_L", "eyetrack_R"):
+    face_c.assign(of_data.bones[bn])
+apply_rig_config_to_armature(of_arm, RigConfig(default_visible_collections=("Face",)), game_id="HONKAI_IMPACT_3RD")
+for bn in ("eyetrack", "eyetrack_L", "eyetrack_R"):
+    assert [c.name for c in of_data.bones[bn].collections] == ["Other"], f"{bn} should move to Other"
+    assert of_data.bones[bn].hide is True
+    assert of_arm.pose.bones[bn].custom_shape is None
+for bn in ("EyeTracker", "Eye.L", "Eye.R"):
+    assert [c.name for c in of_data.bones[bn].collections] == ["Face"], f"{bn} must stay in Face"
 
 with open(RESULT_JSON_PATH, "w", encoding="utf-8") as fh:
     json.dump({"status": "PASS", "loaded_collections": [c.name for c in loaded_colls]}, fh)

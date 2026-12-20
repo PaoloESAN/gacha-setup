@@ -438,14 +438,30 @@ def rig_character(
         'Bip001 RFinger42': 'DEF-f_pinky.03.R',
     }
 
-    # Dynamic 1-based finger mapping (HI3 Sparkle uses Finger1..Finger5 where Finger5 is Thumb)
-    has_finger5 = any("finger5" in b.name.lower() for b in obj.data.bones)
-    if has_finger5:
+    # Dynamic thumb finger mapping:
+    # - Standard HI3: Finger0..02 = Thumb, Finger1..4 = Index..Pinky
+    # - HI3 Sparkle: Finger5..52 = Thumb (when Finger0 is absent)
+    # - HI3 Bronya HoTr: Finger6..62 = Thumb (when Finger0 is absent; tip is Finger0Nub)
+    bone_names_low = {b.name.lower() for b in obj.data.bones}
+    has_finger0 = any(
+        f"{pre.lower()}0" in bone_names_low
+        for s in ("l", "r")
+        for pre in (f"bip001 {s} finger", f"bip001{s}finger", f"bip001 {s}finger")
+    )
+    has_finger5 = any("finger5" in n for n in bone_names_low)
+    has_finger6 = any("finger6" in n for n in bone_names_low)
+    thumb_digit = None
+    if not has_finger0:
+        if has_finger5:
+            thumb_digit = "5"
+        elif has_finger6:
+            thumb_digit = "6"
+    if thumb_digit is not None:
         for side in ["L", "R"]:
             for pre in [f"Bip001 {side} Finger", f"Bip001{side}Finger", f"Bip001 {side}Finger"]:
-                abadidea[f"{pre}5"] = f"DEF-thumb.01.{side}"
-                abadidea[f"{pre}51"] = f"DEF-thumb.02.{side}"
-                abadidea[f"{pre}52"] = f"DEF-thumb.03.{side}"
+                abadidea[f"{pre}{thumb_digit}"] = f"DEF-thumb.01.{side}"
+                abadidea[f"{pre}{thumb_digit}1"] = f"DEF-thumb.02.{side}"
+                abadidea[f"{pre}{thumb_digit}2"] = f"DEF-thumb.03.{side}"
                 abadidea[f"{pre}1"] = f"DEF-f_index.01.{side}"
                 abadidea[f"{pre}11"] = f"DEF-f_index.02.{side}"
                 abadidea[f"{pre}12"] = f"DEF-f_index.03.{side}"

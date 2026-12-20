@@ -82,9 +82,10 @@ def test_game_isolated_pipeline_e2e(
     )
     assert result_blend.is_file(), "Expected character_result.blend to be saved."
 
-    # Read-only verification of RootShapes (By Llama) shapes and canonical colors
+    # Read-only world-space geometric verification of RootShapes (By Llama), orientations, colors & collections
     inspect_code = r"""
-import json, sys, bpy
+import re, sys, bpy
+from mathutils import Vector
 
 blend_path = sys.argv[-1]
 bpy.ops.wm.open_mainfile(filepath=blend_path)
@@ -96,10 +97,25 @@ def _rgb_close(pb, exp, tol=0.01):
     got = tuple(pb.color.custom.normal)
     assert all(abs(g - e) < tol for g, e in zip(got, exp)), f"{pb.name}: got={got}, exp={exp}"
 
+def _world_geom(pb):
+    cs = pb.custom_shape
+    anchor = pb.custom_shape_transform or pb
+    bmat = rig.matrix_world @ anchor.bone.matrix_local
+    sz = anchor.bone.length if pb.use_custom_shape_bone_size else 1.0
+    rot = pb.custom_shape_rotation_euler.to_matrix()
+    sc = pb.custom_shape_scale_xyz
+    tr = pb.custom_shape_translation
+    pts = [bmat @ (tr + rot @ Vector((v.co.x * sc.x * sz, v.co.y * sc.y * sz, v.co.z * sc.z * sz))) for v in cs.data.vertices]
+    low = Vector(tuple(min(p[i] for p in pts) for i in range(3)))
+    high = Vector(tuple(max(p[i] for p in pts) for i in range(3)))
+    nrm = (bmat.to_3x3().normalized() @ rot @ Vector((0, 0, 1))).normalized()
+    return low, high, (low + high) * 0.5, high - low, nrm
+
 GREEN = (0.0, 1.0, 0.169)
 YELLOW = (1.0, 0.867, 0.0)
 MAGENTA = (1.0, 0.0, 1.0)
 CYAN = (0.0, 0.839, 1.0)
+RED = (1.0, 0.0, 0.0)
 
 checks = [
     ("root", 64, ("root plate",), GREEN),
@@ -107,13 +123,13 @@ checks = [
     ("root.002", 96, ("root plate.002",), GREEN),
     ("foot_ik.L", 5, ("foot1",), MAGENTA),
     ("foot_ik.R", 5, ("foot1",), CYAN),
-    ("hand_ik.L", 5, ("hand", "wrist"), MAGENTA),
-    ("hand_ik.R", 5, ("hand", "wrist"), CYAN),
+    ("hand_ik.L", 5, ("hand",), MAGENTA),
+    ("hand_ik.R", 5, ("hand",), CYAN),
     ("torso", 10, ("pelvis",), YELLOW),
     ("hips", 32, ("hips",), YELLOW),
     ("chest", 32, ("chest",), YELLOW),
     ("neck", 32, ("neck",), YELLOW),
-    ("head", 32, ("neck", "head-pgr"), YELLOW),
+    ("head", 32, ("neck",), YELLOW),
     ("head-controller", 84, ("head-control-shape",), YELLOW),
     ("plate-settings", 64, ("setting-circle",), GREEN),
     ("thigh_parent.L", 64, ("setting-circle",), MAGENTA),
@@ -129,14 +145,105 @@ for bname, exp_verts, tokens, exp_rgb in checks:
         continue
     cs = pb.custom_shape
     assert cs is not None and cs.type == "MESH", f"{bname}: missing custom_shape"
+    low = cs.name.lower()
+    base = re.sub(r"\.\d+$", "", low)
+    assert not base.startswith("wgt-"), f"{bname}: still using WGT-* shape {cs.name}"
     nv = len(cs.data.vertices)
     assert nv == exp_verts, f"{bname}: shape={cs.name} verts={nv}, expected={exp_verts}"
-    low = cs.name.lower()
     assert any(t in low for t in tokens), f"{bname}: shape={cs.name} not in {tokens}"
     _rgb_close(pb, exp_rgb)
     if bname == "foot_ik.R":
         assert pb.custom_shape_scale_xyz[0] < 0, f"foot_ik.R scale.x should be negative, got {pb.custom_shape_scale_xyz[0]}"
+    if bname in ("hand_ik.L", "hand_ik.R"):
+        assert not pb.use_custom_shape_bone_size, f"{bname}: use_custom_shape_bone_size must be False"
+        assert all(abs(c - 1.0) < 1e-3 for c in pb.custom_shape_scale_xyz), f"{bname}: scale={tuple(pb.custom_shape_scale_xyz)}, expected=(1,1,1)"
     checked += 1
+
+# World-space geometry checks
+for rname, exp_span in (("root", 2.586), ("root.001", 1.534), ("root.002", 1.142)):
+    pb = rig.pose.bones.get(rname)
+    if pb is not None:
+        _, _, _, sp, _ = _world_geom(pb)
+        assert abs(sp.x - exp_span) < 0.02, f"{rname}: span.x={sp.x:.3f}, exp={exp_span}"
+
+if "plate-settings" in rig.pose.bones:
+    pb = rig.pose.bones["plate-settings"]
+    _, _, _, sp, nrm = _world_geom(pb)
+    assert abs(nrm.y) > 0.95, f"plate-settings must be upright facing -Y, got nrm={tuple(round(c,3) for c in nrm)}"
+    assert 0.145 <= sp.x <= 0.165 and 0.145 <= sp.z <= 0.165 and sp.y < 0.01, f"plate-settings span={tuple(round(c,3) for c in sp)}"
+    colls = [c.name for c in pb.bone.collections]
+    assert colls == ["Root"], f"plate-settings collections={colls}, expected=['Root']"
+
+for bn, exp_x in (("hips", (0.38, 0.42)), ("chest", (0.28, 0.32)), ("neck", (0.12, 0.16))):
+    pb = rig.pose.bones.get(bn)
+    if pb is not None:
+        _, _, _, sp, nrm = _world_geom(pb)
+        assert abs(nrm.z) > 0.85, f"{bn}: expected horizontal nrm.z > 0.85, got {tuple(round(c,3) for c in nrm)}"
+        assert exp_x[0] <= sp.x <= exp_x[1], f"{bn}: span.x={sp.x:.3f} outside {exp_x}"
+if "head" in rig.pose.bones:
+    pb = rig.pose.bones["head"]
+    _, _, _, sp, nrm = _world_geom(pb)
+    assert abs(nrm.z) > 0.98, f"head: expected flat horizontal nrm.z > 0.98, got {tuple(round(c,3) for c in nrm)}"
+    assert 0.22 <= sp.x <= 0.24, f"head: span.x={sp.x:.3f}, expected ~0.231"
+
+if "chest" in rig.pose.bones:
+    colls = [c.name for c in rig.pose.bones["chest"].bone.collections]
+    assert colls == ["Torso (IK)"], f"chest collections={colls}, expected=['Torso (IK)']"
+
+for bn in ("thigh_parent.L", "thigh_parent.R"):
+    pb = rig.pose.bones.get(bn)
+    if pb is not None:
+        _, _, _, sp, nrm = _world_geom(pb)
+        assert abs(nrm.x) > 0.90, f"{bn}: expected lateral nrm.x > 0.90, got {tuple(round(c,3) for c in nrm)}"
+        assert 0.09 <= max(sp) <= 0.11, f"{bn}: span={tuple(round(c,3) for c in sp)}"
+
+for bn in ("upper_arm_parent.L", "upper_arm_parent.R"):
+    pb = rig.pose.bones.get(bn)
+    if pb is not None:
+        _, _, _, sp, nrm = _world_geom(pb)
+        assert abs(nrm.x) > 0.65 and abs(nrm.y) < 0.30, f"{bn}: expected tilted lateral nrm, got {tuple(round(c,3) for c in nrm)}"
+        assert 0.09 <= max(sp) <= 0.11, f"{bn}: span={tuple(round(c,3) for c in sp)}"
+
+# Eye tracker & head-controller parity
+is_wuwa_face = bool(rig.get("ww_face_rig_version")) or ("EyeTracker" in rig.pose.bones)
+eye_master = None
+if not is_wuwa_face:
+    for m_name, l_name, r_name in (
+        ("eyetrack", "eyetrack_L", "eyetrack_R"),
+        ("CTRL-Eye_Master", "CTRL-Eye.L", "CTRL-Eye.R"),
+        ("Eye-Track-Master", "Eye-Scale-Control.L", "Eye-Scale-Control.R"),
+        ("Eye-Track-Master", "Eye.L", "Eye.R"),
+        ("Eyes", "Eye.L", "Eye.R"),
+    ):
+        if m_name in rig.pose.bones:
+            eye_master = rig.pose.bones[m_name]
+            assert eye_master.custom_shape and len(eye_master.custom_shape.data.vertices) == 32 and "eye controller" in eye_master.custom_shape.name.lower(), f"{m_name}: bad shape {eye_master.custom_shape}"
+            _, _, _, _, em_nrm = _world_geom(eye_master)
+            assert abs(em_nrm.y) > 0.95, f"{m_name}: must face -Y, got {tuple(round(c,3) for c in em_nrm)}"
+            _rgb_close(eye_master, RED)
+            assert [c.name for c in eye_master.bone.collections] == ["Face"], f"{m_name}: collections={[c.name for c in eye_master.bone.collections]}, expected=['Face']"
+            assert rig.data.collections["Face"].is_visible, "Face collection must be visible"
+            for ename in (l_name, r_name):
+                epb = rig.pose.bones.get(ename)
+                if epb is not None:
+                    assert epb.custom_shape and len(epb.custom_shape.data.vertices) == 48 and "eye circle" in epb.custom_shape.name.lower(), f"{ename}: bad shape {epb.custom_shape}"
+                    _, _, _, _, e_nrm = _world_geom(epb)
+                    assert abs(e_nrm.y) > 0.95, f"{ename}: must face -Y, got {tuple(round(c,3) for c in e_nrm)}"
+                    _rgb_close(epb, RED)
+                    assert [c.name for c in epb.bone.collections] == ["Face"], f"{ename}: collections={[c.name for c in epb.bone.collections]}, expected=['Face']"
+            break
+
+if "head-controller" in rig.pose.bones:
+    hc = rig.pose.bones["head-controller"]
+    _, _, hc_ctr, hc_sp, hc_nrm = _world_geom(hc)
+    assert abs(hc_nrm.y) > 0.95, f"head-controller must face -Y, got {tuple(round(c,3) for c in hc_nrm)}"
+    assert 0.024 <= hc_sp.x <= 0.048 and 0.024 <= hc_sp.z <= 0.048, f"head-controller span={tuple(round(c,3) for c in hc_sp)}"
+    colls = [c.name for c in hc.bone.collections]
+    assert colls == ["Face"], f"head-controller collections={colls}, expected=['Face']"
+    if eye_master is not None:
+        _, _, eye_ctr, _, _ = _world_geom(eye_master)
+        assert hc_ctr.z < eye_ctr.z, f"head-controller ctr.z={hc_ctr.z:.3f} must be below eye tracker ctr.z={eye_ctr.z:.3f}"
+        assert abs(hc_ctr.y - eye_ctr.y) < 0.02, f"head-controller ctr.y={hc_ctr.y:.3f} misaligned with eye tracker ctr.y={eye_ctr.y:.3f}"
 
 for pole_name, exp_rgb in (
     ("thigh_ik_target.L", MAGENTA),
@@ -155,10 +262,42 @@ for pole_name, exp_rgb in (
         assert cs is not None and len(cs.data.vertices) == 2 and len(cs.data.edges) == 1, f"VIS-{pole_name}: bad line {cs}"
         _rgb_close(vis, exp_rgb)
 
-# WuWa head ring preservation check (radius 0.0875 when Eye.L/Eye.R exist)
-if "Eye.L" in rig.pose.bones and "Eye.R" in rig.pose.bones and "WGT-WuWa-Head-PGR" in (rig.pose.bones["head"].custom_shape.name if rig.pose.bones.get("head") and rig.pose.bones["head"].custom_shape else ""):
-    head = rig.pose.bones["head"]
-    assert abs(head.custom_shape_scale_xyz[0] - 1.25) < 1e-4, f"WuWa head scale changed: {head.custom_shape_scale_xyz}"
+# WuWa on-face rig preservation check & retired duplicate eyetrack check
+if is_wuwa_face:
+    if "EyeTracker" in rig.pose.bones:
+        et = rig.pose.bones["EyeTracker"]
+        assert et.custom_shape and len(et.custom_shape.data.vertices) == 68 and et.color.palette == "THEME01"
+        assert [c.name for c in et.bone.collections] == ["Face"], f"EyeTracker colls={[c.name for c in et.bone.collections]}"
+    for ename in ("Eye.L", "Eye.R"):
+        if ename in rig.pose.bones:
+            epb = rig.pose.bones[ename]
+            assert epb.custom_shape and len(epb.custom_shape.data.vertices) == 32 and epb.color.palette == "THEME09"
+            assert [c.name for c in epb.bone.collections] == ["Face"], f"{ename} colls={[c.name for c in epb.bone.collections]}"
+    for dupe_name in ("eyetrack", "eyetrack_L", "eyetrack_R", "Eye-Track-Master"):
+        if dupe_name in rig.pose.bones:
+            dpb = rig.pose.bones[dupe_name]
+            dcolls = [c.name for c in dpb.bone.collections]
+            assert dcolls in (["Other"], ["Others"]), f"{dupe_name}: duplicate eyetrack should be in Other/Others, got {dcolls}"
+            assert dpb.bone.hide is True, f"{dupe_name}: duplicate eyetrack must be hidden"
+            assert dpb.custom_shape is None, f"{dupe_name}: duplicate eyetrack must have custom_shape=None"
+
+# Unmapped floating thumb check across all 11 games
+head_z = rig.data.bones["head"].head_local.z if "head" in rig.data.bones else 1.4
+thumb_tol = 0.20 * max(1.0, head_z / 1.4)
+for side in ("L", "R"):
+    tb = rig.data.bones.get(f"thumb.01_master.{side}")
+    hb = rig.data.bones.get(f"hand_ik.{side}")
+    if tb is not None and hb is not None:
+        dist = (tb.head_local - hb.head_local).length
+        assert dist < thumb_tol, f"thumb.01_master.{side} is {dist:.3f}m away from hand_ik.{side} (limit {thumb_tol:.3f}m)"
+
+# Strict MCH-* / mch-* bone collection audit (must be strictly in hidden Other / Others)
+for b in rig.data.bones:
+    if b.name.startswith(("MCH-", "mch-")):
+        colls = [c.name for c in b.collections]
+        assert colls, f"{b.name}: MCH bone has NO bone collection (unassigned!)"
+        assert all(c in ("Other", "Others") for c in colls), f"{b.name}: MCH bone in wrong collections {colls}"
+        assert not any(c.is_visible for c in b.collections), f"{b.name}: MCH bone in visible collection {colls}"
 
 print(f"ROOTSHAPES_AUDIT_PASS rig={rig.name} checked={checked}")
 """

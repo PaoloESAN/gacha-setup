@@ -155,7 +155,69 @@ def test_resolve_rootshapes_bone_color_groups_and_exclusions():
     assert resolve_rootshapes_bone_color("eyetrack") == COLOR_EYE_TRACK
     assert resolve_rootshapes_bone_color("eyetrack_L") == COLOR_EYE_TRACK
     assert resolve_rootshapes_bone_color("eyetrack_R") == COLOR_EYE_TRACK
+    assert resolve_rootshapes_bone_color("CTRL-Eye_Master") == COLOR_EYE_TRACK
+    assert resolve_rootshapes_bone_color("CTRL-Eye.L") == COLOR_EYE_TRACK
+    assert resolve_rootshapes_bone_color("CTRL-Eye.R") == COLOR_EYE_TRACK
+    assert resolve_rootshapes_bone_color("Eye-Track-Master") == COLOR_EYE_TRACK
+    assert resolve_rootshapes_bone_color("Eye-Scale-Control.L") == COLOR_EYE_TRACK
+    assert resolve_rootshapes_bone_color("Eye-Scale-Control.R") == COLOR_EYE_TRACK
+    assert resolve_rootshapes_bone_color("Eyes") == COLOR_EYE_TRACK
 
     # Must NEVER touch WuWa/SP/Isaac/ZZZ face controls or secondary physics bones
-    for excluded in ("EyeTracker", "Eye.L", "Eye.R", "Eyes", "CTRL-SP_Mouth_Pad", "LABEL-Eye", "FacePanel-Root", "Hair_01", "Skirt_01"):
+    for excluded in ("EyeTracker", "Eye.L", "Eye.R", "CTRL-SP_Mouth_Pad", "LABEL-Eye", "FacePanel-Root", "Hair_01", "Skirt_01"):
         assert resolve_rootshapes_bone_color(excluded) is None, f"Should not color {excluded}"
+
+
+@pytest.mark.unit
+def test_apply_collection_visibility_face_aliases():
+    from types import SimpleNamespace
+    from setup_wizard.rigging.config import apply_collection_visibility
+
+    colls = [
+        SimpleNamespace(name="Face", is_visible=False),
+        SimpleNamespace(name="Face (Primary)", is_visible=False),
+        SimpleNamespace(name="Face (Secondary)", is_visible=False),
+        SimpleNamespace(name="Hair", is_visible=True),
+    ]
+    rig = SimpleNamespace(data=SimpleNamespace(collections=colls))
+    apply_collection_visibility(rig, ("Face",))
+    state = {c.name: c.is_visible for c in colls}
+    assert state["Face"] is True
+    assert state["Face (Primary)"] is True
+    assert state["Face (Secondary)"] is False
+    assert state["Hair"] is False
+
+    apply_collection_visibility(rig, ("Face", "Face (Detail)"))
+    state = {c.name: c.is_visible for c in colls}
+    assert state["Face (Primary)"] is True
+    assert state["Face (Secondary)"] is True
+
+
+@pytest.mark.unit
+def test_apply_rig_config_sets_plate_settings_follow_and_head_tracker():
+    from types import SimpleNamespace
+    from setup_wizard.rigging.config import apply_rig_config_to_armature
+
+    plate = {
+        "Toggle Shoulder Constraints": 1.0,
+        "Head Follow": 1.0,
+        "Neck Follow": 1.0,
+        "Use Head Controller": 0.0,
+    }
+    rig = SimpleNamespace(
+        type="ARMATURE",
+        data=SimpleNamespace(collections=[], get=lambda k, d=None: d),
+        pose=SimpleNamespace(bones={"plate-settings": plate}),
+    )
+    cfg = RigConfig(
+        enable_auto_shoulders=False,
+        head_follow_default=0.25,
+        neck_follow_default=0.5,
+        use_head_tracker=True,
+        default_visible_collections=(),
+    )
+    apply_rig_config_to_armature(rig, cfg, game_id="GENSHIN_IMPACT")
+    assert plate["Toggle Shoulder Constraints"] == 0.0
+    assert abs(plate["Head Follow"] - 0.25) < 1e-6
+    assert abs(plate["Neck Follow"] - 0.5) < 1e-6
+    assert plate["Use Head Controller"] == 1.0

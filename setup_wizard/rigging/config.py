@@ -67,6 +67,10 @@ def apply_collection_visibility(rig: Any, visible_collections: Sequence[str]) ->
         wanted.add("Torso (IK)")
     if "Lighting" in wanted:
         wanted.add("Light Panel")
+    if "Face" in wanted:
+        wanted.add("Face (Primary)")
+    if "Face (Detail)" in wanted:
+        wanted.add("Face (Secondary)")
 
     updated = 0
     for coll in collections:
@@ -140,7 +144,7 @@ def apply_rig_config_to_armature(
         if _set_pb_prop_if_exists(torso_pb, "neck_follow", float(config.neck_follow_default)):
             counts["limb_props"] += 1
 
-    # Auto shoulders toggle
+    # Auto shoulders & plate-settings follow toggles
     plate_pb = pose_bones.get("plate-settings")
     if plate_pb is not None:
         if _set_pb_prop_if_exists(
@@ -148,6 +152,12 @@ def apply_rig_config_to_armature(
             "Toggle Shoulder Constraints",
             1.0 if config.enable_auto_shoulders else 0.0,
         ):
+            counts["limb_props"] += 1
+        if _set_pb_prop_if_exists(plate_pb, "Head Follow", float(config.head_follow_default)):
+            counts["limb_props"] += 1
+        if _set_pb_prop_if_exists(plate_pb, "Neck Follow", float(config.neck_follow_default)):
+            counts["limb_props"] += 1
+        if _set_pb_prop_if_exists(plate_pb, "Use Head Controller", 1.0 if config.use_head_tracker else 0.0):
             counts["limb_props"] += 1
 
     # Bone collection default visibility
