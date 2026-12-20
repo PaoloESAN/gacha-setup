@@ -63,6 +63,10 @@ class CSW_PT_Updater_UI_Layout(Panel):
         cl_btn = row_ver.operator("wm.url_open", text="", icon="TEXT")
         cl_btn.url = "https://github.com/PaoloESAN/gacha-setup/releases"
 
+        # Global Settings button directly underneath the addon logo
+        box.separator(factor=0.4)
+        box.operator("gacha.open_global_settings", text="Settings", icon="PREFERENCES")
+
         # Need restart after update alert
         if not updater.auto_reload_post_update:
             saved_state = updater.json
@@ -141,40 +145,70 @@ class CSW_MT_GameSelectorMenu(bpy.types.Menu):
         layout = self.layout
         current_game = getattr(context.scene, 'game_type_dropdown', GameType.GENSHIN_IMPACT.name)
 
+        from setup_wizard.api.registries import get_registry_hub
+        hub = get_registry_hub()
+        grouped = {}
+        for gdef in hub.games.values():
+            grouped.setdefault(gdef.category or "Extensions", []).append((gdef.id, gdef.display_name))
+
+        if not grouped:
+            grouped["Hoyoverse"] = [
+                (GameType.GENSHIN_IMPACT.name, "Genshin Impact"),
+                (GameType.HONKAI_STAR_RAIL.name, "Honkai: Star Rail"),
+                (GameType.ZENLESS_ZONE_ZERO.name, "Zenless Zone Zero"),
+                (GameType.HONKAI_IMPACT_3RD.name, "Honkai Impact 3rd"),
+                (GameType.HONKAI_NEXUS_ANIMA.name, "Honkai: Nexus Anima"),
+                (GameType.MILASTRA_WONDERLAND.name, "Milastra Wonderland"),
+            ]
+            grouped["Others"] = [
+                (GameType.WUTHERING_WAVES.name, "Wuthering Waves"),
+                (GameType.PUNISHING_GRAY_RAVEN.name, "Punishing Gray Raven"),
+                (GameType.NEVERNESS_TO_EVERNESS.name, "Neverness to Everness"),
+                (GameType.ARKNIGHTS_ENDFIELD.name, "Arknights: Endfield"),
+                (GameType.SILVER_PALACE.name, "Silver Palace"),
+            ]
+
         row = layout.row()
+        ordered_cats = [c for c in ("Hoyoverse", "Others") if c in grouped] + sorted(
+            c for c in grouped if c not in ("Hoyoverse", "Others")
+        )
+        for cat in ordered_cats:
+            col = row.column()
+            col.label(text=cat)
+            col.separator()
+            for g_type, g_label in grouped[cat]:
+                icon = "CHECKMARK" if current_game == g_type else "BLANK1"
+                props = col.operator("csw.select_game", text=g_label, icon=icon)
+                props.game_type = g_type
 
-        # Column 1: Hoyoverse
-        col_hoyo = row.column()
-        col_hoyo.label(text="Hoyoverse")
-        col_hoyo.separator()
-        hoyo_games = [
-            (GameType.GENSHIN_IMPACT.name, "Genshin Impact"),
-            (GameType.HONKAI_STAR_RAIL.name, "Honkai: Star Rail"),
-            (GameType.ZENLESS_ZONE_ZERO.name, "Zenless Zone Zero"),
-            (GameType.HONKAI_IMPACT_3RD.name, "Honkai Impact 3rd"),
-            (GameType.HONKAI_NEXUS_ANIMA.name, "Honkai: Nexus Anima"),
-            (GameType.MILASTRA_WONDERLAND.name, "Milastra Wonderland"),
-        ]
-        for g_type, g_label in hoyo_games:
-            icon = "CHECKMARK" if current_game == g_type else "BLANK1"
-            props = col_hoyo.operator("csw.select_game", text=g_label, icon=icon)
-            props.game_type = g_type
 
-        # Column 2: Others
-        col_others = row.column()
-        col_others.label(text="Others")
-        col_others.separator()
-        other_games = [
-            (GameType.WUTHERING_WAVES.name, "Wuthering Waves"),
-            (GameType.PUNISHING_GRAY_RAVEN.name, "Punishing Gray Raven"),
-            (GameType.NEVERNESS_TO_EVERNESS.name, "Neverness to Everness"),
-            (GameType.ARKNIGHTS_ENDFIELD.name, "Arknights: Endfield"),
-            (GameType.SILVER_PALACE.name, "Silver Palace"),
+_GAME_ENUM_CACHE = []
+
+
+def _dynamic_game_items(self, context):
+    global _GAME_ENUM_CACHE
+    from setup_wizard.api.registries import get_registry_hub
+    hub = get_registry_hub()
+    items = [
+        (gdef.id, gdef.display_name, f"{gdef.display_name} Setup")
+        for gdef in hub.games.values()
+    ]
+    if not items:
+        items = [
+            (GameType.GENSHIN_IMPACT.name, 'Genshin Impact', 'Genshin Impact Setup'),
+            (GameType.HONKAI_STAR_RAIL.name, 'Honkai: Star Rail', 'Honkai: Star Rail Setup'),
+            (GameType.ZENLESS_ZONE_ZERO.name, 'Zenless Zone Zero', 'Zenless Zone Zero Setup'),
+            (GameType.PUNISHING_GRAY_RAVEN.name, 'Punishing Gray Raven', 'Punishing Gray Raven Setup'),
+            (GameType.HONKAI_IMPACT_3RD.name, 'Honkai Impact 3rd', 'Honkai Impact 3rd Setup'),
+            (GameType.HONKAI_NEXUS_ANIMA.name, 'Honkai: Nexus Anima', 'Honkai: Nexus Anima Setup'),
+            (GameType.MILASTRA_WONDERLAND.name, 'Milastra Wonderland', 'Milastra Wonderland Setup'),
+            (GameType.NEVERNESS_TO_EVERNESS.name, 'Neverness to Everness', 'Neverness to Everness Setup'),
+            (GameType.WUTHERING_WAVES.name, 'Wuthering Waves', 'Wuthering Waves Setup'),
+            (GameType.ARKNIGHTS_ENDFIELD.name, 'Arknights: Endfield', 'Arknights: Endfield Setup'),
+            (GameType.SILVER_PALACE.name, 'Silver Palace', 'Silver Palace Setup'),
         ]
-        for g_type, g_label in other_games:
-            icon = "CHECKMARK" if current_game == g_type else "BLANK1"
-            props = col_others.operator("csw.select_game", text=g_label, icon=icon)
-            props.game_type = g_type
+    _GAME_ENUM_CACHE = items
+    return _GAME_ENUM_CACHE
 
 
 class CSW_PT_Unified_Character_Setup_Wizard_UI_Layout(Panel):
@@ -187,22 +221,9 @@ class CSW_PT_Unified_Character_Setup_Wizard_UI_Layout(Panel):
     bl_order = 1
 
     bpy.types.Scene.game_type_dropdown = EnumProperty(
-        items=[
-            (GameType.GENSHIN_IMPACT.name, 'Genshin Impact', 'Genshin Impact Setup'),
-            (GameType.HONKAI_STAR_RAIL.name, 'Honkai: Star Rail', 'Honkai: Star Rail Setup'),
-            (GameType.ZENLESS_ZONE_ZERO.name, 'Zenless Zone Zero', 'Zenless Zone Zero Setup'),
-            (GameType.PUNISHING_GRAY_RAVEN.name, 'Punishing Gray Raven', 'Punishing Gray Raven Setup'),
-            (GameType.HONKAI_IMPACT_3RD.name, 'Honkai Impact 3rd', 'Honkai Impact 3rd Setup'),
-            (GameType.HONKAI_NEXUS_ANIMA.name, 'Honkai: Nexus Anima', 'Honkai: Nexus Anima Setup'),
-            (GameType.MILASTRA_WONDERLAND.name, 'Milastra Wonderland', 'Milastra Wonderland Setup'),
-            (GameType.NEVERNESS_TO_EVERNESS.name, 'Neverness to Everness', 'Neverness to Everness Setup'),
-            (GameType.WUTHERING_WAVES.name, 'Wuthering Waves', 'Wuthering Waves Setup'),
-            (GameType.ARKNIGHTS_ENDFIELD.name, 'Arknights: Endfield', 'Arknights: Endfield Setup'),
-            (GameType.SILVER_PALACE.name, 'Silver Palace', 'Silver Palace Setup'),
-        ],
+        items=_dynamic_game_items,
         name='Game',
         description='Setup for the selected game',
-        default=GameType.GENSHIN_IMPACT.name,
     )
 
     bpy.types.Scene.character_setup_wizard_logging_enabled = bpy.props.BoolProperty(
@@ -228,8 +249,10 @@ class CSW_PT_Unified_Character_Setup_Wizard_UI_Layout(Panel):
             GameType.ARKNIGHTS_ENDFIELD.name: "Arknights: Endfield",
             GameType.SILVER_PALACE.name: "Silver Palace",
         }
+        from setup_wizard.api.registries import get_registry_hub
         selected_game = getattr(context.scene, 'game_type_dropdown', GameType.GENSHIN_IMPACT.name)
-        curr_label = game_display_names.get(selected_game, "Genshin Impact")
+        gdef = get_registry_hub().games.get(selected_game)
+        curr_label = gdef.display_name if gdef else game_display_names.get(selected_game, selected_game)
 
         selector_row = main_box.row(align=True)
         selector_row.menu("CSW_MT_game_selector_menu", text=f"Game:  {curr_label}")
@@ -249,6 +272,8 @@ class CSW_PT_Unified_Character_Setup_Wizard_UI_Layout(Panel):
         }
 
         info = game_op_map.get(selected_game)
+        if not info and gdef and gdef.wizard_operator:
+            info = (gdef.wizard_operator, gdef.id, 'EXEC_DEFAULT')
         if not info:
             return
 

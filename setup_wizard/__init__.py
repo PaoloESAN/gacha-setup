@@ -592,6 +592,10 @@ else:
         register_character_library()
         from setup_wizard.ui.character_settings_tabs import register as register_character_tabs
         register_character_tabs()
+        from setup_wizard.ui import global_settings as _global_settings
+        _global_settings.register()
+        from setup_wizard.ui.settings_engine import panel as _ext_settings_panel
+        _ext_settings_panel.register()
         try:
             register_genshin_setup_wizard()
         except Exception:
@@ -669,6 +673,10 @@ else:
         unregister_character_library()
         from setup_wizard.ui.character_settings_tabs import unregister as unregister_character_tabs
         unregister_character_tabs()
+        from setup_wizard.ui import global_settings as _global_settings
+        _global_settings.unregister()
+        from setup_wizard.ui.settings_engine import panel as _ext_settings_panel
+        _ext_settings_panel.unregister()
         from setup_wizard.utilites.new_lights import unregister as unregister_new_lights
         unregister_new_lights()
         from setup_wizard.character_rig_setup.lighting_panel_setup import unregister_fresnel_repair
