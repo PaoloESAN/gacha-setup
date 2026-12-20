@@ -66,6 +66,17 @@ class GI_OT_GenshinImportTextures(Operator, ImportHelper, CustomOperatorProperti
         if status == {'FINISHED'}:
             texture_importer_service.set_default_values()
 
+        # Enforce persisted locked user shader defaults strictly on the active character's meshes
+        try:
+            from setup_wizard.materials.defaults_store import apply_user_locked_defaults_for_objects
+            from setup_wizard.core.user_store import UserConfigStore
+            meshes = [o for o in context.scene.objects if o.type == 'MESH']
+            arm = next((o for o in context.scene.objects if o.type == 'ARMATURE'), None)
+            shader_id = UserConfigStore().get_preferred_shader(self.game_type) or ""
+            apply_user_locked_defaults_for_objects(self.game_type, shader_id, meshes, armature=arm)
+        except Exception:
+            pass
+
         if self.file_directory:
             fix_missing_textures(self.file_directory)
 
@@ -74,4 +85,4 @@ class GI_OT_GenshinImportTextures(Operator, ImportHelper, CustomOperatorProperti
 
 
 
-register, unregister = bpy.utils.register_classes_factory(GI_OT_GenshinImportTextures)
+register, unregister = bpy.utils.register_classes_factory([GI_OT_GenshinImportTextures])

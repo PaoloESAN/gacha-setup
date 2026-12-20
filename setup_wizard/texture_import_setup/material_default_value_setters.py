@@ -170,13 +170,16 @@ class GenshinImpactMaterialDefaultValueSetter(MaterialDefaultValueSetter):
             self.set_up_veil_material_default_value(material)
             # UI sliders use inverse Power (10 -> 0) and Scaler (1 -> 0).
             # Set sockets too, since the panel syncs its initial values from them.
-            nodes = list(material.node_tree.nodes) if material.node_tree else []
-            for group in list(nodes):
+            from setup_wizard.materials.defaults_store import is_socket_locked
+            node_owner_pairs = [(material, n) for n in (material.node_tree.nodes if material.node_tree else ())]
+            for group in list(material.node_tree.nodes) if material.node_tree else ():
                 if group.type == 'GROUP' and group.node_tree and 'Global Material Properties' in group.node_tree.name:
-                    nodes.extend(group.node_tree.nodes)
-            for node in nodes:
+                    node_owner_pairs.extend((group.node_tree, n) for n in group.node_tree.nodes)
+            for owner_id, node in node_owner_pairs:
                 for name, value in [('Rim Scale', 0.0), ('Rim Size', 0.0),
                                     ('Fresnel Power', 10.0), ('Fresnel Scaler', 1.0)]:
+                    if is_socket_locked(owner_id, name) or is_socket_locked(material, name):
+                        continue
                     socket = node.inputs.get(name)
                     if socket is None:
                         continue
