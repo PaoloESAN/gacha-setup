@@ -203,7 +203,7 @@ def _matches_profile_via_existing_detector(
         return True
 
     try:
-        from setup_wizard.replace_default_materials_setup.game_default_material_replacers import (
+        from setup_wizard.materials.replace_default_materials_setup.game_default_material_replacers import (
             is_specific_character,
         )
     except Exception:

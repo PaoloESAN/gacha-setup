@@ -45,7 +45,7 @@ def setup_zzz_bloom(scene=None):
 
     # 2. Modern Blender (4.2+, 5.x) Compositor Bloom setup
     try:
-        from setup_wizard.genshin_compositing_node_setup import (
+        from setup_wizard.operators.genshin_compositing_node_setup import (
             get_node_tree,
             get_output_node_name,
             get_output_node_type,

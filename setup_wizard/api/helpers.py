@@ -128,14 +128,14 @@ class MotionAPI:
 
     @staticmethod
     def get_selected_armature(context: Any) -> Any:
-        from setup_wizard.utilites.vmd_motion import selected_armature
+        from setup_wizard.utilities.vmd_motion import selected_armature
 
         return selected_armature(context)
 
     @staticmethod
     def map_mmd_bones(rig: Any, bone_names: Iterable[str]) -> Dict[str, Any]:
         """Map Japanese MMD bone names to Rigify / FBX pose bones on ``rig``."""
-        from setup_wizard.utilites.vmd_motion import bone_map
+        from setup_wizard.utilities.vmd_motion import bone_map
 
         motion_keys = bone_names if isinstance(bone_names, dict) else {str(n): True for n in bone_names}
         return bone_map(rig, motion_keys)
@@ -152,7 +152,7 @@ class MotionAPI:
         end_frame: int = 0,
         rig_mode: str = "FK",
     ) -> Tuple[int, int, int]:
-        from setup_wizard.utilites.vmd_motion import apply_vmd
+        from setup_wizard.utilities.vmd_motion import apply_vmd
 
         return apply_vmd(
             context,
@@ -168,19 +168,19 @@ class MotionAPI:
 
     @staticmethod
     def convert_fk_to_ik(context: Any, rig: Any, start: int, end: int, mapping: Dict[str, Any]) -> None:
-        from setup_wizard.utilites.vmd_motion import convert_fk_to_ik
+        from setup_wizard.utilities.vmd_motion import convert_fk_to_ik
 
         convert_fk_to_ik(context, rig, start, end, mapping)
 
     @staticmethod
     def update_fk_ik_collections(rig: Any, rig_mode: str) -> None:
-        from setup_wizard.utilites.vmd_motion import update_fk_ik_collections
+        from setup_wizard.utilities.vmd_motion import update_fk_ik_collections
 
         update_fk_ik_collections(rig, rig_mode)
 
     @staticmethod
     def import_morphs(context: Any, rig: Any, motion: Any, start: int, action_name: str) -> Any:
-        from setup_wizard.utilites.vmd_motion import import_morphs
+        from setup_wizard.utilities.vmd_motion import import_morphs
 
         return import_morphs(context, rig, motion, start, action_name)
 
@@ -483,7 +483,7 @@ class UIAPI:
 
 
 class AddonsAPI:
-    """Public transient optional-addon helpers (e.g. MMD Tools, Expy-Kit, UEFormat)."""
+    """Public transient optional-addon helpers (e.g. MMD Tools, UEFormat)."""
 
     @staticmethod
     def find_addon(module_name: str) -> Optional[str]:

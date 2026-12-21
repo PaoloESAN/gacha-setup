@@ -26,13 +26,13 @@ def toggle_animate_mode(context: Any, arm: Any = None, enable: Optional[bool] = 
             arm = None
 
     if is_wuwa_armature(arm):
-        from setup_wizard.wuwa_operations import set_animate_mode as set_wuwa_animate_mode
+        from setup_wizard.operators.wuwa_operations import set_animate_mode as set_wuwa_animate_mode
         current = bool(arm.get("_ww_animate_mode", False)) if arm else False
         target = (not current) if enable is None else bool(enable)
         set_wuwa_animate_mode(context, target)
         return target
 
-    from setup_wizard.genshin_animate_mode import (
+    from setup_wizard.operators.genshin_animate_mode import (
         ANIMATE_MODE_SCENE_KEY,
         set_genshin_animate_mode,
     )
@@ -46,7 +46,7 @@ def pause_animate_mode(context: Any = None) -> Dict[str, Any]:
     """Pause BOTH standard and WuWa Animate Mode states before running material utilities."""
     token: Dict[str, Any] = {"standard": None, "wuwa_arms": []}
     try:
-        from setup_wizard.genshin_animate_mode import pause_genshin_animate_mode
+        from setup_wizard.operators.genshin_animate_mode import pause_genshin_animate_mode
         token["standard"] = pause_genshin_animate_mode(context)
     except Exception:
         pass
@@ -70,7 +70,7 @@ def resume_animate_mode(token: Optional[Dict[str, Any]], context: Any = None) ->
     std = token.get("standard")
     if std is not None:
         try:
-            from setup_wizard.genshin_animate_mode import resume_genshin_animate_mode
+            from setup_wizard.operators.genshin_animate_mode import resume_genshin_animate_mode
             resume_genshin_animate_mode(std)
         except Exception:
             pass

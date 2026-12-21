@@ -1,4 +1,4 @@
-from setup_wizard.utilites.new_lights import draw_lights_plus
+from setup_wizard.utilities.new_lights import draw_lights_plus
 # Arknights: Endfield UI Setup Wizard Menu
 # Adapted for Gacha Setup Wizard
 

@@ -68,7 +68,10 @@ def test_no_duplicate_setup_outline_operator_bl_idnames():
         "neverness_to_everness.set_up_outlines": [],
         "arknights_endfield.set_up_outlines": [],
     }
-    for py_file in (SETUP_WIZARD_DIR / "genshin_import_materials.py", SETUP_WIZARD_DIR / "genshin_import_outlines.py"):
+    for py_file in (
+        SETUP_WIZARD_DIR / "operators" / "genshin_import_materials.py",
+        SETUP_WIZARD_DIR / "operators" / "genshin_import_outlines.py",
+    ):
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign):

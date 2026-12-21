@@ -73,7 +73,13 @@ def test_setup_pipeline_stops_immediately_on_error():
 
 @pytest.mark.unit
 def test_nte_and_wuwa_replacers_no_longer_double_invoke_next_step():
-    src_path = REPO_ROOT / "setup_wizard" / "replace_default_materials_setup" / "game_default_material_replacers.py"
+    src_path = (
+        REPO_ROOT
+        / "setup_wizard"
+        / "materials"
+        / "replace_default_materials_setup"
+        / "game_default_material_replacers.py"
+    )
     tree = ast.parse(src_path.read_text(encoding="utf-8"), filename=str(src_path))
     for cls_name in ("NevernessToEvernessDefaultMaterialReplacer", "WutheringWavesDefaultMaterialReplacer"):
         cls_node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls_name)

@@ -805,7 +805,7 @@ def _setup_scene_compositor(scene, game_type):
 
     if gt == "WUTHERING_WAVES":
         try:
-            from setup_wizard.misc_final_steps import setup_wuwa_compositor_nodes
+            from setup_wizard.operators.misc_final_steps import setup_wuwa_compositor_nodes
             setup_wuwa_compositor_nodes(scene=scene)
             print("[GACHA SETUP] Configured Wuthering Waves Compositor nodes in main scene.")
         except Exception as exc:
@@ -813,7 +813,7 @@ def _setup_scene_compositor(scene, game_type):
 
     elif gt == "ARKNIGHTS_ENDFIELD":
         try:
-            from setup_wizard.misc_final_steps import setup_ake_compositor_nodes
+            from setup_wizard.operators.misc_final_steps import setup_ake_compositor_nodes
             setup_ake_compositor_nodes(scene=scene)
             # Setup AKE World environment nodes if available
             world = scene.world

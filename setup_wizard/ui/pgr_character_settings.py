@@ -1,4 +1,4 @@
-from setup_wizard.utilites.new_lights import draw_lights_plus
+from setup_wizard.utilities.new_lights import draw_lights_plus
 """Character-local controls for PGR's WuWa-based shader."""
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty

@@ -19,7 +19,7 @@ def get_single_pupil_character(mesh=None, material_name=''):
         tag_val = mesh.get(TAG)
         if isinstance(tag_val, str) and tag_val in SINGLE_PUPIL_CHARACTERS:
             return tag_val
-    from setup_wizard.replace_default_materials_setup.game_default_material_replacers import is_specific_character
+    from setup_wizard.materials.replace_default_materials_setup.game_default_material_replacers import is_specific_character
     for char_key in SINGLE_PUPIL_CHARACTERS:
         if is_specific_character(char_key, mesh=mesh, material=material_name, allow_context=False):
             return char_key

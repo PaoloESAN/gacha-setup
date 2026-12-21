@@ -9,7 +9,7 @@ from setup_wizard.importing.format_registry import FormatHandler, ImportRequest,
 
 def _import_fbx(ctx, model_path: Path, request: ImportRequest) -> ImportResult:
     import bpy
-    from setup_wizard.genshin_import_character_model import _execute_fbx_import
+    from setup_wizard.operators.genshin_import_character_model import _execute_fbx_import
 
     before = set(bpy.data.objects)
     _execute_fbx_import(str(model_path))

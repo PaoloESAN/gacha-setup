@@ -12,7 +12,7 @@ from setup_wizard.ui.character_settings_utils import (
     resolve_settings_armature,
     _iter_rig_meshes,
 )
-from setup_wizard.utilites.new_lights import draw_lights_plus
+from setup_wizard.utilities.new_lights import draw_lights_plus
 
 
 SP_PRESETS = (

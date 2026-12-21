@@ -8,7 +8,7 @@ from math import pi
 import addon_utils   
 import re             
 
-from setup_wizard.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
+from setup_wizard.materials.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
 from setup_wizard.character_rig_setup.rig_ui_utils import (
     extract_clean_character_name,
     setup_standard_bone_collections,
@@ -828,17 +828,6 @@ def rig_character(
             params = breast.rigify_parameters
             params.make_control = params.make_deform = params.make_widget = True
             params.super_copy_widget_type = 'circle'
-    if kachina:
-        for bone_name in ['f_index', 'f_middle', 'f_ring', 'f_pinky']:
-            metapose.bones[f"{bone_name}.01.L"].rigify_parameters.primary_rotation_axis = '-X'
-            metapose.bones[f"{bone_name}.01.R"].rigify_parameters.primary_rotation_axis = '-X'
-    else:
-        for bone_name in ['f_index', 'f_middle', 'f_ring', 'f_pinky']:
-            metapose.bones[f"{bone_name}.01.L"].rigify_parameters.primary_rotation_axis = 'Z'
-            metapose.bones[f"{bone_name}.01.R"].rigify_parameters.primary_rotation_axis = '-Z'
-                                                                           
-        metapose.bones["thumb.01.L"].rigify_parameters.primary_rotation_axis = 'Z'
-        metapose.bones["thumb.01.R"].rigify_parameters.primary_rotation_axis = '-Z'     
 
     ## This part corrects metarm finger rolls
     bpy.ops.object.mode_set(mode='OBJECT')
@@ -891,13 +880,9 @@ def rig_character(
             heel_eb.head.z = sole_z
             heel_eb.tail.z = sole_z
 
-    for bone in metarm.edit_bones:
-        if "f_" in bone.name or "thumb" in bone.name:
-            def_name = "DEF-" + bone.name
-            if def_name in armature.edit_bones:
-                bone.roll = armature.edit_bones[def_name].roll
-            elif bone.name in armature.edit_bones:
-                bone.roll = armature.edit_bones[bone.name].roll
+    # Unified anatomical finger roll alignment & primary_rotation_axis = "X"
+    from setup_wizard.rigging.finger_rig import align_metarig_fingers_uniform
+    align_metarig_fingers_uniform(metarig_obj, orig_armature_obj=obj, enable_finger_ik=(not kachina))
 
     ##########  DETACH PHYSICS BONES,  
 

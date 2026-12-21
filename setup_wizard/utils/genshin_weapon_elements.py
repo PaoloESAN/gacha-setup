@@ -209,8 +209,8 @@ def _localize_shared_materials(owner):
 
 def set_element(self, value):
     from setup_wizard.domain.outline_material_data import OutlineMaterialGroup
-    from setup_wizard.parsers.material_data_json_parsers import HoyoStudioMaterialDataJsonParser
-    from setup_wizard.material_data_import_setup.material_data_applier import GenshinWeaponMaterialDataApplier
+    from setup_wizard.importing.parsers.material_data_json_parsers import HoyoStudioMaterialDataJsonParser
+    from setup_wizard.materials.material_data_import_setup.material_data_applier import GenshinWeaponMaterialDataApplier
     from setup_wizard.utils.genshin_weapon_material_utils import apply_weapon_properties, iter_shader_image_nodes
 
     element = next(item[0] for item in _ITEMS if item[3] == value)

@@ -280,7 +280,7 @@ def replace_pmx_materials(context, material_names):
 
 
 def apply_pmx_textures(context):
-    from setup_wizard.texture_import_setup.texture_importer_types import find_all_image_nodes_by_category
+    from setup_wizard.materials.texture_import_setup.texture_importer_types import find_all_image_nodes_by_category
     records = json.loads(context.scene.get('setup_wizard_pmx_materials', '{}'))
     model_id = context.scene.get('setup_wizard_pmx_model_id')
     if not records:

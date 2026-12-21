@@ -109,7 +109,7 @@ PGR_RIG_PROFILE = Bip001RigProfile(
     symmetrize_l_r_physics_bones=False,
     reparent_orphan_physics_bones=True,
     retarget_meshes_after_join=True,
-    post_rigify_finger_roll_offset=math.pi / 2,
+    post_rigify_finger_roll_offset=0.0,
     head_ctrl_scale=0.013,
     extra_breast_subbone_keywords=("oppeinbone",),
     breast_widget_mode="tail_offset",
@@ -153,7 +153,7 @@ def run_bip001_rigify_core(
     import bpy
     from mathutils import Color, Matrix, Vector
 
-    from setup_wizard.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
+    from setup_wizard.materials.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
     from setup_wizard.character_rig_setup.rig_ui_utils import (
         extract_clean_character_name,
         resolve_rig_character_name,
@@ -705,83 +705,13 @@ def run_bip001_rigify_core(
                     hand_b.tail = hand_b.head + arm_vec * 0.05
                     hand_b.align_roll(forward_target)
 
-        # Align each finger's roll to its own anatomical inward curl plane:
-        # HSR FBX skeletons author exact per-finger converging curl axes in local Z
-        # (so ring/pinky converge into the palm and thumb curls along its pad instead
-        # of sharing a single flat index plane), though mirrored .R sides may have Z
-        # flipped 180 deg. Preserve each finger's own curl axis while guaranteeing +Z
-        # points inward so Rigify's native +X driver ((1-sy)*pi) curls all 5 fingers
-        # (including thumb) inward cleanly on both .L and .R.
-        for side in (".L", ".R"):
-            idx_b = metarm.edit_bones.get(f"f_index.01{side}")
-            pnk_b = metarm.edit_bones.get(f"f_pinky.01{side}") or metarm.edit_bones.get(f"f_ring.01{side}")
-            palm_in = None
-            v_across = None
-            if idx_b and pnk_b:
-                v_finger = (idx_b.tail - idx_b.head).normalized()
-                v_across = (pnk_b.head - idx_b.head).normalized()
-                _p = v_across.cross(v_finger) if side == ".L" else v_finger.cross(v_across)
-                if _p.length > 1e-4:
-                    palm_in = _p.normalized()
-
-            thumb_expected = None
-            if palm_in is not None and v_across is not None:
-                thumb_expected = (0.15 * palm_in + 0.99 * v_across).normalized()
-
-            for fname in ("f_index", "f_middle", "f_ring", "f_pinky", "thumb"):
-                expected_in = thumb_expected if fname == "thumb" else palm_in
-                chain = [metarm.edit_bones.get(f"{fname}.{idx}{side}") for idx in ("01", "02", "03")]
-                chain = [b for b in chain if b]
-                if not chain:
-                    continue
-
-                # Compute this finger's own rest-pose bend direction as secondary reference
-                z_chain_bend = None
-                if len(chain) >= 2:
-                    d1 = (chain[0].tail - chain[0].head).normalized()
-                    d2 = (chain[1].tail - chain[1].head).normalized()
-                    if d1.length > 1e-4 and d2.length > 1e-4 and d1.angle(d2) > math.radians(1.5):
-                        bend = d2 - d1 * d1.dot(d2)
-                        if bend.length > 1e-4:
-                            bend.normalize()
-                            if expected_in is None or bend.dot(expected_in) > 0.35:
-                                z_chain_bend = bend
-
-                prev_z = None
-                for idx in ("01", "02", "03"):
-                    b_meta = metarm.edit_bones.get(f"{fname}.{idx}{side}")
-                    if not b_meta:
-                        continue
-                    dir_b = (b_meta.tail - b_meta.head).normalized()
-                    if dir_b.length < 1e-6:
-                        continue
-                    orig_b = armature.edit_bones.get("DEF-" + b_meta.name) or armature.edit_bones.get(b_meta.name)
-
-                    z_target = None
-                    if orig_b is not None and expected_in is not None:
-                        z_raw = orig_b.matrix.col[2].to_3d().normalized()
-                        dot_z = z_raw.dot(expected_in)
-                        if abs(dot_z) > 0.55 and abs(z_raw.dot(dir_b)) < 0.85:
-                            z_target = z_raw if dot_z > 0.0 else -z_raw
-                        else:
-                            x_raw = orig_b.matrix.col[0].to_3d().normalized()
-                            dot_x = x_raw.dot(expected_in)
-                            if abs(dot_x) > 0.55 and abs(x_raw.dot(dir_b)) < 0.85:
-                                z_target = x_raw if dot_x > 0.0 else -x_raw
-
-                    if z_target is None:
-                        z_target = prev_z or z_chain_bend or expected_in
-
-                    if z_target is not None and z_target.length > 1e-4:
-                        b_meta.align_roll(z_target)
-                        prev_z = b_meta.matrix.col[2].to_3d().normalized()
-                        if orig_b is not None:
-                            orig_b.roll = b_meta.roll
+        # Unified anatomical finger roll alignment & primary_rotation_axis = "X"
+        # (1:1 parity with dedosBienHecho.blend across HSR, HI3, PGR, and HNA).
+        from setup_wizard.rigging.finger_rig import align_metarig_fingers_uniform
+        align_metarig_fingers_uniform(metarig_obj, orig_armature_obj=obj, enable_finger_ik=True)
     else:
-        for bone in metarm.edit_bones:
-            if "f_" in bone.name or "thumb" in bone.name:
-                if "DEF-" + bone.name in armature.edit_bones:
-                    bone.roll = armature.edit_bones["DEF-" + bone.name].roll
+        from setup_wizard.rigging.finger_rig import align_metarig_fingers_uniform
+        align_metarig_fingers_uniform(metarig_obj, orig_armature_obj=obj, enable_finger_ik=True)
 
     # Heel bones in metarig: Expy-kit derives heel.02 from raw mesh vertex
     # coordinates, ignoring object/parent scale (cm verts with scale 0.01).
@@ -1005,12 +935,9 @@ def run_bip001_rigify_core(
         bpy.context.view_layer.objects.active = metarig_obj
         bpy.ops.object.mode_set(mode='POSE')
 
-    if profile.align_metarig_hands_and_fingers and metarig_obj and metarig_obj.pose:
-        for fname in ("thumb", "f_index", "f_middle", "f_ring", "f_pinky"):
-            for side in (".L", ".R"):
-                pb = metarig_obj.pose.bones.get(f"{fname}.01{side}")
-                if pb and hasattr(pb, "rigify_parameters"):
-                    pb.rigify_parameters.primary_rotation_axis = "X"
+    if metarig_obj and metarig_obj.pose:
+        from setup_wizard.rigging.finger_rig import align_metarig_fingers_uniform
+        align_metarig_fingers_uniform(metarig_obj, enable_finger_ik=True)
 
     before_rig_objs = {o.name for o in bpy.data.objects if o.type == 'ARMATURE'}
     if profile.preserve_auxiliary_bones_mode and metarig_obj:
@@ -3597,9 +3524,9 @@ def run_bip001_rigify_core(
         except Exception as e_jnt:
             print(f"[{_log_tag} RIG] _JNT arm coat parenting notice: {e_jnt}")
 
-        try:
-            setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(
-                this_obj, verify_curl_polarity=True
-            )
-        except Exception as e_fng:
-            print(f"[{_log_tag} RIG] Finger scale controls notice: {e_fng}")
+    try:
+        setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(
+            this_obj, verify_curl_polarity=True
+        )
+    except Exception as e_fng:
+        print(f"[{_log_tag} RIG] Finger scale controls notice: {e_fng}")

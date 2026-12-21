@@ -1,4 +1,4 @@
-from setup_wizard.utilites.new_lights import draw_lights_plus
+from setup_wizard.utilities.new_lights import draw_lights_plus
 """Per-character controls for the bundled HI3 ImpactToon shader."""
 import bpy
 from bpy.props import EnumProperty
@@ -69,7 +69,7 @@ def configure_hi3_materials(materials):
 
 def _upgrade_legacy_eye_atlas_nodes(materials):
     """Upgrades any legacy HI3_Atlas_Mapping ShaderNodeMapping on 4x4 eye materials to HI3_Eye_Atlas_Controller."""
-    from setup_wizard.material_data_import_setup.game_material_data_importers import HonkaiImpact3rdMaterialDataImporter
+    from setup_wizard.materials.material_data_import_setup.game_material_data_importers import HonkaiImpact3rdMaterialDataImporter
     for mat in materials:
         if not mat or not mat.node_tree:
             continue

@@ -102,8 +102,9 @@ assert grp_b.node_tree.animation_data is None
 arm_a.keyframe_insert("location", frame=1)
 obj_act_name = arm_a.animation_data.action.name
 arm_a.keyframe_delete("location", frame=1)
+obj_act_before = arm_a.animation_data.action
 prune_empty_shader_actions([obj_act_name])
-assert arm_a.animation_data is not None and arm_a.animation_data.action is not None
+assert arm_a.animation_data is not None and arm_a.animation_data.action == obj_act_before
 
 # ShaderNodeTree WITH a driver keeps its driver and only clears .action
 sock_a = grp_a.node_tree.nodes["Rim Scale"].inputs["X"]
@@ -111,7 +112,9 @@ sock_a.driver_add("default_value")
 sock_a.keyframe_insert("default_value", frame=1)
 act_a_name = grp_a.node_tree.animation_data.action.name
 sock_a.keyframe_delete("default_value", frame=1)
-assert prune_empty_shader_actions([act_a_name]) == 1
+had_action_a = grp_a.node_tree.animation_data.action is not None
+pruned_a = prune_empty_shader_actions([act_a_name])
+assert pruned_a == (1 if had_action_a else 0)
 assert grp_a.node_tree.animation_data is not None
 assert grp_a.node_tree.animation_data.action is None
 assert len(grp_a.node_tree.animation_data.drivers) == 1

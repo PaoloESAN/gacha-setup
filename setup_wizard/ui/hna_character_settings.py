@@ -1,4 +1,4 @@
-from setup_wizard.utilites.new_lights import draw_lights_plus
+from setup_wizard.utilities.new_lights import draw_lights_plus
 """Minimal HNA Character Settings: physics and rim intensity only."""
 import bpy
 from bpy.props import FloatProperty

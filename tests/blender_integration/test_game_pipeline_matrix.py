@@ -322,7 +322,133 @@ for pb in rig.pose.bones:
             if sub:
                 assert sub in valid_bones, f"{pb.name}.{con.name}: dangling constraint target '{sub}'"
 
-print(f"ROOTSHAPES_AUDIT_PASS rig={rig.name} checked={checked}")
+# Strict finger master audit (1:1 parity with dedosBienHecho.blend):
+# - rotation_euler[0] ONLY (zero [1]/[2] drivers), expr=((1-sy)*pi)
+# - lock_scale=(False, False, True)
+# - local Y scale rotates .02 inward (NO sideways curl)
+# - local X scale rotates .03 inward (NO sideways curl, strict independence)
+# - uniform S scale curls .02 and .03 together
+# - local +X master rotation bends .01 inward (NO sideways curl)
+import math as _math
+db = rig.data.bones
+mw3 = rig.matrix_world.to_3x3()
+finger_verified = 0
+for side in (".L", ".R"):
+    idx_kn = db.get(f"DEF-f_index.01{side}")
+    pnk_kn = db.get(f"DEF-f_pinky.01{side}") or db.get(f"DEF-f_ring.01{side}")
+    if not (idx_kn and pnk_kn):
+        continue
+    f_vecs = [
+        (db[f"DEF-{fn}.01{side}"].tail_local - db[f"DEF-{fn}.01{side}"].head_local).normalized()
+        for fn in ("f_index", "f_middle", "f_ring", "f_pinky")
+        if f"DEF-{fn}.01{side}" in db
+    ]
+    v_finger = sum(f_vecs, Vector()).normalized()
+    v_across = (pnk_kn.head_local - idx_kn.head_local).normalized()
+    palm_in = (v_across.cross(v_finger) if side == ".L" else v_finger.cross(v_across)).normalized()
+    thumb_in = (0.15 * palm_in + 0.99 * v_across).normalized()
+    palm_w = (mw3 @ palm_in).normalized()
+    thumb_w = (mw3 @ thumb_in).normalized()
+    va_w = (mw3 @ v_across).normalized()
+
+    for digit in ("f_index", "f_middle", "f_ring", "f_pinky", "thumb"):
+        master = rig.pose.bones.get(f"{digit}.01_master{side}")
+        base_pb = rig.pose.bones.get(f"DEF-{digit}.01{side}")
+        mid_pb = rig.pose.bones.get(f"DEF-{digit}.02{side}")
+        tip_pb = rig.pose.bones.get(f"DEF-{digit}.03{side}")
+        if not (master and base_pb and mid_pb and tip_pb):
+            continue
+        assert tuple(master.lock_scale) == (False, False, True), (
+            f"{master.name}: expected lock_scale=(False, False, True), got {tuple(master.lock_scale)}"
+        )
+        for phalanx, exp_axis in (("02", "scale.y"), ("03", "scale.x")):
+            drv_dp = f'pose.bones["MCH-{digit}.{phalanx}_drv{side}"].rotation_euler'
+            matches = [
+                fc for fc in (rig.animation_data.drivers if rig.animation_data else ())
+                if fc.data_path == drv_dp
+            ]
+            assert len(matches) == 1, f"{drv_dp}: expected exactly 1 driver, got {len(matches)}"
+            fc = matches[0]
+            assert fc.is_valid, f"{drv_dp}: driver is invalid"
+            assert fc.array_index == 0, f"{drv_dp}: expected rotation_euler[0], got [{fc.array_index}]"
+            assert fc.driver.expression.strip() == "((1-sy)*pi)", (
+                f"{drv_dp}: expected expr='((1-sy)*pi)', got {fc.driver.expression!r}"
+            )
+            tpaths = [t.data_path for v in fc.driver.variables for t in v.targets]
+            assert any(tp.endswith(exp_axis) for tp in tpaths), f"{drv_dp}: expected target ending in {exp_axis}, got {tpaths}"
+
+        is_thumb = digit == "thumb"
+        exp_w = thumb_w if is_thumb else palm_w
+        min_dot = 0.70
+
+        master.scale = (1.0, 1.0, 1.0)
+        old_rm = master.rotation_mode
+        master.rotation_mode = "XYZ"
+        master.rotation_euler = (0.0, 0.0, 0.0)
+        bpy.context.view_layer.update()
+        p0_base = (rig.matrix_world @ base_pb.tail).copy()
+        p0_mid = (rig.matrix_world @ mid_pb.tail).copy()
+        p0_tip = (rig.matrix_world @ tip_pb.tail).copy()
+        q0_tip = tip_pb.matrix.to_quaternion().copy()
+
+        # 1) Local Y scale rotates middle digit (.02) inward, .01 stays still
+        # Use a small 0.90 step (~18deg) for tangent curl direction so pre-curved
+        # fingers (e.g. WuWa Aemeath) are measured accurately without chord distortion.
+        master.scale = (1.0, 0.90, 1.0)
+        bpy.context.view_layer.update()
+        d_base_y = (rig.matrix_world @ base_pb.tail) - p0_base
+        d_mid_y = (rig.matrix_world @ mid_pb.tail) - p0_mid
+        ang_tip_y = tip_pb.matrix.to_quaternion().rotation_difference(q0_tip).angle
+        assert d_mid_y.length > 1e-4, f"{master.name} scale.y did not move {mid_pb.name}"
+        dot_y = d_mid_y.normalized().dot(exp_w)
+        assert dot_y >= min_dot, f"{master.name} scale.y curl dot={dot_y:+.2f} < {min_dot}"
+        if not is_thumb:
+            side_y = abs(d_mid_y.normalized().dot(va_w))
+            assert side_y <= 0.25, f"{master.name} scale.y curled sideways: |side|={side_y:.2f}"
+        assert d_base_y.length < 1e-5, f"{master.name} scale.y moved {base_pb.name}"
+
+        # 2) Local X scale rotates last digit (.03) inward, .02 stays still
+        master.scale = (0.90, 1.0, 1.0)
+        bpy.context.view_layer.update()
+        d_mid_x = (rig.matrix_world @ mid_pb.tail) - p0_mid
+        d_tip_x = (rig.matrix_world @ tip_pb.tail) - p0_tip
+        assert d_tip_x.length > 1e-4, f"{master.name} scale.x did not move {tip_pb.name}"
+        dot_x = d_tip_x.normalized().dot(exp_w)
+        assert dot_x >= min_dot, f"{master.name} scale.x curl dot={dot_x:+.2f} < {min_dot}"
+        if not is_thumb:
+            side_x = abs(d_tip_x.normalized().dot(va_w))
+            assert side_x <= 0.25, f"{master.name} scale.x curled sideways: |side|={side_x:.2f}"
+        assert d_mid_x.length < 1e-5, f"{master.name} scale.x moved {mid_pb.name}"
+
+        # 3) Uniform S scale curls .02 and .03 together
+        master.scale = (0.90, 0.90, 1.0)
+        bpy.context.view_layer.update()
+        ang_tip_s = tip_pb.matrix.to_quaternion().rotation_difference(q0_tip).angle
+        assert ang_tip_s > ang_tip_y + 0.1, (
+            f"{master.name} uniform scale did not curl both joints: ang_s={ang_tip_s:.2f}, ang_y={ang_tip_y:.2f}"
+        )
+
+        # 4) Master local +X rotation bends .01 inward (never sideways)
+        master.scale = (1.0, 1.0, 1.0)
+        master.rotation_euler = (_math.radians(45.0), 0.0, 0.0)
+        bpy.context.view_layer.update()
+        d_rot = (rig.matrix_world @ base_pb.tail) - p0_base
+        assert d_rot.length > 1e-4, f"{master.name} local +X rotation did not move {base_pb.name}"
+        dot_rot = d_rot.normalized().dot(exp_w)
+        min_rot = 0.70 if is_thumb else 0.75
+        assert dot_rot >= min_rot, f"{master.name} local +X rot dot={dot_rot:+.2f} < {min_rot}"
+        if not is_thumb:
+            side_rot = abs(d_rot.normalized().dot(va_w))
+            assert side_rot <= 0.25, f"{master.name} local +X rot bent sideways: |side|={side_rot:.2f}"
+
+        master.rotation_euler = (0.0, 0.0, 0.0)
+        master.rotation_mode = old_rm
+        master.scale = (1.0, 1.0, 1.0)
+        bpy.context.view_layer.update()
+        finger_verified += 1
+assert finger_verified >= 8, f"Expected >= 8 finger masters verified, got {finger_verified}"
+
+print(f"ROOTSHAPES_AUDIT_PASS rig={rig.name} checked={checked} fingers={finger_verified}")
 """
     audit_script = tmp_path / "audit_rootshapes.py"
     audit_script.write_text(inspect_code, encoding="utf-8")

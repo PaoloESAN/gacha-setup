@@ -223,7 +223,7 @@ def _setup_character_compositor(entry):
 
 def _ensure_character_npr_lights(entry, context, rig=None):
     """Import saved NPR lights (NPR_Sun / NPR_PointLight) on Select Character if not already in scene."""
-    from setup_wizard.utilites import new_lights, npr_lights
+    from setup_wizard.utilities import new_lights, npr_lights
     if not new_lights.supported():
         return
     if rig is not None and new_lights.is_kythera_character(rig):

@@ -1,4 +1,4 @@
-from setup_wizard.utilites.new_lights import draw_lights_plus
+from setup_wizard.utilities.new_lights import draw_lights_plus
 # Based on Blender-WuWa-Character-Setup by @fnoji and @nytsjared
 # Adapted for Gacha Setup by PaoloESAN
 # Licensed under GPL-3.0-or-later
@@ -8,7 +8,7 @@ from bpy.types import Panel, UILayout
 
 
 def _deferred_pull_wuwa():
-    from setup_wizard.wuwa_operations import pull_wuwa_panel_values
+    from setup_wizard.operators.wuwa_operations import pull_wuwa_panel_values
     pull_wuwa_panel_values(bpy.context.scene, bpy.context, force=True)
 
 

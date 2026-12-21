@@ -38,16 +38,16 @@ NO_GLOBAL_SWEEP_DIRS = [
 ]
 
 NO_GLOBAL_SWEEP_FILES = [
-    SETUP_WIZARD / "texture_import_setup" / "material_default_value_setters.py",
-    SETUP_WIZARD / "material_data_import_setup" / "game_material_data_importers.py",
-    SETUP_WIZARD / "material_data_import_setup" / "material_data_applier.py",
-    SETUP_WIZARD / "replace_default_materials_setup" / "game_default_material_replacers.py",
-    SETUP_WIZARD / "texture_import_setup" / "outline_texture_importers.py",
-    SETUP_WIZARD / "texture_import_setup" / "game_texture_importers.py",
-    SETUP_WIZARD / "texture_import_setup" / "texture_importer_types.py",
-    SETUP_WIZARD / "geometry_nodes_setup" / "geometry_nodes_setups.py",
-    SETUP_WIZARD / "genshin_import_character_model.py",
-    SETUP_WIZARD / "outline_import_setup" / "outline_importers.py",
+    SETUP_WIZARD / "materials" / "texture_import_setup" / "material_default_value_setters.py",
+    SETUP_WIZARD / "materials" / "material_data_import_setup" / "game_material_data_importers.py",
+    SETUP_WIZARD / "materials" / "material_data_import_setup" / "material_data_applier.py",
+    SETUP_WIZARD / "materials" / "replace_default_materials_setup" / "game_default_material_replacers.py",
+    SETUP_WIZARD / "materials" / "texture_import_setup" / "outline_texture_importers.py",
+    SETUP_WIZARD / "materials" / "texture_import_setup" / "game_texture_importers.py",
+    SETUP_WIZARD / "materials" / "texture_import_setup" / "texture_importer_types.py",
+    SETUP_WIZARD / "materials" / "geometry_nodes_setup" / "geometry_nodes_setups.py",
+    SETUP_WIZARD / "operators" / "genshin_import_character_model.py",
+    SETUP_WIZARD / "materials" / "outline_import_setup" / "outline_importers.py",
 ]
 
 

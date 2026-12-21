@@ -2,7 +2,7 @@ import bpy
 import os
 
 from setup_wizard.domain.shader_identifier_service import GenshinImpactShaders, ShaderIdentifierServiceFactory
-from setup_wizard.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
+from setup_wizard.materials.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
 from setup_wizard.utils.modifier_utils import has_modifier_property, get_modifier_property, set_modifier_property
 
 

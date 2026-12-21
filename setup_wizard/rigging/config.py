@@ -176,6 +176,17 @@ def apply_rig_config_to_armature(
             hub=hub,
         )
 
+    # Unified finger master curl drivers (X=.03, Y=.02, lock_scale=(False, False, True))
+    if not is_bangboo and hasattr(rig, "driver_add") and getattr(getattr(rig, "data", None), "bones", None) is not None:
+        from setup_wizard.rigging.post_rigify_passes import (
+            setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips,
+        )
+
+        counts["finger_drivers"] = setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(
+            rig,
+            verify_curl_polarity=True,
+        )
+
     # Rig hygiene: prune dangling constraints & invalid/missing-bone drivers
     if getattr(getattr(rig, "data", None), "bones", None) is not None:
         from setup_wizard.rigging.hygiene import run_rig_hygiene

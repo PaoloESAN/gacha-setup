@@ -1750,7 +1750,7 @@ def setup_common_face_materials_if_present():
         mname = mat.name.lower()
         if any(k in mname for k in ["common_face", "common_face_mask", "face_mask", "facemask"]):
             try:
-                from setup_wizard.replace_default_materials_setup.game_default_material_replacers import setup_common_face_material
+                from setup_wizard.materials.replace_default_materials_setup.game_default_material_replacers import setup_common_face_material
                 setup_common_face_material(mat)
             except Exception as ex:
                 print(f"Notice: Setting up common_face material {mat.name}: {ex}")

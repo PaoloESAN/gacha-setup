@@ -402,32 +402,9 @@ def rig_character(
                 if t_meta:
                     t_meta.align_roll(thumb_curl_vec)
 
-        # Copy rolls from metarig to character armature deformation bones
-        for bone in metarig_obj.data.edit_bones:
-            if "f_" in bone.name or "thumb" in bone.name:
-                for cand in [bone.name, "DEF-" + bone.name]:
-                    if cand in armature.edit_bones:
-                        armature.edit_bones[cand].roll = bone.roll
-
-        # Set primary rotation axis in Pose mode:
-        # Fingers keep "X" (curling into palm)
-        bpy.ops.object.mode_set(mode="POSE")
-        for fname in ["f_index.01", "f_middle.01", "f_ring.01", "f_pinky.01"]:
-            for side in [".L", ".R"]:
-                bone = metarig_obj.pose.bones.get(fname + side)
-                if bone and hasattr(bone, "rigify_parameters"):
-                    bone.rigify_parameters.make_extra_ik_control = True
-                    bone.rigify_parameters.primary_rotation_axis = "X"
-
-        # Thumb primary rotation axis matching ZZZ ('Z' on L, '-Z' on R)
-        b_thumb_l = metarig_obj.pose.bones.get("thumb.01.L")
-        if b_thumb_l and hasattr(b_thumb_l, "rigify_parameters"):
-            b_thumb_l.rigify_parameters.make_extra_ik_control = True
-            b_thumb_l.rigify_parameters.primary_rotation_axis = "Z"
-        b_thumb_r = metarig_obj.pose.bones.get("thumb.01.R")
-        if b_thumb_r and hasattr(b_thumb_r, "rigify_parameters"):
-            b_thumb_r.rigify_parameters.make_extra_ik_control = True
-            b_thumb_r.rigify_parameters.primary_rotation_axis = "-Z"
+        # Unified anatomical finger roll alignment & primary_rotation_axis = "X"
+        from setup_wizard.rigging.finger_rig import align_metarig_fingers_uniform
+        align_metarig_fingers_uniform(metarig_obj, orig_armature_obj=obj, enable_finger_ik=True)
         bpy.ops.object.mode_set(mode="EDIT")
 
         # Align metarig breast bones to character's actual breast bones
@@ -1193,7 +1170,7 @@ def rig_character(
     # 17. Organize collections: Light goes with the character rig, the legacy
     # Lighting collection is dissolved (never nested in WGTS).
     try:
-        from setup_wizard.set_up_head_driver import organize_ake_lighting_collections
+        from setup_wizard.operators.set_up_head_driver import organize_ake_lighting_collections
         organize_ake_lighting_collections(context, rigifyr)
     except Exception as e_org:
         print(f"[AKE RIG] Notice organizing Lighting and WGTS collections: {e_org}")

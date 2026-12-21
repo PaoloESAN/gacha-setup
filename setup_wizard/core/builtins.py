@@ -16,7 +16,7 @@ ROOT_SHAPE_BLEND = SETUP_WIZARD_ROOT / "character_rig_setup" / "RootShape.blend"
 
 def _supports_eye_through_hair() -> bool:
     try:
-        from setup_wizard.utilites.eye_through_hair import supports_eye_through_hair
+        from setup_wizard.utilities.eye_through_hair import supports_eye_through_hair
         return bool(supports_eye_through_hair())
     except Exception:
         return True

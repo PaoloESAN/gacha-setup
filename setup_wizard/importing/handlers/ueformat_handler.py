@@ -10,7 +10,7 @@ from setup_wizard.importing.format_registry import FormatHandler, ImportRequest,
 def _import_ueformat(ctx, model_path: Path, request: ImportRequest) -> ImportResult:
     import bpy
     from setup_wizard.domain.game_types import GameType
-    from setup_wizard.genshin_import_character_model import (
+    from setup_wizard.operators.genshin_import_character_model import (
         _import_wuwa_uemodel,
         import_nte_character_model,
         import_sp_character_model,

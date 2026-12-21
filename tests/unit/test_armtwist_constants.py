@@ -12,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.mark.unit
 def test_armtwist_operator_has_no_shadowed_forearm_constants():
-    src_path = REPO_ROOT / "setup_wizard" / "misc_operations.py"
+    src_path = REPO_ROOT / "setup_wizard" / "operators" / "misc_operations.py"
     tree = ast.parse(src_path.read_text(encoding="utf-8"), filename=str(src_path))
     target_cls = next(
         node

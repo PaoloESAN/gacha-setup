@@ -189,7 +189,7 @@ assert abs(ovs[0].value - 0.16) < 1e-5
 assert ovs[0].locked is True
 
 # 5. Multi-extension utilities coexist safely and missing operators are filtered cleanly
-from setup_wizard.utilites.ui import CSW_PT_Utilities_UI_Layout, _visible_utilities
+from setup_wizard.utilities.ui import CSW_PT_Utilities_UI_Layout, _visible_utilities
 
 class _ExtOneOp(bpy.types.Operator):
     bl_idname = "ext_one.apply_pose"

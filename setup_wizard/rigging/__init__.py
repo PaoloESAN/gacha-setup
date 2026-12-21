@@ -31,6 +31,13 @@ from setup_wizard.rigging.direct_metarig import (
     convert_bone_names_to_rigify_deform,
     extract_direct_rigify_metarig,
 )
+from setup_wizard.rigging.finger_rig import (
+    FINGER_DIGITS,
+    FOUR_FINGERS,
+    align_metarig_fingers_uniform,
+    compute_hand_palm_frame,
+    setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips,
+)
 from setup_wizard.rigging.humanoid_pipeline import (
     DirectRigifyMetarigBuilder,
     ExpyKitMetarigBuilder,
@@ -76,6 +83,8 @@ __all__ = [
     "DEFAULT_CHILD_OF_BONES",
     "DirectRigifyMetarigBuilder",
     "ExpyKitMetarigBuilder",
+    "FINGER_DIGITS",
+    "FOUR_FINGERS",
     "GI_FACE_PLATE_BONE_NAMES",
     "HI3_RIG_PROFILE",
     "HNA_RIG_PROFILE",
@@ -89,6 +98,7 @@ __all__ = [
     "SP_UE5_TO_BIP001_MAP",
     "STANDARD_RENAME_BONES_LIST",
     "add_default_child_of_constraints",
+    "align_metarig_fingers_uniform",
     "apply_collection_visibility",
     "apply_rig_config_to_armature",
     "apply_widget_pack_to_rig",
@@ -100,6 +110,7 @@ __all__ = [
     "build_standard_rig_ui_splices",
     "cleanup_rig_log_and_isolate_wgts",
     "compute_finger_curl_sign_analytical",
+    "compute_hand_palm_frame",
     "configure_initial_layer_visibility",
     "convert_bone_names_to_rigify_deform",
     "deselect_all_pose_bones",
@@ -117,5 +128,6 @@ __all__ = [
     "resolve_bip001_map",
     "run_bip001_rigify_core",
     "run_rig_hygiene",
+    "setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips",
     "setup_head_controller",
 ]

@@ -38,11 +38,11 @@ else:
         sys.modules.pop(_mod_name, None)
 
     import setup_wizard.addon_updater.addon_updater_ops as addon_updater_ops
-    import setup_wizard.genshin_setup_wizard
+    import setup_wizard.operators.genshin_setup_wizard
     import setup_wizard.services.isolation
     import setup_wizard.ui.addon_icon_manager as addon_icon_manager
     import setup_wizard.ui.gi_ui_setup_wizard_menu
-    from setup_wizard.sp_operations import (
+    from setup_wizard.operators.sp_operations import (
         SP_OT_SilverPalaceSetupWizardUI,
         SP_OT_SetUpCharacter,
         SP_OT_SetUpMaterials,
@@ -82,7 +82,7 @@ else:
         CharacterRiggerPropertyGroup,
         CharacterRiggerPropertyManager,
     )
-    from setup_wizard.genshin_compositing_node_setup import (
+    from setup_wizard.operators.genshin_compositing_node_setup import (
         GI_OT_PostProcessingCompositingSetup,
     )
     from setup_wizard.ui.compositor_setup import (
@@ -90,7 +90,7 @@ else:
         GACHA_PT_CompositorSetup,
         GACHA_PT_CompositorBasicSetup,
     )
-    from setup_wizard.genshin_import_character_model import (
+    from setup_wizard.operators.genshin_import_character_model import (
         GI_OT_SetUpCharacter,
         HSR_OT_SetUpCharacter,
         ZZZ_OT_SetUpCharacter,
@@ -103,7 +103,7 @@ else:
         GI_OT_ClearPose,
         GI_OT_ReorientBones,
     )
-    from setup_wizard.genshin_import_materials import (
+    from setup_wizard.operators.genshin_import_materials import (
         GI_OT_SetUpMaterials,
         HSR_OT_SetUpMaterials,
         ZZZ_OT_SetUpMaterials,
@@ -118,7 +118,7 @@ else:
         HNA_OT_SetUpMaterials,
     )
 
-    from setup_wizard.genshin_import_outlines import (
+    from setup_wizard.operators.genshin_import_outlines import (
         GI_OT_SetUpOutlines,
         HSR_OT_SetUpOutlines,
         ZZZ_OT_SetUpOutlines,
@@ -127,8 +127,8 @@ else:
         HI3_OT_SetUpOutlines,
         HNA_OT_SetUpOutlines,
     )
-    from setup_wizard.genshin_animate_mode import GI_OT_ToggleAnimateMode
-    from setup_wizard.genshin_setup_wizard import (
+    from setup_wizard.operators.genshin_animate_mode import GI_OT_ToggleAnimateMode
+    from setup_wizard.operators.genshin_setup_wizard import (
         GI_OT_GenshinSetupWizardUI,
         HSR_OT_HonkaiStarRailSetupWizardUI,
         PGR_OT_SetupWizardUI,
@@ -140,16 +140,16 @@ else:
         AKE_OT_ArknightsEndfieldSetupWizardUI,
         setup_dependencies,
     )
-    from setup_wizard.genshin_setup_wizard import (
+    from setup_wizard.operators.genshin_setup_wizard import (
         register as register_genshin_setup_wizard,
     )
     from setup_wizard.milastra import MILASTRA_OT_SetupWizardUI
-    from setup_wizard.set_up_head_driver import (
+    from setup_wizard.operators.set_up_head_driver import (
         ZZZ_OT_SetUpHeadDriver,
         WW_OT_SetUpHeadDriver,
         AKE_OT_SetUpHeadDriver,
     )
-    from setup_wizard.misc_operations import (
+    from setup_wizard.operators.misc_operations import (
         HNA_OT_ApplyMaterialSettings,
         HYV_OT_FixLightDirection,
         ZZZ_OT_RenameCollectionAndRig,
@@ -157,7 +157,7 @@ else:
         ZZZ_OT_SetupBloom,
     )
     from setup_wizard.services.zzz_outline_mask_service import ZZZ_OT_CreateFaceOutlineMask
-    from setup_wizard.misc_final_steps import (
+    from setup_wizard.operators.misc_final_steps import (
         GI_OT_FixTransformations,
         GI_OT_FinishSetup,
         HSR_OT_FinishSetup,
@@ -181,7 +181,7 @@ else:
         unregister_ake_properties,
         ake_frame_change_handler,
     )
-    from setup_wizard.wuwa_operations import (
+    from setup_wizard.operators.wuwa_operations import (
         WW_OT_ToggleAnimateMode,
         WW_OT_ToggleOutlines,
         WW_OT_ToggleHairTrans,
@@ -225,11 +225,11 @@ else:
         CSW_OT_SelectGame,
         CSW_MT_GameSelectorMenu,
     )
-    from setup_wizard.utilites.ui import CSW_PT_Utilities_UI_Layout, CSW_OT_JideehCamera
-    from setup_wizard.utilites.vmd_motion import CSW_OT_ApplyVMD
-    from setup_wizard.utilites.jideeh_cam_rig import CSW_OT_CreateCameraPro, CSW_OT_CreateJideehCamrig
-    from setup_wizard.utilites.eye_through_hair import CSW_OT_EyeThroughHair
-    from setup_wizard.utilites.hair_shadows import CSW_OT_HairShadows
+    from setup_wizard.utilities.ui import CSW_PT_Utilities_UI_Layout, CSW_OT_JideehCamera
+    from setup_wizard.utilities.vmd_motion import CSW_OT_ApplyVMD
+    from setup_wizard.utilities.jideeh_cam_rig import CSW_OT_CreateCameraPro, CSW_OT_CreateJideehCamrig
+    from setup_wizard.utilities.eye_through_hair import CSW_OT_EyeThroughHair
+    from setup_wizard.utilities.hair_shadows import CSW_OT_HairShadows
 
     from setup_wizard.ui.zzz_ui_setup_wizard_menu import (
         ZZZ_PT_Rig_Character_Settings,
@@ -493,7 +493,7 @@ else:
         register_fresnel_repair()
         from setup_wizard.utils.genshin_engine_nodes import register as register_genshin_engine_nodes
         register_genshin_engine_nodes()
-        from setup_wizard.utilites.new_lights import register as register_new_lights
+        from setup_wizard.utilities.new_lights import register as register_new_lights
         register_new_lights()
         register_wuwa_properties()
         register_zzz_properties()
@@ -552,7 +552,7 @@ else:
         _global_settings.unregister()
         from setup_wizard.ui.settings_engine import panel as _ext_settings_panel
         _ext_settings_panel.unregister()
-        from setup_wizard.utilites.new_lights import unregister as unregister_new_lights
+        from setup_wizard.utilities.new_lights import unregister as unregister_new_lights
         unregister_new_lights()
         from setup_wizard.character_rig_setup.lighting_panel_setup import unregister_fresnel_repair
         unregister_fresnel_repair()
@@ -584,7 +584,7 @@ else:
         unregister_wuwa_properties()
         setup_wizard.services.isolation.unregister()
         try:
-            setup_wizard.genshin_setup_wizard.unregister()
+            setup_wizard.operators.genshin_setup_wizard.unregister()
         except Exception:
             pass
         for cls in reversed(classes):

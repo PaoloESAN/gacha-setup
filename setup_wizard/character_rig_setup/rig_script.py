@@ -9,7 +9,7 @@ import addon_utils
 import bpy
 from mathutils import Color, Vector
 
-from setup_wizard.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
+from setup_wizard.materials.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
 from setup_wizard.character_rig_setup.rig_ui_utils import (
     extract_clean_character_name,
     setup_standard_bone_collections,
@@ -296,7 +296,7 @@ def rig_character(
 
     # Reuse import-time calibration instead of flattening the fitted sclera
     # pivots back to the iris height just before generating the rig.
-    from setup_wizard.genshin_import_character_model import align_eye_bones
+    from setup_wizard.operators.genshin_import_character_model import align_eye_bones
     align_eye_bones(head_bone_arm_target)
 
     bpy.ops.object.mode_set(mode="EDIT")
@@ -1060,14 +1060,7 @@ def rig_character(
             if metarm.edit_bones.get("breast.R"):
                 metarm.edit_bones.remove(metarm.edit_bones["breast.R"])
 
-        # Set primary rotation axis ('Z' on .L, '-Z' on .R)
         bpy.ops.object.mode_set(mode="OBJECT")
-        metapose = metarig_obj.pose
-        for fname in ["thumb", "f_index", "f_middle", "f_ring", "f_pinky"]:
-            for side, axis in ((".L", "Z"), (".R", "-Z")):
-                b = metapose.bones.get(f"{fname}.01{side}")
-                if b and hasattr(b, "rigify_parameters"):
-                    b.rigify_parameters.primary_rotation_axis = axis
 
     ## This part corrects metarm finger rolls
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -1092,82 +1085,10 @@ def rig_character(
             hand_b.tail = hand_b.head + arm_vec * 0.05
             hand_b.align_roll(forward_target)
 
-    for side in [".L", ".R"]:
-        hand_mb = metarm.edit_bones.get("hand" + side)
-        hand_ab = armature.edit_bones.get("hand" + side) or armature.edit_bones.get("DEF-hand" + side)
-
-        # 1. Determine index finger's plane normal as reference for all fingers
-        index_chain = []
-        for idx in ["01", "02", "03"]:
-            b_meta = metarm.edit_bones.get(f"f_index.{idx}{side}")
-            if b_meta:
-                index_chain.append(b_meta)
-
-        index_plane_normal = None
-        if len(index_chain) >= 2:
-            dir1 = (index_chain[0].tail - index_chain[0].head).normalized()
-            dir2 = (index_chain[1].tail - index_chain[1].head).normalized()
-            cross_vec = dir1.cross(dir2)
-            if cross_vec.length > 0.0001:
-                index_plane_normal = cross_vec.normalized()
-
-        if not index_plane_normal and hand_mb:
-            index_plane_normal = hand_mb.matrix.col[2].to_3d().normalized()
-        elif not index_plane_normal and hand_ab:
-            index_plane_normal = hand_ab.matrix.col[2].to_3d().normalized()
-
-        if not index_plane_normal:
-            continue
-
-        # 2. Align f_index, f_middle, f_ring, f_pinky so local +Z is the knuckle hinge axis
-        # (pointing from index toward pinky so 'Z' on .L and '-Z' on .R curl into palm)
-        f_idx_01 = metarm.edit_bones.get(f"f_index.01{side}")
-        f_pnk_01 = metarm.edit_bones.get(f"f_pinky.01{side}")
-        knuckle_vec = None
-        if f_idx_01 and f_pnk_01:
-            kv = f_pnk_01.head - f_idx_01.head
-            if kv.length > 0.0001:
-                knuckle_vec = kv.normalized()
-
-        hinge_target = index_plane_normal
-        if knuckle_vec and hinge_target.dot(knuckle_vec) < 0:
-            hinge_target = -hinge_target
-
-        for fname in ["f_index", "f_middle", "f_ring", "f_pinky"]:
-            chain = []
-            for idx in ["01", "02", "03"]:
-                b_meta = metarm.edit_bones.get(f"{fname}.{idx}{side}")
-                if b_meta:
-                    chain.append(b_meta)
-
-            if not chain:
-                continue
-
-            for b_meta in chain:
-                b_meta.align_roll(hinge_target)
-
-                orig_b = (
-                    armature.edit_bones.get(b_meta.name)
-                    or armature.edit_bones.get("DEF-" + b_meta.name)
-                    or armature.edit_bones.get(b_meta.name.replace(".0", "0"))
-                )
-                if orig_b:
-                    orig_b.roll = b_meta.roll
-
-        # 3. Align thumb rolls so 'Z' on .L and '-Z' on .R curl into palm
-        sign = 1.0 if side == ".L" else -1.0
-        thumb_curl_vec = Vector((sign * 0.855, 0.362, -0.373)).normalized()
-        for idx in ["01", "02", "03"]:
-            t_meta = metarm.edit_bones.get(f"thumb.{idx}{side}")
-            if t_meta:
-                t_meta.align_roll(thumb_curl_vec)
-                orig_b = (
-                    armature.edit_bones.get(t_meta.name)
-                    or armature.edit_bones.get("DEF-" + t_meta.name)
-                    or armature.edit_bones.get(t_meta.name.replace(".0", "0"))
-                )
-                if orig_b:
-                    orig_b.roll = t_meta.roll
+    # Unified anatomical finger roll alignment & primary_rotation_axis = "X"
+    # (1:1 parity with dedosBienHecho.blend: Y curls .02, X curls .03, master +X curls .01).
+    from setup_wizard.rigging.finger_rig import align_metarig_fingers_uniform
+    align_metarig_fingers_uniform(metarig_obj, orig_armature_obj=obj, enable_finger_ik=(not kachina))
 
     if "shoulder.L" in metarm.edit_bones:
         metarm.edit_bones["shoulder.L"].align_roll(Vector((0, 0, 1)))
@@ -1668,83 +1589,15 @@ def rig_character(
 
         bpy.ops.object.mode_set(mode="POSE")
 
-    # Correct finger drivers for all characters so scaling master down curls down (toward palm)
-    # and scaling up rotates up (toward back of hand).
-    # NOTE: the required expression sign depends on each model's finger orientation (metarig
-    # rolls): e.g. Diluc and Citlali curl opposite directions with the same expression, so no
-    # static sign works for every character. The polarity is therefore verified functionally
-    # per side: f_middle master is posed at 0.9 and the DEF fingertip must move toward the
-    # palm side (derived from rest geometry + hand chirality); otherwise that side's f_*
-    # drivers are flipped. Thumbs keep the default sign (verified palm-ward).
-    FINGER_DIGITS = ("f_index", "f_middle", "f_ring", "f_pinky")
+    # Correct finger drivers for all characters so scaling master Y curls .02 and X curls .03
+    # inward toward the palm (per-digit local axis & sign computed analytically from rest geometry).
     bpy.ops.object.mode_set(mode="POSE")
     target_rig = rigifyr if (kachina and "rigifyr" in locals() and rigifyr) else rig
-    if target_rig and target_rig.animation_data:
-        for oDrv in target_rig.animation_data.drivers:
-            if "_drv" in oDrv.data_path and "rotation_euler" in oDrv.data_path:
-                if ".R" in oDrv.data_path:
-                    oDrv.driver.expression = "-((1-sy)*pi)"
-                else:
-                    oDrv.driver.expression = "((1-sy)*pi)"
-            for variable in oDrv.driver.variables:
-                for target in variable.targets:
-                    if ".03" in oDrv.data_path and target.data_path[-7:] == "scale.y":
-                        target.data_path = target.data_path[:-1] + "x"
-
-    try:
-        if target_rig and target_rig.animation_data:
-            bpy.context.view_layer.objects.active = target_rig
-            for side in (".L", ".R"):
-                db = target_rig.data.bones
-                kn = db.get(f"DEF-f_middle.01{side}")
-                tp = db.get(f"DEF-f_middle.03{side}") or db.get(f"DEF-f_middle.02{side}")
-                th = db.get(f"DEF-thumb.03{side}") or db.get(f"DEF-thumb.02{side}")
-                master = target_rig.pose.bones.get(f"f_middle.01_master{side}")
-                tip_pb = target_rig.pose.bones.get(tp.name) if tp else None
-                if not (kn and tp and th and master and tip_pb):
-                    continue
-                fv = tp.tail_local - kn.head_local
-                tv = th.tail_local - kn.head_local
-                if fv.length < 1e-6 or tv.length < 1e-6:
-                    continue
-                fv.normalize()
-                tv.normalize()
-                palm = fv.cross(tv) if side == ".L" else tv.cross(fv)
-                if palm.length < 1e-6:
-                    continue
-                palm.normalize()
-                bpy.context.view_layer.update()
-                p0 = (target_rig.matrix_world @ tip_pb.tail).copy()
-                master.scale = (1.0, 0.9, 1.0)
-                bpy.context.view_layer.update()
-                d = (target_rig.matrix_world @ tip_pb.tail) - p0
-                master.scale = (1.0, 1.0, 1.0)
-                bpy.context.view_layer.update()
-                if d.length < 1e-6:
-                    continue
-                if d.normalized().dot(palm) < 0.0:
-                    for oDrv in target_rig.animation_data.drivers:
-                        dp = oDrv.data_path
-                        if "_drv" in dp and "rotation_euler" in dp and side in dp and any(g in dp for g in FINGER_DIGITS):
-                            expr = oDrv.driver.expression.strip()
-                            oDrv.driver.expression = expr[1:] if expr.startswith("-") else f"-{expr}"
-    except Exception as ex_finger_polarity:
-        print(f"[RIG] finger polarity check notice: {ex_finger_polarity}")
-
-    fingerlist = [
-        "thumb.01_master",
-        "f_index.01_master",
-        "f_middle.01_master",
-        "f_ring.01_master",
-        "f_pinky.01_master",
-    ]
-
-    for side in [".L", ".R"]:
-        for bone in fingerlist:
-            try:
-                rig.pose.bones[bone + side].lock_scale[0] = False
-            except:
-                pass
+    if target_rig:
+        setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(
+            target_rig,
+            verify_curl_polarity=True,
+        )
 
     # Fix face shading being offset 90 degrees
     bpy.ops.object.mode_set(mode="OBJECT")

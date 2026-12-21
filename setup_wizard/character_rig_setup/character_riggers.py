@@ -28,7 +28,7 @@ from setup_wizard.import_order import GENSHIN_RIGIFY_BONE_SHAPES_FILE_PATH, Next
     get_cache
 
 from setup_wizard.character_rig_setup.character_rigger_props import CharacterRiggerPropertyGroup
-from setup_wizard.texture_import_setup.texture_node_names import TextureNodeNames, V1_GenshinImpactTextureNodeNames, V2_GenshinImpactTextureNodeNames, V3_GenshinImpactTextureNodeNames, V4_GenshinImpactTextureNodeNames
+from setup_wizard.materials.texture_import_setup.texture_node_names import TextureNodeNames, V1_GenshinImpactTextureNodeNames, V2_GenshinImpactTextureNodeNames, V3_GenshinImpactTextureNodeNames, V4_GenshinImpactTextureNodeNames
 from setup_wizard.utils.modifier_utils import get_modifier_property, set_modifier_property
 
 class CharacterRiggerFactory:
@@ -1247,7 +1247,7 @@ class HonkaiStarRailCharacterRigger(CharacterRigger):
         if cache_enabled and filepath:
             cache_using_cache_key(get_cache(cache_enabled), self.rigify_bone_shapes_file_path, filepath)
 
-        from setup_wizard.geometry_nodes_setup.geometry_nodes_setups import refresh_hsr_outline_scale
+        from setup_wizard.materials.geometry_nodes_setup.geometry_nodes_setups import refresh_hsr_outline_scale
         refresh_hsr_outline_scale(self.context)
 
         self.blender_operator.report({'INFO'}, 'Successfully rigged HSR character')
@@ -1981,7 +1981,7 @@ class ArknightsEndfieldCharacterRigger(CharacterRigger):
             print(f"[AKE Rig Warning] Isaac face rig setup error: {e_face}")
 
         try:
-            from setup_wizard.set_up_head_driver import setup_ake_head_driver_system
+            from setup_wizard.operators.set_up_head_driver import setup_ake_head_driver_system
             setup_ake_head_driver_system(self.context)
         except Exception as e_hd:
             print(f"[AKE Rig Warning] Head driver setup notice: {e_hd}")

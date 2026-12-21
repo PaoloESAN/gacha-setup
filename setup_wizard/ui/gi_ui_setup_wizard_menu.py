@@ -1,5 +1,5 @@
 from setup_wizard.character_rig_setup.rig_ui_utils import rig_conversion_available
-from setup_wizard.utilites.new_lights import draw_lights_plus
+from setup_wizard.utilities.new_lights import draw_lights_plus
 # Author: michael-gh1
 
 import bpy
@@ -775,7 +775,7 @@ def sync_genshin_shader_properties(scene=None, context=None):
 
     # 4c. Character-specific shader overrides (e.g. Danica face Cold/Warm Shadow Color 2 & 3 pure white)
     try:
-        from setup_wizard.replace_default_materials_setup.game_default_material_replacers import apply_character_shader_overrides
+        from setup_wizard.materials.replace_default_materials_setup.game_default_material_replacers import apply_character_shader_overrides
         apply_character_shader_overrides()
     except Exception:
         pass
@@ -891,7 +891,7 @@ def pull_gi_panel_values(scene, context, force=False):
                 scene.gi_light_mode = final_mode
 
             # Pull animate mode saved on this armature
-            from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
+            from setup_wizard.operators.genshin_animate_mode import is_genshin_animate_mode
             scene["gi_animate_mode"] = bool(is_genshin_animate_mode(arm, context=context))
 
             if mats:
@@ -1447,7 +1447,7 @@ class GI_OT_SetupLightingPanel(Operator):
             get_character_materials,
             _iter_rig_meshes,
         )
-        from setup_wizard.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
+        from setup_wizard.materials.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
         from setup_wizard.utils.modifier_utils import set_modifier_property
         from setup_wizard.character_rig_setup.lighting_panel_setup import (
             LightingPanelFileNamesFactory,
@@ -1621,7 +1621,7 @@ class GI_OT_SelectLightingPanel(Operator):
 
     def execute(self, context):
         from setup_wizard.ui.character_settings_utils import resolve_settings_armature
-        from setup_wizard.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
+        from setup_wizard.materials.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
         arm = resolve_settings_armature(context)
         if not arm:
             return {'CANCELLED'}

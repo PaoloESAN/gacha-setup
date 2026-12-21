@@ -77,7 +77,7 @@ def setup_defaults(context, game):
     elif game in HYV_GAMES:
         return call_compositor_operator('hoyoverse.post_processing_default_settings', game)
     elif game == 'NEVERNESS_TO_EVERNESS':
-        from setup_wizard.genshin_compositing_node_setup import get_node_tree
+        from setup_wizard.operators.genshin_compositing_node_setup import get_node_tree
         scene.render.film_transparent = False
         tree = get_node_tree(scene)
         if hasattr(tree, 'use_two_pass'):

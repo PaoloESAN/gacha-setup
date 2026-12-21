@@ -301,7 +301,7 @@ def test_bip001_rig_profiles_and_thin_wrappers():
     assert PGR_RIG_PROFILE.symmetrize_l_r_physics_bones is False
     assert PGR_RIG_PROFILE.reparent_orphan_physics_bones is True
     assert PGR_RIG_PROFILE.retarget_meshes_after_join is True
-    assert math.isclose(PGR_RIG_PROFILE.post_rigify_finger_roll_offset, math.pi / 2)
+    assert PGR_RIG_PROFILE.post_rigify_finger_roll_offset == 0.0
     assert PGR_RIG_PROFILE.breast_widget_mode == "tail_offset"
     assert PGR_RIG_PROFILE.run_pgr_visual_widgets is True
     assert ("OppeinBoneL01", "DEF-breast.L") in PGR_RIG_PROFILE.extra_bone_map
@@ -418,3 +418,39 @@ def test_direct_metarig_maps_and_no_expykit_required():
     assert len(humanoid_profiles) >= 9
     for prof in humanoid_profiles:
         assert prof.metarig_builder == "direct_rigify", f"{prof.id} still uses {prof.metarig_builder}"
+
+
+@pytest.mark.unit
+def test_unified_finger_rig_module_and_palm_frame_invariance():
+    import math
+    from setup_wizard.rigging.finger_rig import (
+        FINGER_DIGITS,
+        FOUR_FINGERS,
+        align_metarig_fingers_uniform,
+        compute_hand_palm_frame,
+        setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips,
+    )
+
+    assert len(FINGER_DIGITS) == 5 and len(FOUR_FINGERS) == 4
+    assert align_metarig_fingers_uniform(None) == 0
+    assert setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(None) == 0
+
+    palm_l, thumb_l = compute_hand_palm_frame(
+        ".L",
+        [(0.6, 0.0, -0.8), (0.6, 0.0, -0.8), (0.6, 0.0, -0.8), (0.6, 0.0, -0.8)],
+        (0.0, 1.0, 0.0),
+    )
+    assert palm_l is not None and thumb_l is not None
+    assert abs(math.sqrt(sum(c * c for c in palm_l)) - 1.0) < 1e-6
+    assert abs(math.sqrt(sum(c * c for c in thumb_l)) - 1.0) < 1e-6
+    assert palm_l[0] < -0.7 and palm_l[2] < -0.5
+
+    palm_r, thumb_r = compute_hand_palm_frame(
+        ".R",
+        [(-0.6, 0.0, -0.8), (-0.6, 0.0, -0.8)],
+        (0.0, 1.0, 0.0),
+    )
+    assert palm_r is not None and thumb_r is not None
+    assert palm_r[0] > 0.7 and palm_r[2] < -0.5
+    assert abs(palm_r[0] + palm_l[0]) < 1e-6
+    assert abs(palm_r[2] - palm_l[2]) < 1e-6

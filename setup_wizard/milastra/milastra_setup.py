@@ -11,7 +11,7 @@ from bpy.types import Operator
 from bpy_extras.io_utils import ImportHelper
 
 from setup_wizard.domain.game_types import GameType
-from setup_wizard.genshin_import_character_model import (
+from setup_wizard.operators.genshin_import_character_model import (
     SHADER_COLOR_ATTRIBUTE_NAME,
     _execute_fbx_import,
     clear_armature_pose,

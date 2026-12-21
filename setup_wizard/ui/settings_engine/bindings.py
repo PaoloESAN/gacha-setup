@@ -80,7 +80,7 @@ def draw_animate_mode_button(
     """Draw the unified Enable/Disable Animate Mode operator button."""
     if is_active is None:
         try:
-            from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
+            from setup_wizard.operators.genshin_animate_mode import is_genshin_animate_mode
 
             is_anim = bool(is_genshin_animate_mode(arm, context=context))
         except Exception:
@@ -331,25 +331,47 @@ def prune_empty_shader_actions(action_names: Sequence[str]) -> int:
 
     umap = bpy.data.user_map(subset=set(empty_actions))
     pruned = 0
-    for act in empty_actions:
-        for owner in list(umap.get(act, ())):
-            target_tree = None
-            if isinstance(owner, bpy.types.ShaderNodeTree):
-                target_tree = owner
-            elif isinstance(owner, bpy.types.Material) and getattr(owner, "node_tree", None) is not None:
-                target_tree = owner.node_tree
-            if target_tree is None:
-                continue
-            ad = getattr(target_tree, "animation_data", None)
-            if ad is None or ad.action != act:
-                continue
-            has_drivers = bool(ad.drivers and len(ad.drivers) > 0)
-            has_nla = bool(ad.nla_tracks and any(t.strips for t in ad.nla_tracks))
+
+    def _detach_action_from_tree(target_tree, act) -> bool:
+        ad = getattr(target_tree, "animation_data", None)
+        if ad is None:
+            return False
+        has_drivers = bool(ad.drivers and len(ad.drivers) > 0)
+        has_nla = bool(ad.nla_tracks and any(t.strips for t in ad.nla_tracks))
+        if ad.action == act:
             if has_drivers or has_nla:
                 ad.action = None
             else:
                 target_tree.animation_data_clear()
-            pruned += 1
+            return True
+        if ad.action is None and not has_drivers and not has_nla:
+            target_tree.animation_data_clear()
+            return True
+        return False
+
+    for act in empty_actions:
+        owners = list(umap.get(act, ()))
+        if owners:
+            for owner in owners:
+                target_tree = None
+                if isinstance(owner, bpy.types.ShaderNodeTree):
+                    target_tree = owner
+                elif isinstance(owner, bpy.types.Material) and getattr(owner, "node_tree", None) is not None:
+                    target_tree = owner.node_tree
+                if target_tree is not None and _detach_action_from_tree(target_tree, act):
+                    pruned += 1
+        else:
+            # Blender 4.1.x omits ShaderNodeTree.animation_data.action from user_map();
+            # fall back to character-scoped node groups and materials.
+            from setup_wizard.materials.scope import iter_scoped_materials, iter_scoped_node_groups
+
+            for ng in iter_scoped_node_groups():
+                if _detach_action_from_tree(ng, act):
+                    pruned += 1
+            for mat in iter_scoped_materials():
+                nt = getattr(mat, "node_tree", None)
+                if nt is not None and _detach_action_from_tree(nt, act):
+                    pruned += 1
 
     for act in empty_actions:
         try:

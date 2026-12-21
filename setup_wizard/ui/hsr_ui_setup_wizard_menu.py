@@ -1,4 +1,4 @@
-from setup_wizard.utilites.new_lights import draw_lights_plus
+from setup_wizard.utilities.new_lights import draw_lights_plus
 # Author: michael-gh1
 
 import bpy
@@ -763,7 +763,7 @@ class HSR_OT_SelectLightingPanel(bpy.types.Operator):
 
     def execute(self, context):
         from setup_wizard.ui.character_settings_utils import resolve_settings_armature
-        from setup_wizard.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
+        from setup_wizard.materials.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
         arm = resolve_settings_armature(context)
         if not arm:
             return {'CANCELLED'}

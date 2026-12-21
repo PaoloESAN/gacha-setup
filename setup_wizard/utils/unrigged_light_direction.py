@@ -12,7 +12,7 @@ LIGHT_DIRECTION_GAMES = {
 
 
 def setup_unrigged_light_direction(context, game_type, target_object=None):
-    from setup_wizard.genshin_import_character_model import is_rigging_disabled
+    from setup_wizard.operators.genshin_import_character_model import is_rigging_disabled
 
     if game_type not in LIGHT_DIRECTION_GAMES or not is_rigging_disabled(context):
         return None

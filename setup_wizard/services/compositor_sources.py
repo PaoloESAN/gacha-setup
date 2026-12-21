@@ -1,7 +1,7 @@
 """Load compositor assets by source file, independently of colliding group names."""
 import bpy
 
-from setup_wizard.genshin_compositing_node_setup import get_node_tree, get_output_node_type
+from setup_wizard.operators.genshin_compositing_node_setup import get_node_tree, get_output_node_type
 
 
 def load_group(filepath, name):

@@ -877,82 +877,10 @@ def setup_neck_and_head_follow(neck_follow_value: float = 1.0, head_follow_value
                     torso_pb["head_follow"] = head_follow_value
 
 
-def setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(
-    rigified_rig: Any,
-    verify_curl_polarity: bool = True,
-) -> None:
-    import bpy
-
-    if not rigified_rig or not rigified_rig.pose:
-        return
-    bpy.context.view_layer.objects.active = rigified_rig
-    bpy.ops.object.mode_set(mode="POSE")
-
-    if rigified_rig.animation_data:
-        if verify_curl_polarity:
-            for oDrv in list(rigified_rig.animation_data.drivers):
-                if "_drv" in oDrv.data_path and "rotation_euler" in oDrv.data_path and oDrv.array_index != 0:
-                    try:
-                        rigified_rig.animation_data.drivers.remove(oDrv)
-                    except Exception:
-                        pass
-
-        for oDrv in rigified_rig.animation_data.drivers:
-            if verify_curl_polarity and "_drv" in oDrv.data_path and "rotation_euler" in oDrv.data_path:
-                oDrv.array_index = 0
-                oDrv.driver.expression = "((1-sy)*pi)"
-            for variable in oDrv.driver.variables:
-                for target in variable.targets:
-                    if ".03" in oDrv.data_path and target.data_path[-7:] == "scale.y":
-                        target.data_path = target.data_path[:-1] + "x"
-
-        if verify_curl_polarity:
-            all_digits = ("f_index", "f_middle", "f_ring", "f_pinky", "thumb")
-            for side in (".L", ".R"):
-                db = rigified_rig.data.bones
-                idx_kn = db.get(f"DEF-f_index.01{side}")
-                pnk_kn = db.get(f"DEF-f_pinky.01{side}") or db.get(f"DEF-f_ring.01{side}")
-                palm_in = None
-                v_across = None
-                if idx_kn and pnk_kn:
-                    v_finger = (idx_kn.tail_local - idx_kn.head_local).normalized()
-                    v_across = (pnk_kn.head_local - idx_kn.head_local).normalized()
-                    _p = v_across.cross(v_finger) if side == ".L" else v_finger.cross(v_across)
-                    if _p.length > 1e-6:
-                        palm_in = _p.normalized()
-                if palm_in is None or v_across is None:
-                    continue
-                palm_world = (rigified_rig.matrix_world.to_3x3() @ palm_in).normalized()
-                thumb_in_world = (
-                    rigified_rig.matrix_world.to_3x3() @ (0.15 * palm_in + 0.99 * v_across).normalized()
-                ).normalized()
-                for digit in all_digits:
-                    tp = db.get(f"DEF-{digit}.03{side}") or db.get(f"DEF-{digit}.02{side}")
-                    master = rigified_rig.pose.bones.get(f"{digit}.01_master{side}")
-                    tip_pb = rigified_rig.pose.bones.get(tp.name) if tp else None
-                    if not (master and tip_pb):
-                        continue
-                    expected_world = thumb_in_world if digit == "thumb" else palm_world
-                    bpy.context.view_layer.update()
-                    p0 = (rigified_rig.matrix_world @ tip_pb.tail).copy()
-                    master.scale = (1.0, 0.9, 1.0)
-                    bpy.context.view_layer.update()
-                    d = (rigified_rig.matrix_world @ tip_pb.tail) - p0
-                    master.scale = (1.0, 1.0, 1.0)
-                    bpy.context.view_layer.update()
-                    if d.length > 1e-6 and d.normalized().dot(expected_world) < 0.0:
-                        for oDrv in rigified_rig.animation_data.drivers:
-                            dp = oDrv.data_path
-                            if "_drv" in dp and "rotation_euler" in dp and side in dp and digit in dp:
-                                oDrv.driver.expression = "-((1-sy)*pi)"
-
-    fingerlist = ("thumb.01_master", "f_index.01_master", "f_middle.01_master", "f_ring.01_master", "f_pinky.01_master")
-    for side in (".L", ".R"):
-        for bone in fingerlist:
-            pb = rigified_rig.pose.bones.get(bone + side)
-            if pb:
-                pb.lock_scale[0] = False
-                pb.lock_scale[1] = False
+from setup_wizard.rigging.finger_rig import (
+    align_metarig_fingers_uniform,
+    setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips,
+)
 
 
 def searchForLayerCollection(layerColl: Any, coll_name: str) -> Any:

@@ -42,7 +42,7 @@ def iter_shader_image_nodes(tree, seen=None):
 
 
 def apply_weapon_properties(material, node, colors, floats):
-    from setup_wizard.material_data_import_setup.material_data_applier import V3_MaterialDataApplier
+    from setup_wizard.materials.material_data_import_setup.material_data_applier import V3_MaterialDataApplier
     _ensure_weapon_output(node)
 
     def set_value(name, value):

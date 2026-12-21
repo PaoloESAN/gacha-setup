@@ -574,22 +574,18 @@ def rig_character(
         # Rotating generated controls alone leaves Rigify's scale-driven curl
         # and IK hinges on the old axes. Generate all three from this roll.
         _align_limb_axes_and_bends(metarm_ebs)
-        _align_finger_axes(metarm_ebs, armature_ebs)
 
-        # Set primary rotation axis in Pose mode on metarig for fingers, thumb, and limbs
+        # Set primary rotation axis in Pose mode on metarig for limbs
         bpy.ops.object.mode_set(mode='POSE')
         metapose = metarig_obj.pose
         for limb_name in ("thigh.L", "thigh.R", "upper_arm.L", "upper_arm.R"):
             limb_pb = metapose.bones.get(limb_name)
             if limb_pb and hasattr(limb_pb, "rigify_parameters") and hasattr(limb_pb.rigify_parameters, "rotation_axis"):
                 limb_pb.rigify_parameters.rotation_axis = "x"
-        for fname in ["f_index", "f_middle", "f_ring", "f_pinky", "thumb"]:
-            for side in [".L", ".R"]:
-                p_b = metapose.bones.get(f"{fname}.01{side}")
-                if p_b and hasattr(p_b, 'rigify_parameters'):
-                    # WuWa lets Rigify infer the thumb hinge from its own
-                    # chain, instead of forcing the four-finger palm frame.
-                    p_b.rigify_parameters.primary_rotation_axis = "automatic" if fname == "thumb" else "X"
+
+        # Unified anatomical finger roll alignment & primary_rotation_axis = "X"
+        from setup_wizard.rigging.finger_rig import align_metarig_fingers_uniform
+        align_metarig_fingers_uniform(metarig_obj, orig_armature_obj=obj, enable_finger_ik=True)
 
         bpy.ops.object.mode_set(mode='OBJECT')
         bpy.ops.object.select_all(action='DESELECT')
@@ -730,20 +726,13 @@ def rig_character(
                 if ik_pb is not None:
                     ik_pb.ik_stretch = 0.0
 
-        # Allow uniform XYZ scaling on finger master controls without Z-axis lock distortion
-        for fname in ("f_index", "f_middle", "f_ring", "f_pinky", "thumb"):
-            for side in (".L", ".R"):
-                fm_pb = rigifyr.pose.bones.get(f"{fname}.01_master{side}")
-                if fm_pb is not None:
-                    fm_pb.lock_scale[:] = (False, False, False)
-
-        # Genshin/ZZZ parity: scale.x curls finger tip (.03), scale.y curls .01/.02
-        if getattr(rigifyr, "animation_data", None):
-            for oDrv in rigifyr.animation_data.drivers:
-                for variable in oDrv.driver.variables:
-                    for target in variable.targets:
-                        if ".03" in oDrv.data_path and target.data_path.endswith("scale.y"):
-                            target.data_path = target.data_path[:-1] + "x"
+        # Unified finger master curl drivers (Y curls .02, X curls .03, lock_scale=(False, False, True))
+        from setup_wizard.rigging.post_rigify_passes import (
+            setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips,
+        )
+        setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(
+            rigifyr, verify_curl_polarity=True
+        )
 
         # Ensure breast controls are unlocked
         for b_name in ("breast.L", "breast.R"):

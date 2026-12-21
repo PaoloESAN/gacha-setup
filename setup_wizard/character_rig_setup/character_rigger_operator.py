@@ -178,7 +178,6 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
             (getattr(bpy.context.window_manager, "setup_wizard_full_run_rigging_enabled", True) and self.game_type in self.GAME_TYPES_FULL_SETUP_RIGGING_ENABLED)
 
         rigify_installed = any('rigify' in k.lower() for k in bpy.context.preferences.addons.keys())
-        expy_kit_installed = rig_conversion_available()
 
         if not rigging_enabled:
             self.report(
