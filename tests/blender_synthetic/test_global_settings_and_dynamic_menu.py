@@ -81,6 +81,8 @@ class FakeLayout:
     def row(self, **kw): return self
     def column(self, **kw): return self
     def grid_flow(self, **kw): return self
+    def split(self, *a, **kw): return self
+    def popover(self, *a, **kw): pass
     def separator(self, **kw): pass
     def label(self, **kw): pass
     def operator(self, *a, **kw): return FakeOp()
@@ -108,8 +110,9 @@ assert "coll_light_panel" not in toggle_calls
 src = inspect.getsource(CSW_PT_Updater_UI_Layout.draw)
 idx_logo = src.index("addon_icon.png")
 idx_settings = src.index("gacha.open_global_settings")
-idx_check_updates = src.index("AddonUpdaterCheckNow")
-assert idx_logo < idx_settings < idx_check_updates, "Settings button must appear directly below the addon logo"
+idx_updates_btn = src.index("CSW_PT_Updates_Popover")
+assert idx_logo < idx_settings < idx_updates_btn, "Settings button must appear directly below the addon logo and above Updates"
+assert hasattr(bpy.types, "CSW_PT_Updates_Popover")
 
 # 3. Dynamic game selector accepts extension-registered games
 sw_api.register_game(

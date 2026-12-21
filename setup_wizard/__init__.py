@@ -217,6 +217,7 @@ else:
         WW_PT_Rig_Character_Settings,
     )
     from setup_wizard.ui.unified_ui_setup_wizard_menu import (
+        CSW_PT_Updates_Popover,
         CSW_PT_Updater_UI_Layout,
         CSW_PT_Unified_Character_Setup_Wizard_UI_Layout,
         CSW_PT_Old_Setup_UI_Layout,
@@ -262,6 +263,7 @@ else:
         CharacterRiggerPropertyGroup,
         CharacterRiggerPropertyManager,
         CharacterSetupWizardAddonPreferences,
+        CSW_PT_Updates_Popover,
         CSW_PT_Updater_UI_Layout,
         CSW_OT_SelectGame,
         CSW_MT_GameSelectorMenu,

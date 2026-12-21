@@ -35,7 +35,7 @@ def test_builtin_definitions_cover_all_games_and_real_assets():
     # Unified default bone shapes: RootShapes (By Llama)
     default_pack = hub.widget_packs.get("default_genshin")
     assert default_pack is not None
-    assert default_pack.display_name == "RootShapes (By Llama)"
+    assert default_pack.display_name == "Default (by Llama)"
     assert default_pack.builtin is True
     assert Path(default_pack.blend_path).is_file()
 

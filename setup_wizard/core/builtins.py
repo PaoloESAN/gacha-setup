@@ -30,7 +30,7 @@ def register_builtin_definitions(hub: Optional[RegistryHub] = None) -> RegistryH
     sw_api.register_widget_pack(
         WidgetPackSpec(
             id="default_genshin",
-            display_name="RootShapes (By Llama)",
+            display_name="Default (by Llama)",
             source_type="blend",
             blend_path=str(ROOT_SHAPE_BLEND),
             role_map={

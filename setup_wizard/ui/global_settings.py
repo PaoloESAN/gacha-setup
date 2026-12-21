@@ -159,7 +159,7 @@ if bpy is not None:
             for wp in hub.widget_packs.values()
         ]
         if not items:
-            items = [("default_genshin", "RootShapes (By Llama)", "Default humanoid bone shapes (RootShapes by Llama)")]
+            items = [("default_genshin", "Default (by Llama)", "Default humanoid bone shapes (by Llama)")]
         _WIDGET_PACK_ENUM_CACHE = items
         return _WIDGET_PACK_ENUM_CACHE
 
@@ -537,12 +537,19 @@ if bpy is not None:
 
             box_parents = layout.box()
             box_parents.label(text="IK & Pole Parents", icon="CON_CHILDOF")
-            row_ik_p = box_parents.row(align=True)
-            row_ik_p.prop(self, "arm_ik_parent", text="Hand IK")
-            row_ik_p.prop(self, "leg_ik_parent", text="Foot IK")
-            row_pole_p = box_parents.row(align=True)
-            row_pole_p.prop(self, "arm_pole_parent", text="Arm Pole")
-            row_pole_p.prop(self, "leg_pole_parent", text="Leg Pole")
+            grid_p = box_parents.split(factor=0.5, align=False)
+            col_l = grid_p.column(align=True)
+            col_l.use_property_split = True
+            col_l.use_property_decorate = False
+            col_l.prop(self, "arm_ik_parent", text="Hand IK")
+            col_l.separator(factor=0.4)
+            col_l.prop(self, "arm_pole_parent", text="Arm Pole")
+            col_r = grid_p.column(align=True)
+            col_r.use_property_split = True
+            col_r.use_property_decorate = False
+            col_r.prop(self, "leg_ik_parent", text="Foot IK")
+            col_r.separator(factor=0.4)
+            col_r.prop(self, "leg_pole_parent", text="Leg Pole")
 
             box_feat = layout.box()
             box_feat.label(text="Head, Shoulders & Features", icon="MODIFIER")

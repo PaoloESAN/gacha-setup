@@ -9,6 +9,37 @@ from setup_wizard.domain.game_types import GameType
 from setup_wizard.ui.addon_icon_manager import get_addon_icon_id
 
 
+class CSW_PT_Updates_Popover(Panel):
+    bl_label = "Update Options"
+    bl_idname = "CSW_PT_Updates_Popover"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "WINDOW"
+    bl_ui_units_x = 11
+
+    def draw(self, context):
+        layout = self.layout
+        updater = addon_updater_ops.updater
+
+        if updater.error is not None:
+            layout.label(text=str(updater.error), icon="ERROR")
+            layout.separator(factor=0.3)
+
+        # Last check label
+        last_check = updater.json.get("last_check") if updater.json else None
+        if last_check:
+            date_only = last_check.split(" ")[0].split("T")[0]
+            layout.label(text=f"Last check: {date_only}")
+        else:
+            layout.label(text="Last check: Never")
+
+        # Update options checkboxes
+        settings = addon_updater_ops.get_user_preferences(context)
+        if settings:
+            layout.separator(factor=0.3)
+            layout.prop(settings, "auto_check_update", text="Auto-check for Updates")
+            layout.prop(settings, "include_beta_updates", text="Include Beta Versions")
+
+
 class CSW_PT_Updater_UI_Layout(Panel):
     bl_label = "Add-on info"
     bl_idname = 'CSW_PT_Updater_UI_Layout'
@@ -64,10 +95,9 @@ class CSW_PT_Updater_UI_Layout(Panel):
         cl_btn.url = "https://github.com/PaoloESAN/gacha-setup/releases"
 
         # Global Settings button directly underneath the addon logo
-        box.separator(factor=0.4)
         box.operator("gacha.open_global_settings", text="Settings", icon="PREFERENCES")
 
-        # Need restart after update alert
+        # Surface critical update alerts inline
         if not updater.auto_reload_post_update:
             saved_state = updater.json
             if saved_state and saved_state.get("just_updated", False):
@@ -76,52 +106,41 @@ class CSW_PT_Updater_UI_Layout(Panel):
                 rst_col.operator(
                     "wm.quit_blender",
                     text="Restart Blender to Complete Update",
-                    icon="ERROR"
+                    icon="ERROR",
                 )
                 return
 
-        # New update ready alert
         if updater.update_ready:
             alert_col = box.column(align=True)
             alert_col.alert = True
             target_version = updater.update_version or "new version"
-            alert_col.label(text=f"Update ready: {target_version}")
             alert_col.operator(
                 addon_updater_ops.AddonUpdaterUpdateNow.bl_idname,
-                text="Update Now",
-                icon="IMPORT"
+                text=f"Update Ready: {target_version}",
+                icon="IMPORT",
             )
-            box.separator(factor=0.4)
 
-        # Check for Updates Button
+        # Split row: Check for Updates button + compact popover chevron for options
+        upd_row = box.row(align=True)
+        btn_row = upd_row.row(align=True)
         if updater.async_checking:
-            chk_row = box.row(align=True)
-            chk_row.label(text="Checking for updates...")
-            chk_row.operator(addon_updater_ops.AddonUpdaterEndBackground.bl_idname, text="", icon="X")
+            btn_row.label(text="Checking for updates...")
+            btn_row.operator(addon_updater_ops.AddonUpdaterEndBackground.bl_idname, text="", icon="X")
         elif updater.error is not None:
-            err_col = box.column(align=True)
-            err_col.label(text=str(updater.error))
-            err_col.operator(addon_updater_ops.AddonUpdaterCheckNow.bl_idname, text="Retry Check", icon="FILE_REFRESH")
+            btn_row.operator(
+                addon_updater_ops.AddonUpdaterCheckNow.bl_idname,
+                text="Retry Check",
+                icon="FILE_REFRESH",
+            )
         else:
-            box.operator(
+            btn_row.operator(
                 addon_updater_ops.AddonUpdaterCheckNow.bl_idname,
                 text="Check for Updates",
-                icon="FILE_REFRESH"
+                icon="FILE_REFRESH",
             )
-
-        # Last check label (compact text)
-        last_check = updater.json.get("last_check") if updater.json else None
-        if last_check:
-            date_only = last_check.split(" ")[0].split("T")[0]
-            box.label(text=f"Last check: {date_only}")
-        else:
-            box.label(text="Last check: Never")
-
-        # Checkboxes (Standard Blender Checkboxes)
-        settings = addon_updater_ops.get_user_preferences(context)
-        if settings:
-            box.prop(settings, "auto_check_update", text="Auto-check for Updates")
-            box.prop(settings, "include_beta_updates", text="Include Beta Versions")
+        pop_btn = upd_row.operator("wm.call_panel", text="", icon="DOWNARROW_HLT")
+        pop_btn.name = "CSW_PT_Updates_Popover"
+        pop_btn.keep_open = True
 
 
 class CSW_OT_SelectGame(bpy.types.Operator):
