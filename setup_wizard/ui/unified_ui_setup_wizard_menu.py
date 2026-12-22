@@ -291,13 +291,7 @@ def draw_file_browser_setup_settings(layout, context, game_type=None, operator=N
     settings_col = settings_box.column()
     props = getattr(context.scene, "character_rigger_props", None)
 
-    # 1. Base Model (Milastra Wonderland)
-    if selected_game == GameType.MILASTRA_WONDERLAND.name and operator is not None and hasattr(operator, "gender"):
-        settings_col.label(text="Base Model", icon="ARMATURE_DATA")
-        settings_col.row(align=True).prop(operator, "gender", expand=True)
-        settings_col.separator(factor=0.6)
-
-    # 2. Shader settings
+    # 1. Shader settings
     has_shader = False
     if selected_game in (GameType.GENSHIN_IMPACT.name, GameType.MILASTRA_WONDERLAND.name):
         settings_col.prop(context.scene, "gi_shader_type", text="Shader")
