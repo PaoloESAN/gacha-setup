@@ -3757,7 +3757,7 @@ def rig_character(
         ):
             obj_face_dynamic = o
             break
-    if obj_face_dynamic is None:
+    if obj_face_dynamic is None and not bpy.data.objects.get("Face") and not bpy.data.objects.get("Brow"):
         for o in bpy.data.objects:
             if o.type != "MESH" or not o.data.shape_keys:
                 continue
@@ -3777,8 +3777,8 @@ def rig_character(
 
     # BROW SHAPE KEYS
     obj = (
-        obj_face_dynamic
-        or bpy.data.objects.get("Brow")
+        bpy.data.objects.get("Brow")
+        or obj_face_dynamic
         or bpy.data.objects.get("Face")
         or (bpy.data.objects.get("Body") if meshes_joined else None)
     )
@@ -3829,9 +3829,9 @@ def rig_character(
 
     # EYE SHAPE KEYS
     obj = (
-        obj_face_dynamic
-        or bpy.data.objects.get("Face_Eye")
+        bpy.data.objects.get("Face_Eye")
         or bpy.data.objects.get("Face")
+        or obj_face_dynamic
         or (bpy.data.objects.get("Body") if meshes_joined else None)
     )
     if obj and obj.data.shape_keys:
@@ -3911,8 +3911,8 @@ def rig_character(
 
     # MOUTH SHAPE KEYS
     obj = (
-        obj_face_dynamic
-        or bpy.data.objects.get("Face")
+        bpy.data.objects.get("Face")
+        or obj_face_dynamic
         or (bpy.data.objects.get("Body") if meshes_joined else None)
     )
     if obj and obj.data.shape_keys:
