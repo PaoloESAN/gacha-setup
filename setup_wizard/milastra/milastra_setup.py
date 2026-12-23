@@ -866,27 +866,50 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
                             img.alpha_mode = "STRAIGHT"
                         except Exception:
                             pass
-                        uv0 = nt.nodes.get("Milastra_UV0") or nt.nodes.new("ShaderNodeUVMap")
-                        uv0.name = "Milastra_UV0"
-                        uv0.uv_map = "UV0"
-                        uv0.location = (-1000, -150)
+                        uv1 = nt.nodes.get("Milastra_UV1") or nt.nodes.new("ShaderNodeUVMap")
+                        uv1.name = "Milastra_UV1"
+                        uv1.uv_map = "UV1"
+                        uv1.location = (-1350, -150)
 
-                        # Eyelid UV0 island sits in top-right [0.815..1.0, 0.89..1.0]
+                        # Mirror UV1 around u=0.5 so single-eye 256x256 EyeShadow maps cleanly to both eyes
+                        sep = nt.nodes.get("Milastra_EM_Sep") or nt.nodes.new("ShaderNodeSeparateXYZ")
+                        sep.name = "Milastra_EM_Sep"
+                        sep.location = (-1160, -150)
+                        nt.links.new(uv1.outputs["UV"], sep.inputs["Vector"])
+
+                        sub_half = nt.nodes.get("Milastra_EM_SubHalf") or nt.nodes.new("ShaderNodeMath")
+                        sub_half.name = "Milastra_EM_SubHalf"
+                        sub_half.operation = "SUBTRACT"
+                        sub_half.location = (-1000, -80)
+                        sub_half.inputs[1].default_value = 0.5
+                        nt.links.new(sep.outputs["X"], sub_half.inputs[0])
+
+                        abs_u = nt.nodes.get("Milastra_EM_AbsU") or nt.nodes.new("ShaderNodeMath")
+                        abs_u.name = "Milastra_EM_AbsU"
+                        abs_u.operation = "ABSOLUTE"
+                        abs_u.location = (-840, -80)
+                        nt.links.new(sub_half.outputs["Value"], abs_u.inputs[0])
+
+                        comb = nt.nodes.get("Milastra_EM_Comb") or nt.nodes.new("ShaderNodeCombineXYZ")
+                        comb.name = "Milastra_EM_Comb"
+                        comb.location = (-680, -150)
+                        nt.links.new(abs_u.outputs["Value"], comb.inputs["X"])
+                        nt.links.new(sep.outputs["Y"], comb.inputs["Y"])
+
+                        # Map symmetric UV1 eye region (|u1-0.5|~0.235, v1~0.53) -> EyeShadow 256x256
                         em_map = nt.nodes.get("Milastra_Eye_Makeup_Map") or nt.nodes.new("ShaderNodeMapping")
                         em_map.name = "Milastra_Eye_Makeup_Map"
                         em_map.vector_type = "POINT"
-                        em_map.location = (-780, -150)
-                        sx_em = 1.0 / 0.185
-                        sy_em = 1.0 / 0.110
-                        em_map.inputs["Scale"].default_value = (sx_em, sy_em, 1.0)
-                        em_map.inputs["Location"].default_value = (-0.815 * sx_em, -0.890 * sy_em, 0.0)
-                        nt.links.new(uv0.outputs["UV"], em_map.inputs["Vector"])
+                        em_map.location = (-520, -150)
+                        em_map.inputs["Scale"].default_value = (2.6, 2.2, 1.0)
+                        em_map.inputs["Location"].default_value = (-0.216, -0.706, 0.0)
+                        nt.links.new(comb.outputs["Vector"], em_map.inputs["Vector"])
 
                         tex_n = nt.nodes.get("Milastra_Eye_Makeup") or nt.nodes.new("ShaderNodeTexImage")
                         tex_n.name = "Milastra_Eye_Makeup"
                         tex_n.image = img
                         tex_n.extension = "CLIP"
-                        tex_n.location = (-550, -150)
+                        tex_n.location = (-340, -150)
                         nt.links.new(em_map.outputs["Vector"], tex_n.inputs["Vector"])
 
                         cur_src = diff_in.links[0].from_socket
@@ -895,7 +918,7 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
                             mix.name = "Milastra_Eye_Makeup_Mix"
                             mix.data_type = "RGBA"
                             mix.blend_type = "MIX"
-                            mix.location = (-220, -150)
+                            mix.location = (-120, -150)
                             for l in list(diff_in.links):
                                 nt.links.remove(l)
                             nt.links.new(tex_n.outputs["Alpha"], mix.inputs[0])
@@ -912,10 +935,10 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
                             img.alpha_mode = "STRAIGHT"
                         except Exception:
                             pass
-                        uv0 = nt.nodes.get("Milastra_UV0") or nt.nodes.new("ShaderNodeUVMap")
-                        uv0.name = "Milastra_UV0"
-                        uv0.uv_map = "UV0"
-                        uv0.location = (-1000, -450)
+                        uv1 = nt.nodes.get("Milastra_UV1") or nt.nodes.new("ShaderNodeUVMap")
+                        uv1.name = "Milastra_UV1"
+                        uv1.uv_map = "UV1"
+                        uv1.location = (-1000, -450)
 
                         sx_fd = float(numbers.get("_FaceDecalPatternScaleX", 1.0) or 1.0)
                         sy_fd = float(numbers.get("_FaceDecalPatternScaleY", 1.0) or 1.0)
@@ -928,10 +951,10 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
                         fd_map.inputs["Scale"].default_value = (sx_fd, sy_fd, 1.0)
                         fd_map.inputs["Location"].default_value = (
                             0.5 - 0.5 * sx_fd - cx_fd,
-                            0.5 - 0.5 * sy_fd - cy_fd,
+                            0.5 - 0.5 * sy_fd + cy_fd,
                             0.0,
                         )
-                        nt.links.new(uv0.outputs["UV"], fd_map.inputs["Vector"])
+                        nt.links.new(uv1.outputs["UV"], fd_map.inputs["Vector"])
 
                         tex_n = nt.nodes.get("Milastra_Face_Decal") or nt.nodes.new("ShaderNodeTexImage")
                         tex_n.name = "Milastra_Face_Decal"
@@ -947,6 +970,51 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
                             mix.data_type = "RGBA"
                             mix.blend_type = "MIX"
                             mix.location = (-220, -450)
+                            for l in list(diff_in.links):
+                                nt.links.remove(l)
+                            nt.links.new(tex_n.outputs["Alpha"], mix.inputs[0])
+                            nt.links.new(cur_src, mix.inputs[6])
+                            nt.links.new(tex_n.outputs["Color"], mix.inputs[7])
+                            nt.links.new(mix.outputs[2], diff_in)
+
+                if textures.get("_LipMakeupTex") and numbers.get("_UseLipMakeup", 1):
+                    tex_path = _find_texture_by_stem(extract_dir, textures["_LipMakeupTex"])
+                    if tex_path:
+                        img = bpy.data.images.load(tex_path, check_existing=True)
+                        try:
+                            img.colorspace_settings.name = "sRGB"
+                            img.alpha_mode = "STRAIGHT"
+                        except Exception:
+                            pass
+                        uv1 = nt.nodes.get("Milastra_UV1") or nt.nodes.new("ShaderNodeUVMap")
+                        uv1.name = "Milastra_UV1"
+                        uv1.uv_map = "UV1"
+                        uv1.location = (-1000, -720)
+
+                        # Map UV1 mouth region (u~0.41..0.59, lip_crease_v~0.29) -> Lipstick 256x256 (center u=0.5, v=0.58)
+                        lm_map = nt.nodes.get("Milastra_Lip_Makeup_Map") or nt.nodes.new("ShaderNodeMapping")
+                        lm_map.name = "Milastra_Lip_Makeup_Map"
+                        lm_map.vector_type = "POINT"
+                        lm_map.location = (-780, -720)
+                        sx_lm, sy_lm = 4.0, 4.0
+                        lm_map.inputs["Scale"].default_value = (sx_lm, sy_lm, 1.0)
+                        lm_map.inputs["Location"].default_value = (0.5 - 0.5 * sx_lm, 0.58 - 0.29 * sy_lm, 0.0)
+                        nt.links.new(uv1.outputs["UV"], lm_map.inputs["Vector"])
+
+                        tex_n = nt.nodes.get("Milastra_Lip_Makeup") or nt.nodes.new("ShaderNodeTexImage")
+                        tex_n.name = "Milastra_Lip_Makeup"
+                        tex_n.image = img
+                        tex_n.extension = "CLIP"
+                        tex_n.location = (-550, -720)
+                        nt.links.new(lm_map.outputs["Vector"], tex_n.inputs["Vector"])
+
+                        cur_src = diff_in.links[0].from_socket
+                        if cur_src.node.name != "Milastra_Lip_Makeup_Mix":
+                            mix = nt.nodes.get("Milastra_Lip_Makeup_Mix") or nt.nodes.new("ShaderNodeMix")
+                            mix.name = "Milastra_Lip_Makeup_Mix"
+                            mix.data_type = "RGBA"
+                            mix.blend_type = "MIX"
+                            mix.location = (-220, -720)
                             for l in list(diff_in.links):
                                 nt.links.remove(l)
                             nt.links.new(tex_n.outputs["Alpha"], mix.inputs[0])
