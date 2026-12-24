@@ -663,21 +663,36 @@ def _sample_image_center_linear(img):
         return None
 
 
+def _find_milastra_skintone_body_texture(extract_dir: str):
+    if not extract_dir or not os.path.isdir(extract_dir):
+        return None
+    skintone_candidates = [
+        f for f in sorted(glob.glob(os.path.join(extract_dir, "**", "*BaseBody*Diffuse*skintone*.png"), recursive=True))
+        if not os.path.basename(f).startswith("._")
+    ]
+    for fpath in skintone_candidates:
+        img = bpy.data.images.load(fpath, check_existing=True)
+        if not _is_orange_mask_image(img):
+            return img
+    return None
+
+
 def _fix_milastra_basebody_real_skin_diffuse(extract_dir):
     """Use the real baked BaseBody_*_Tex_Diffuse.png (e.g. dark skin) instead of hardcoded peach Milastra_Skin_RGB."""
     if not extract_dir or not os.path.isdir(extract_dir):
         return
-    candidates = [
-        f for f in sorted(glob.glob(os.path.join(extract_dir, "**", "*BaseBody*Diffuse*.png"), recursive=True))
-        if "_diffuse_base" not in os.path.basename(f).lower()
-        and not os.path.basename(f).startswith("._")
-    ]
-    real_skin_img = None
-    for fpath in candidates:
-        img = bpy.data.images.load(fpath, check_existing=True)
-        if not _is_orange_mask_image(img):
-            real_skin_img = img
-            break
+    real_skin_img = _find_milastra_skintone_body_texture(extract_dir)
+    if real_skin_img is None:
+        candidates = [
+            f for f in sorted(glob.glob(os.path.join(extract_dir, "**", "*BaseBody*Diffuse*.png"), recursive=True))
+            if "_diffuse_base" not in os.path.basename(f).lower()
+            and not os.path.basename(f).startswith("._")
+        ]
+        for fpath in candidates:
+            img = bpy.data.images.load(fpath, check_existing=True)
+            if not _is_orange_mask_image(img):
+                real_skin_img = img
+                break
     if real_skin_img is None:
         return
     try:
@@ -711,6 +726,10 @@ def _fix_milastra_basebody_real_skin_diffuse(extract_dir):
                     for l in list(diff_in.links):
                         nt.links.remove(l)
                     nt.links.new(n_diff.outputs["Color"], diff_in)
+                for old_name in ("Milastra_Skin_RGB", "Milastra_Body_Skin_Color", "Milastra_Body_Skin_Mult"):
+                    old_node = nt.nodes.get(old_name)
+                    if old_node:
+                        nt.nodes.remove(old_node)
         elif "basebody body" in m_low and "outlines" in m_low:
             n_diff = nt.nodes.get("Main_Diffuse")
             if n_diff:
@@ -798,6 +817,14 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
         ]
 
     # Pass 1: Skin Tone overrides
+    skintone_body_img = _find_milastra_skintone_body_texture(extract_dir)
+    if skintone_body_img is not None:
+        try:
+            skintone_body_img.colorspace_settings.name = "sRGB"
+            skintone_body_img.alpha_mode = "CHANNEL_PACKED"
+        except Exception:
+            pass
+
     for _, data in override_jsons:
         for entry in data.get("materials", []):
             colours = entry.get("colours") or {}
@@ -825,6 +852,17 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
                     tex_node = nt.nodes.get("Face_Diffuse" if t == "face" else "Main_Diffuse")
                     if not tex_node or not getattr(tex_node, "image", None):
                         continue
+                    if t == "body" and skintone_body_img is not None:
+                        tex_node.image = skintone_body_img
+                        for l in list(diff_in.links):
+                            nt.links.remove(l)
+                        nt.links.new(tex_node.outputs["Color"], diff_in)
+                        for old_name in ("Milastra_Skin_RGB", "Milastra_Body_Skin_Color", "Milastra_Body_Skin_Mult"):
+                            old_node = nt.nodes.get(old_name)
+                            if old_node:
+                                nt.nodes.remove(old_node)
+                        applied_skin_tone = True
+                        continue
                     mult_name = "Milastra_Face_Skin_Mult" if t == "face" else "Milastra_Body_Skin_Mult"
                     mult = nt.nodes.get(mult_name) or nt.nodes.new("ShaderNodeMix")
                     mult.name = mult_name
@@ -838,6 +876,11 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
                         nt.links.remove(l)
                     nt.links.new(tex_node.outputs["Color"], mult.inputs[6])
                     nt.links.new(mult.outputs[2], diff_in)
+                    if t == "body":
+                        for old_name in ("Milastra_Skin_RGB", "Milastra_Body_Skin_Color"):
+                            old_node = nt.nodes.get(old_name)
+                            if old_node:
+                                nt.nodes.remove(old_node)
                     applied_skin_tone = True
 
     # Pass 2: Eye Makeup & Face Decal overlays (blended on top of Face diffuse)
