@@ -248,6 +248,9 @@ def _is_color_wheel(obj_or_mat) -> bool:
 
 
 def _ensure_channel_packed(image):
+    if image is not None and image.get("_sp_source"):
+        # SP diffuse and data textures have distinct channel conventions.
+        return
     if image is not None and getattr(image, "alpha_mode", None) != 'CHANNEL_PACKED':
         try:
             image.alpha_mode = 'CHANNEL_PACKED'
@@ -798,6 +801,8 @@ def set_genshin_animate_mode(enable: bool, arm=None, context=None):
     # Restoring re-applies the current Character Settings checkbox state so a
     # toggle changed mid-animate-mode is honoured on exit.
     if enable:
+        if arm.get("_sp_control") and "_sp_restore_outlines" not in arm:
+            arm["_sp_restore_outlines"] = arm.sp_outlines_visible
         _set_gn_modifiers_visible(False, meshes=target_meshes)
     else:
         _set_gn_modifiers_visible(True, meshes=target_meshes)
@@ -832,6 +837,10 @@ def set_genshin_animate_mode(enable: bool, arm=None, context=None):
             _apply_outlines_and_night_soul(context or getattr(bpy, "context", None), outlines_on, ns_on, arm=arm)
         except Exception:
             pass
+
+        if "_sp_restore_outlines" in arm:
+            arm.sp_outlines_visible = arm["_sp_restore_outlines"]
+            del arm["_sp_restore_outlines"]
 
         # FALLBACK / MIGRATION FOR LEGACY SCENES & OTHER OBJECTS:
         # If any other mesh in the scene has _Low materials:

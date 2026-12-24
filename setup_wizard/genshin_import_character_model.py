@@ -35,7 +35,8 @@ from setup_wizard.setup_wizard_operator_base_classes import (
     CustomOperatorProperties,
 )
 from setup_wizard.utils import material_utils
-from setup_wizard.utils.optional_addons import temporary_addon, uses_addon
+from setup_wizard.utils.optional_addons import temporary_addon
+from setup_wizard.utils.sp_ueformat import with_ueformat
 
 SHADER_COLOR_ATTRIBUTE_NAME = "Col"
 
@@ -43,7 +44,7 @@ SHADER_COLOR_ATTRIBUTE_NAME = "Col"
 IMPORTED_VIA_WIZARD = False
 
 
-@uses_addon('ueformat')
+@with_ueformat
 def _import_nte_uemodel(context, filepath):
     """Require a registered importer and a real mesh before continuing setup."""
     operator = bpy.ops.uf.import_uemodel
@@ -65,7 +66,7 @@ def _import_nte_uemodel(context, filepath):
         raise RuntimeError(f"UEFormat imported no mesh objects from {filepath}")
 
 
-@uses_addon('ueformat')
+@with_ueformat
 def _import_wuwa_uemodel(context, filepath):
     if hasattr(context.scene, 'uf_settings'):
         settings = context.scene.uf_settings
@@ -1858,6 +1859,8 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
             # bone orientations, tails, and rolls for animation compatibility).
             if not is_rigging_disabled(context):
                 armatures = [o for o in bpy.data.objects if o.type == "ARMATURE"]
+                if self.game_type == GameType.SILVER_PALACE.name:
+                    armatures = [arm for arm in armatures if arm == context.active_object]
                 from setup_wizard.character_rig_setup.mmd_rig import is_mmd_armature
                 armatures = [arm for arm in armatures if not is_mmd_armature(arm)]
                 for arm in armatures:
@@ -2028,12 +2031,22 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
                 pass
 
             existing_sp_objects = set(bpy.context.scene.objects)
-            for uemodel_path in uemodel_paths:
-                _import_wuwa_uemodel(bpy.context, uemodel_path)
+            from setup_wizard.utils.sp_ueformat import sp_importer
+            with sp_importer():
+                for uemodel_path in uemodel_paths:
+                    _import_wuwa_uemodel(bpy.context, uemodel_path)
             new_sp_objects = [o for o in bpy.context.scene.objects if o not in existing_sp_objects]
             _merge_nte_secondary_armatures(bpy.context, new_sp_objects)
             _package_nte_import_into_collection(
                 bpy.context, primary_uemodel, folder, existing_sp_objects)
+            rig = next((o for o in bpy.context.scene.objects
+                        if o not in existing_sp_objects and o.type == "ARMATURE"), None)
+            if rig:
+                bpy.ops.object.select_all(action="DESELECT")
+                rig.select_set(True)
+                bpy.context.view_layer.objects.active = rig
+                rig["gacha_game"] = GameType.SILVER_PALACE.name
+                rig["_sp_dir"] = folder
             self.report({"INFO"}, f"Imported {len(uemodel_paths)} Silver Palace .uemodel file(s) (primary: {filename})")
             return
 
@@ -2612,7 +2625,17 @@ class GI_OT_DeleteEmpties(Operator, CustomOperatorProperties):
         ]
         for object in scene.objects:
             if object.type == "EMPTY":
+                if self.game_type == GameType.SILVER_PALACE.name:
+                    # UEFormat creates sockets under the imported character.
+                    rig = context.active_object
+                    parent = object.parent
+                    while parent and parent != rig:
+                        parent = parent.parent
+                    if not rig or rig.type != "ARMATURE" or parent != rig:
+                        continue
                 if getattr(object, 'mmd_type', 'NONE') != 'NONE':
+                    continue
+                if object.get("_sp_character") or object.get("_sp_helper"):
                     continue
                 should_delete = True
                 for name_to_keep in empties_to_not_delete:

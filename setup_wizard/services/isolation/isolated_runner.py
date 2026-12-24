@@ -172,6 +172,10 @@ def apply_settings():
         from setup_wizard.utils.genshin_shader_selection import default_genshin_shader
         scene.gi_shader_type = JOB.get("gi_shader_type", default_genshin_shader())
 
+    if JOB["game_type"] == "SILVER_PALACE" and hasattr(scene, "sp_shader_type"):
+        from setup_wizard.utils.sp_shader_selection import default_sp_shader
+        scene.sp_shader_type = JOB.get("sp_shader_type", default_sp_shader())
+
     props = getattr(scene, "character_rigger_props", None)
     if props is None:
         return

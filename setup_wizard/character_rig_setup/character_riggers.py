@@ -2051,37 +2051,45 @@ class SilverPalaceCharacterRigger(CharacterRigger):
             except Exception as exc:
                 print(f"[SP RIG] Face panel notice: {exc}")
 
-            # Attach 3D Lighting Panel & connect to Global Material Properties (same as NTE/HSR/ZZZ)
-            try:
-                from setup_wizard.character_rig_setup.lighting_panel_setup import (
-                    import_nte_lighting_panel,
-                    attach_nte_lighting_panel_to_rig,
-                    connect_nte_lighting_panel,
-                    disconnect_nte_lighting_panel,
-                    set_lighting_panel_visibility,
-                )
-                from setup_wizard.ui.character_settings_utils import (
-                    get_character_materials,
-                    ensure_character_node_trees_isolated,
-                )
-                if import_nte_lighting_panel():
-                    attached = attach_nte_lighting_panel_to_rig(self.context, active_rig)
-                    if attached:
-                        _, sp_mats = get_character_materials(self.context, active_rig)
-                        if sp_mats:
-                            ensure_character_node_trees_isolated(active_rig, sp_mats)
-                        ctrl_type = getattr(self.context.scene, "sp_lighting_control_type", "PANEL")
-                        if ctrl_type not in ("PANEL", "THIS_PANEL"):
-                            ctrl_type = "PANEL"
-                        active_rig["sp_lighting_control_type"] = ctrl_type
-                        if ctrl_type == "PANEL":
-                            connect_nte_lighting_panel(target_materials=sp_mats or None)
-                            set_lighting_panel_visibility(active_rig, True)
-                        else:
-                            disconnect_nte_lighting_panel(target_materials=sp_mats or None)
-                            set_lighting_panel_visibility(active_rig, False)
-            except Exception as exc:
-                print(f"[SP RIG] Lighting Panel notice: {exc}")
+            # The New shader drives lighting directly from Character Settings.
+            from setup_wizard.ui.character_settings_utils import get_character_materials
+            from setup_wizard.sp_shader.integration import controller
+            _, sp_mats = get_character_materials(self.context, active_rig)
+            ctrl = controller(sp_mats)
+            if ctrl:
+                active_rig["_sp_control"] = ctrl
+            else:
+                # Attach 3D Lighting Panel & connect to Global Material Properties (same as NTE/HSR/ZZZ)
+                try:
+                    from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                        import_nte_lighting_panel,
+                        attach_nte_lighting_panel_to_rig,
+                        connect_nte_lighting_panel,
+                        disconnect_nte_lighting_panel,
+                        set_lighting_panel_visibility,
+                    )
+                    from setup_wizard.ui.character_settings_utils import (
+                        get_character_materials,
+                        ensure_character_node_trees_isolated,
+                    )
+                    if import_nte_lighting_panel():
+                        attached = attach_nte_lighting_panel_to_rig(self.context, active_rig)
+                        if attached:
+                            _, sp_mats = get_character_materials(self.context, active_rig)
+                            if sp_mats:
+                                ensure_character_node_trees_isolated(active_rig, sp_mats)
+                            ctrl_type = getattr(self.context.scene, "sp_lighting_control_type", "PANEL")
+                            if ctrl_type not in ("PANEL", "THIS_PANEL"):
+                                ctrl_type = "PANEL"
+                            active_rig["sp_lighting_control_type"] = ctrl_type
+                            if ctrl_type == "PANEL":
+                                connect_nte_lighting_panel(target_materials=sp_mats or None)
+                                set_lighting_panel_visibility(active_rig, True)
+                            else:
+                                disconnect_nte_lighting_panel(target_materials=sp_mats or None)
+                                set_lighting_panel_visibility(active_rig, False)
+                except Exception as exc:
+                    print(f"[SP RIG] Lighting Panel notice: {exc}")
 
             if getattr(props, "enable_hair_clothes_physics", False) or getattr(props, "enable_hair_dress_physics", False):
                 try:

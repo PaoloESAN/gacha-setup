@@ -36,6 +36,12 @@ def resolve_sp_character_dir(context=None, fallback_dir=None):
     if fallback_dir and os.path.isdir(fallback_dir):
         return fallback_dir
     if context and getattr(context, "scene", None):
+        from ..sp_operations import _find_sp_armature
+        arm = _find_sp_armature(context)
+        ctrl = arm.get("_sp_control") if arm else None
+        folder = (ctrl or arm).get("_sp_dir") if arm else None
+        if folder and os.path.isdir(folder):
+            return folder
         d = context.scene.get("setup_wizard_imported_model_dir")
         if d and os.path.isdir(d):
             return d
@@ -116,7 +122,9 @@ def replace_sp_materials(context, directory=None):
     tex_index = index_sp_textures(char_dir) if char_dir else {}
 
     replaced_map = {}
-    meshes = [o for o in context.scene.objects if o.type == "MESH"]
+    from ..sp_operations import _find_sp_armature
+    from ..sp_shader.integration import source_meshes
+    meshes = list(source_meshes(context, _find_sp_armature(context)))
 
     for mesh in meshes:
         for slot in mesh.material_slots:
@@ -124,7 +132,7 @@ def replace_sp_materials(context, directory=None):
             if orig_mat is None:
                 continue
             orig_name = orig_mat.name
-            if orig_name.startswith("SP - "):
+            if not orig_name.startswith("MI_"):
                 continue
 
             if orig_name in replaced_map:
@@ -495,13 +503,28 @@ def import_sp_textures(context, directory=None):
     json_index = index_sp_material_jsons(char_dir)
     tex_index = index_sp_textures(char_dir)
 
+    from ..sp_operations import _find_sp_armature
+    from .sp_shader_selection import character_sp_shader
+    arm = _find_sp_armature(context)
+    shader = character_sp_shader(context, arm)
+    if arm:
+        arm["sp_shader_type"] = shader
+    if shader == 'NEW':
+        from ..sp_shader.integration import bind, source_meshes
+        count = bind(context, arm, list(source_meshes(context, arm)), json_index, tex_index,
+                     _apply_single_sp_material)
+        if arm and arm.get("_sp_control"):
+            arm["_sp_control"]["_sp_dir"] = char_dir
+        return count
+
+    # Only this character: another one in the scene may use the other shader.
+    from ..sp_shader.integration import source_meshes
     processed = set()
-    for obj in context.scene.objects:
-        if obj.type != "MESH":
-            continue
+    for obj in source_meshes(context, arm):
         for slot in obj.material_slots:
             mat = slot.material
-            if not mat or mat.name in processed or not mat.name.startswith("SP - "):
+            if (not mat or mat.name in processed or not mat.name.startswith("SP - ")
+                    or mat.get("_sp_control")):
                 continue
             if mat.name in SP_TEMPLATE_MATERIALS:
                 continue
