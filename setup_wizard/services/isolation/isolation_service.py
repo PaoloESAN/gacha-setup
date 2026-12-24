@@ -88,8 +88,10 @@ def snapshot_settings(scene, game_type=""):
 
     current_game = game_type or getattr(scene, "game_type_dropdown", "ZENLESS_ZONE_ZERO")
     from setup_wizard.utils.genshin_shader_selection import get_genshin_shader_selection
+    from setup_wizard.utils.sp_shader_selection import get_sp_shader_selection
     values = {
         "game_type": current_game,
+        "sp_shader_type": get_sp_shader_selection(scene),
         "gi_shader_type": get_genshin_shader_selection(scene),
         "zzz_shader_type": getattr(scene, "zzz_shader_type", "LEGACY"),
         "enable_hair_clothes_physics": physics,
@@ -757,6 +759,10 @@ def sync_scene_environment(target_scene=None, game_type=""):
             scene.render.film_transparent = False
     except Exception as ex:
         print(f"[GACHA SETUP] Render settings notice: {ex}")
+
+    if gt == "SILVER_PALACE" and any(o.get("_sp_control") for o in scene.objects if o.type == "ARMATURE"):
+        from ...sp_shader.shadows import configure_preview
+        configure_preview(scene, bpy.context.screen)
 
     # 4. Compositor Post-Processing Nodes
     try:

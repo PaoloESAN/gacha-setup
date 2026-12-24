@@ -304,6 +304,9 @@ def draw_file_browser_setup_settings(layout, context, game_type=None, operator=N
             row_by = settings_col.row(align=True)
             row_by.alignment = 'RIGHT'
             row_by.label(text="Made by Kythera")
+    if selected_game == GameType.SILVER_PALACE.name:
+        from setup_wizard.ui.sp_character_settings import draw_sp_shader_choice
+        has_shader = draw_sp_shader_choice(settings_col, context.scene)
     if has_shader:
         settings_col.separator(factor=0.6)
 
