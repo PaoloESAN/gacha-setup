@@ -2099,10 +2099,22 @@ class SilverPalaceCharacterRigger(CharacterRigger):
                     print(f"[SP RIG] Physics notice: {exc}")
 
             try:
-                from setup_wizard.character_rig_setup.wgts_isolation import isolate_wgts_for_character
+                from setup_wizard.character_rig_setup.wgts_isolation import (
+                    get_or_create_char_wgts,
+                    isolate_wgts_for_character,
+                )
                 from setup_wizard.ui.character_settings_utils import resolve_character_name
                 _cn = resolve_character_name(active_rig, getattr(active_rig, "name", "").replace("Rig", ""))
                 isolate_wgts_for_character(active_rig, _cn)
+                if ctrl:
+                    char_coll = next((c for c in active_rig.users_collection if not c.name.startswith("WGTS")), None)
+                    wgt_coll = get_or_create_char_wgts(char_coll, _cn) if char_coll else bpy.data.collections.get(f"WGTS_{_cn}")
+                    if wgt_coll:
+                        for c in list(ctrl.users_collection):
+                            if c != wgt_coll:
+                                c.objects.unlink(ctrl)
+                        if ctrl.name not in wgt_coll.objects:
+                            wgt_coll.objects.link(ctrl)
             except Exception as exc:
                 print(f"[SP RIG] WGTS isolation notice: {exc}")
 

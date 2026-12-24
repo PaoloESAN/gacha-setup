@@ -512,12 +512,23 @@ class _Tree:
 
     def reroute(self, source, parent, label=""):
         node = self.new("NodeReroute", label, parent)
-        node.socket_idname = source.bl_idname
+        if hasattr(node, "socket_idname"):
+            node.socket_idname = source.bl_idname
         return node
 
 
 def _at(node, x, y):
-    node.location_absolute = (round(x), round(-y))
+    pos = (round(x), round(-y))
+    if hasattr(node, "location_absolute"):
+        node.location_absolute = pos
+    else:
+        ox, oy = 0.0, 0.0
+        p = node.parent
+        while p is not None:
+            ox += p.location.x
+            oy += p.location.y
+            p = p.parent
+        node.location = (pos[0] - ox, pos[1] - oy)
 
 
 def _signal(socket):

@@ -157,7 +157,7 @@ def setup_light(context, arm, meshes, empty, ctrl):
         world = arm.matrix_world @ pose.matrix
         pose.matrix = arm.matrix_world.inverted() @ Matrix.LocRotScale(
             world.to_translation(), rotation, world.to_scale())
-    collection = ctrl.users_collection[0]
+    collection = next((c for c in arm.users_collection if not c.name.startswith("WGTS")), None) or ctrl.users_collection[0]
     face = [o for o in meshes if "_Face" in o.name]
     body = [o for o in meshes if o not in face]
     receivers = bpy.data.collections.new("SP_NotFace")

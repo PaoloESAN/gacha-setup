@@ -744,8 +744,8 @@ def register():
         name="Shader",
         description="Silver Palace shader used when setting up a character",
         items=[
-            ('NEW', 'New', "ShikiKaizer_'s Silver Palace shader"),
-            ('OLD', 'Old', "Zutomi's Silver Palace shader"),
+            ('NEW', 'Quality', "ShikiKaizer_'s Silver Palace shader"),
+            ('OLD', 'Performance', "Zutomi's Silver Palace shader"),
         ],
         default=default_sp_shader(),
     )
