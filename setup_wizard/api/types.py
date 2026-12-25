@@ -46,6 +46,9 @@ class GameDefinition:
     settings_schema_id: str = ""
     pipeline_steps: Tuple[str, ...] = ()
     compositor_mode: str = "none"
+    icon: str = ""
+    icon_path: str = ""
+    change_logo: str = ""
     hooks: GamePipelineHooks = field(default_factory=GamePipelineHooks)
     builtin: bool = False
     metadata: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
@@ -306,7 +309,7 @@ class SettingsSectionSpec:
     id: str
     game_id: str
     title: str
-    category: str = "extras"
+    category: str = ""
     icon: str = "PREFERENCES"
     order: int = 100
     controls: Tuple[Mapping[str, Any], ...] = ()
@@ -404,3 +407,25 @@ class GeneralPreferences:
             hidden_settings_categories=hidden_cats,
             check_extension_updates=check_ext_upd,
         )
+
+
+@dataclass(frozen=True)
+class LightsPlusExtensionSpec:
+    """Extension hook for Lights+ (custom modes, post-setup hooks, and panel UI)."""
+
+    id: str
+    display_name: str
+    game_ids: Tuple[str, ...] = ()
+    mode_id: str = ""
+    mode_label: str = ""
+    mode_description: str = ""
+    on_mode_activate: Optional[Callable[..., Any]] = None
+    on_after_setup: Optional[Callable[..., Any]] = None
+    draw_callback: Optional[Callable[..., Any]] = None
+    version: str = ""
+    order: int = 100
+    builtin: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "game_ids", tuple(str(g).strip().upper() for g in (self.game_ids or ()) if g))
+        object.__setattr__(self, "version", str(self.version).strip() if self.version is not None else "")

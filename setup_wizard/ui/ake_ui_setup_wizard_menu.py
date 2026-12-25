@@ -777,7 +777,9 @@ class AKE_PT_Rig_Character_Settings(Panel):
 
         # 1. Lighting Mode / Presets
         if is_settings_category_visible("lighting"):
-            col_light = layout.column(align=True)
+            box_lighting = layout.box()
+            box_lighting.label(text="Lighting", icon="LIGHT")
+            col_light = box_lighting.column(align=True)
             col_light.label(text="Lighting Mode:")
             col_light.prop(scene, "ake_light_mode", text="")
 
@@ -793,7 +795,7 @@ class AKE_PT_Rig_Character_Settings(Panel):
                 col_colors.prop(scene, "ake_fresnel_inside", text="Fresnel Inside")
                 col_colors.prop(scene, "ake_fresnel_outside", text="Fresnel Outside")
 
-            draw_lights_plus(layout, context)
+            draw_lights_plus(box_lighting, context)
 
         if is_settings_category_visible("shader"):
             # 3. General Shading (does not affect hair: hair has its own sliders)

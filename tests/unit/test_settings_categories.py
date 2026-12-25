@@ -58,7 +58,8 @@ def test_standard_and_custom_settings_categories_gating():
     assert "shader" in ids
     assert "outlines" in ids
     assert "physics" in ids
-    assert "extras" in ids
+    assert "extras" not in ids
+    assert len(ids) == 6
 
     hub = sw_api.reset_registry_hub()
     sw_api.register_settings_section(
@@ -72,14 +73,27 @@ def test_standard_and_custom_settings_categories_gating():
         extension_id="ext_test",
         hub=hub,
     )
-    all_cats = [cid for cid, _l, _i in list_all_settings_categories(hub=hub)]
+    sw_api.register_settings_section(
+        sw_api.SettingsSectionSpec(
+            id="ext_pose_tools",
+            game_id="MY_GAME",
+            title="Pose Tools",
+            draw_callback=lambda box, ctx, arm: box.label(text="Pose"),
+        ),
+        extension_id="ext_pose",
+        hub=hub,
+    )
+    all_cats = {cid: label for cid, label, _i in list_all_settings_categories(hub=hub)}
     assert "weather_fx" in all_cats
+    assert "ext_pose_tools" in all_cats
+    assert all_cats["ext_pose_tools"] == "Pose Tools"
 
     try:
-        refresh_settings_categories_cache(["animate_mode", "physics", "weather_fx"])
+        refresh_settings_categories_cache(["animate_mode", "physics", "weather_fx", "ext_pose_tools"])
         assert is_settings_category_visible("animate_mode") is False
         assert is_settings_category_visible("physics") is False
         assert is_settings_category_visible("weather_fx") is False
+        assert is_settings_category_visible("ext_pose_tools") is False
         assert is_settings_category_visible("lighting") is True
 
         layout = _FakeLayout()
@@ -88,8 +102,11 @@ def test_standard_and_custom_settings_categories_gating():
         assert draw_registered_extension_sections(layout, None, None, "MY_GAME", hub=hub, include_profile_ui=False) == 0
         assert layout.calls == []
 
-        refresh_settings_categories_cache([])
+        refresh_settings_categories_cache(["weather_fx"])
         assert draw_registered_extension_sections(layout, None, None, "MY_GAME", hub=hub, include_profile_ui=False) == 1
         assert len(layout.calls) == 1
+
+        refresh_settings_categories_cache([])
+        assert draw_registered_extension_sections(layout, None, None, "MY_GAME", hub=hub, include_profile_ui=False) == 2
     finally:
         refresh_settings_categories_cache([])

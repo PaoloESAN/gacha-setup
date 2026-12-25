@@ -899,22 +899,24 @@ class HSR_PT_Rig_Character_Settings(Panel):
 
         # 1. Lighting Type (Light Panel vs This Panel) & Lighting Mode / Presets
         if is_settings_category_visible("lighting"):
+            box_lighting = layout.box()
+            box_lighting.label(text="Lighting", icon="LIGHT")
             from setup_wizard.character_rig_setup.lighting_panel_setup import armature_has_lighting_panel
             has_lp = armature_has_lighting_panel(arm)
 
             if has_lp:
-                col_type = layout.column(align=False)
+                col_type = box_lighting.column(align=False)
                 col_type.label(text="Lighting Type:")
                 row_btn = col_type.row(align=True)
                 row_btn.prop(scene, "hsr_lighting_control_type", expand=True)
 
                 is_lp_mode = (getattr(scene, "hsr_lighting_control_type", "PANEL") == "PANEL")
                 if not is_lp_mode:
-                    _draw_hsr_this_panel_controls(layout, context, scene)
+                    _draw_hsr_this_panel_controls(box_lighting, context, scene)
                 else:
-                    draw_lights_plus(layout, context)
+                    draw_lights_plus(box_lighting, context)
             else:
-                _draw_hsr_this_panel_controls(layout, context, scene)
+                _draw_hsr_this_panel_controls(box_lighting, context, scene)
 
         # 3. Expressions
         if is_settings_category_visible("face"):

@@ -237,6 +237,84 @@ for bn in ("EyeTracker", "Eye.L", "Eye.R"):
 assert not any(getattr(c, "subtarget", "") == "palm.L" for c in arm.pose.bones["hips"].constraints)
 assert not (arm.animation_data and any("WinkA-R-Invis" in str(t.data_path) for fc in arm.animation_data.drivers for v in fc.driver.variables for t in v.targets))
 
+# 7. Verify SW_WGT_<role> auto-detection in a .blend WidgetPack with EMPTY role_map
+import tempfile
+import setup_wizard
+from setup_wizard import api as sw_api
+from setup_wizard.rigging.widget_packs import apply_widget_pack_to_rig
+from setup_wizard.utilities import new_lights
+
+with tempfile.NamedTemporaryFile(suffix=".blend", delete=False) as _tf:
+    _wgt_blend = _tf.name
+try:
+    _tmp_mesh = bpy.data.meshes.new("SW_WGT_root_mesh")
+    _tmp_mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    _tmp_root = bpy.data.objects.new("SW_WGT_root", _tmp_mesh)
+    _tmp_hand = bpy.data.objects.new("SW_WGT_hand_ik", _tmp_mesh)
+    bpy.data.libraries.write(_wgt_blend, {_tmp_root, _tmp_hand}, fake_user=True)
+    bpy.data.objects.remove(_tmp_root, do_unlink=True)
+    bpy.data.objects.remove(_tmp_hand, do_unlink=True)
+
+    _hub = sw_api.get_registry_hub()
+    _sc = sw_api.scoped("ext_wgt_auto", hub=_hub)
+    _sc.register_widget_pack(
+        sw_api.WidgetPackSpec(
+            id="auto_sw_wgt_pack",
+            display_name="Auto SW_WGT Pack",
+            source_type="blend",
+            blend_path=_wgt_blend,
+        )
+    )
+    try:
+        _cnt = apply_widget_pack_to_rig(arm, "auto_sw_wgt_pack", hub=_hub)
+        assert _cnt >= 3, f"Expected root + hand_ik.L/R assigned, got {_cnt}"
+        assert arm.pose.bones["root"].custom_shape.name.startswith("SW_WGT_root")
+        assert arm.pose.bones["hand_ik.L"].custom_shape.name.startswith("SW_WGT_hand_ik")
+        assert arm.pose.bones["hand_ik.R"].custom_shape.name.startswith("SW_WGT_hand_ik")
+    finally:
+        _sc.unregister_all()
+finally:
+    try:
+        Path(_wgt_blend).unlink(missing_ok=True)
+    except Exception:
+        pass
+
+# 8. Verify LightsPlusExtensionSpec injects custom mode dynamically and tracks version updates
+_lp_sc = sw_api.scoped("ext_lp_synth")
+_lp_sc.register_lights_plus_extension(
+    sw_api.LightsPlusExtensionSpec(
+        id="synth_lp_mode",
+        display_name="Synth Custom",
+        mode_id="SYNTH_MODE",
+        mode_label="Synth Mode",
+        version="1.0",
+    )
+)
+try:
+    _mode_items = new_lights._lights_plus_mode_items(arm, bpy.context)
+    _ids = [it[0] for it in _mode_items]
+    assert _ids[:4] == ["DEFAULT", "LIGHT_COLOR", "DIFFUSE", "NPR"]
+    assert "SYNTH_MODE" in _ids
+
+    assert new_lights._ext_versions_need_update(arm) is True
+    new_lights._write_ext_versions(arm, {"synth_lp_mode": "1.0"})
+    assert new_lights._ext_versions_need_update(arm) is False
+
+    _lp_sc.unregister_all()
+    _lp_sc.register_lights_plus_extension(
+        sw_api.LightsPlusExtensionSpec(
+            id="synth_lp_mode",
+            display_name="Synth Custom",
+            mode_id="SYNTH_MODE",
+            mode_label="Synth Mode",
+            version="2.0",
+        )
+    )
+    assert new_lights._ext_versions_need_update(arm) is True
+    assert new_lights.needs_setup(arm) is True
+finally:
+    _lp_sc.unregister_all()
+
 with open(RESULT_JSON_PATH, "w", encoding="utf-8") as fh:
     json.dump({"status": "PASS", "loaded_collections": [c.name for c in loaded_colls]}, fh)
 """

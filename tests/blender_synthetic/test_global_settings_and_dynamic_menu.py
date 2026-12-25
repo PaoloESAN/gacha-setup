@@ -115,13 +115,37 @@ idx_updates_btn = src.index("CSW_PT_Updates_Popover")
 assert idx_logo < idx_settings < idx_updates_btn, "Settings button must appear directly below the addon logo and above Updates"
 assert hasattr(bpy.types, "CSW_PT_Updates_Popover")
 
-# 3. Dynamic game selector accepts extension-registered games
+# 3. Dynamic game selector accepts extension-registered games (with optional custom icon)
+from setup_wizard.ui.addon_icon_manager import resolve_game_icon_kwargs
 sw_api.register_game(
-    sw_api.GameDefinition(id="EXT_UI_GAME", display_name="Ext UI Game", category="Extensions", wizard_operator="ext.setup"),
+    sw_api.GameDefinition(id="EXT_UI_GAME", display_name="Ext UI Game", category="Extensions", wizard_operator="ext.setup", icon="STAR"),
     extension_id="ext_ui",
 )
 bpy.context.scene.game_type_dropdown = "EXT_UI_GAME"
 assert bpy.context.scene.game_type_dropdown == "EXT_UI_GAME"
+assert resolve_game_icon_kwargs(sw_api.get_registry_hub().games.get("EXT_UI_GAME"), default_icon="BLANK1") == {{"icon": "STAR"}}
+class _FakeMenuSelf:
+    layout = FakeLayout()
+bpy.types.CSW_MT_game_selector_menu.draw(_FakeMenuSelf(), bpy.context)
+
+# 3a. Optional change_logo overrides top-left header logo when valid, falls back otherwise
+from setup_wizard.ui import addon_icon_manager as _aim
+import os
+default_logo_id = _aim.get_addon_icon_id("addon_icon.png")
+assert _aim.resolve_addon_logo_icon_id(sw_api.get_registry_hub().games.get("EXT_UI_GAME")) == default_logo_id
+real_icon_file = os.path.join(os.path.dirname(setup_wizard.__file__), "assets", "addon_icon.png")
+if os.path.isfile(real_icon_file):
+    sw_api.register_game(
+        sw_api.GameDefinition(id="EXT_LOGO_GAME", display_name="Ext Logo", change_logo=real_icon_file),
+        extension_id="ext_logo",
+    )
+    custom_logo_id = _aim.resolve_addon_logo_icon_id(sw_api.get_registry_hub().games.get("EXT_LOGO_GAME"))
+    if bpy.app.background and default_logo_id == 0:
+        # In --background mode Blender returns icon_id == 0 without a GPU context; verify preview cache loaded it.
+        _aim.get_custom_icon_id(real_icon_file)
+        assert os.path.abspath(real_icon_file) in _aim._preview_collections.get("custom_games", {{}})
+    else:
+        assert custom_logo_id > 0
 
 # 3b. Unified Manual / Advanced Steps panels and all 10 live Character Settings panels remain registered
 from setup_wizard.ui.unified_ui_setup_wizard_menu import get_manual_steps_for_game

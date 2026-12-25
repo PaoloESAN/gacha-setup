@@ -349,3 +349,67 @@ def test_reset_rig_and_rig_layers_are_isolated():
     assert layers_reset.arm_ik_fk_default == 0.75
     assert layers_reset.arm_ik_parent == 3
     assert layers_reset.widget_pack_id == "custom_pack"
+
+
+@pytest.mark.unit
+def test_game_definition_optional_icon_resolution():
+    from setup_wizard.ui.addon_icon_manager import resolve_game_icon_kwargs
+
+    g_default = GameDefinition(id="NO_ICON", display_name="No Icon")
+    assert g_default.icon == ""
+    assert g_default.icon_path == ""
+    assert resolve_game_icon_kwargs(g_default, default_icon="NONE") == {"icon": "NONE"}
+    assert resolve_game_icon_kwargs(g_default, default_icon="CHECKMARK") == {"icon": "CHECKMARK"}
+
+    g_builtin = GameDefinition(id="WITH_ICON", display_name="With Icon", icon="STAR")
+    assert resolve_game_icon_kwargs(g_builtin, default_icon="BLANK1") == {"icon": "STAR"}
+    assert resolve_game_icon_kwargs(None, default_icon="BLANK1") == {"icon": "BLANK1"}
+
+
+@pytest.mark.unit
+def test_game_definition_optional_change_logo_fallback():
+    from setup_wizard.ui.addon_icon_manager import resolve_addon_logo_icon_id
+
+    g_default = GameDefinition(id="NO_LOGO", display_name="No Logo")
+    assert g_default.change_logo == ""
+    assert resolve_addon_logo_icon_id(g_default) == 0
+
+    g_missing = GameDefinition(id="MISSING_LOGO", display_name="Missing", change_logo="Z:/does/not/exist.png")
+    assert resolve_addon_logo_icon_id(g_missing) == 0
+    assert resolve_addon_logo_icon_id(None) == 0
+
+
+@pytest.mark.unit
+def test_lights_plus_extension_api_registry_and_cleanup():
+    hub = RegistryHub()
+    scope = sw_api.scoped("ext_lp", hub=hub)
+    scope.register_lights_plus_extension(
+        sw_api.LightsPlusExtensionSpec(
+            id="lp_late",
+            display_name="Late Mode",
+            game_ids=("GENSHIN_IMPACT",),
+            mode_id="CINEMATIC",
+            mode_label="Cinematic",
+            version=2,
+            order=50,
+        )
+    )
+    scope.register_lights_plus_extension(
+        sw_api.LightsPlusExtensionSpec(
+            id="lp_all",
+            display_name="All Games UI",
+            order=10,
+        )
+    )
+
+    gi_items = hub.lights_plus_for_game("GENSHIN_IMPACT")
+    assert [s.id for s in gi_items] == ["lp_all", "lp_late"]
+    assert gi_items[0].version == ""
+    assert gi_items[1].version == "2"
+
+    hsr_items = hub.lights_plus_for_game("HONKAI_STAR_RAIL")
+    assert [s.id for s in hsr_items] == ["lp_all"]
+
+    removed = scope.unregister_all()
+    assert removed.get("lights_plus") == 2
+    assert hub.lights_plus_for_game("GENSHIN_IMPACT") == []

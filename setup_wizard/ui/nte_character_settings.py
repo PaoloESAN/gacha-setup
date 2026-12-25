@@ -406,15 +406,17 @@ def draw_nte_character_settings(layout, context):
     is_lp_mode = False
 
     if show_lighting:
+        box_lighting = layout.box()
+        box_lighting.label(text="Lighting", icon="LIGHT")
         if has_lp:
-            col_type = layout.column(align=False)
+            col_type = box_lighting.column(align=False)
             col_type.label(text="Lighting Type:")
             row_btn = col_type.row(align=True)
             row_btn.prop(scene, "nte_lighting_control_type", expand=True)
             is_lp_mode = getattr(scene, "nte_lighting_control_type", "PANEL") == "PANEL"
 
         if tree and out and not is_lp_mode:
-            col_light = layout.column(align=True)
+            col_light = box_lighting.column(align=True)
             col_light.label(text="Lighting Mode:")
             col_light.prop(scene, "nte_light_mode", text="")
             if getattr(scene, "nte_light_mode", "0") == "6":
@@ -427,19 +429,12 @@ def draw_nte_character_settings(layout, context):
                 )
 
         # 2. Lights+
-        draw_lights_plus(layout, context)
+        draw_lights_plus(box_lighting, context)
 
-    # Ensure Rim Light patch runs outside draw() once per session
-    if not _NTE_RIMLIGHT_PATCH_QUEUED:
-        _NTE_RIMLIGHT_PATCH_QUEUED = True
-        schedule_deferred_panel_pull("nte_rimlight_patch", _deferred_patch_nte_rimlight, redraw=False)
+        if tree and out:
+            _draw_sockets(box_lighting.column(align=True), out, ("Shadow Position",))
 
-    # 3. Shadow Position, Rim Light, Fresnel
-    if tree and out:
-        if show_lighting:
-            _draw_sockets(layout.column(align=True), out, ("Shadow Position",))
-
-            box_rim = layout.box()
+            box_rim = box_lighting.box()
             box_rim.label(text="Rim Light", icon="LIGHT_SUN")
             col_rim = box_rim.column(align=True)
             _draw_sockets(col_rim, out, ("Rim Intensity",))
@@ -448,6 +443,13 @@ def draw_nte_character_settings(layout, context):
                 col_rim.prop(tree, "nte_rim_y", text="Rim Light Y", slider=True)
                 _draw_sockets(col_rim, out, ("Rim Lit", "Rim Shadow"))
 
+    # Ensure Rim Light patch runs outside draw() once per session
+    if not _NTE_RIMLIGHT_PATCH_QUEUED:
+        _NTE_RIMLIGHT_PATCH_QUEUED = True
+        schedule_deferred_panel_pull("nte_rimlight_patch", _deferred_patch_nte_rimlight, redraw=False)
+
+    # 3. Fresnel & Outlines
+    if tree and out:
         if show_shader:
             box_fresnel = layout.box()
             box_fresnel.label(text="Fresnel", icon="SHADING_RENDERED")

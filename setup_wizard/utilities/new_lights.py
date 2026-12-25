@@ -14,7 +14,44 @@ MODE = '_gacha_lights_plus_mode'
 MODE_NPR = 3
 VERSION = '_gacha_lights_plus_version'
 COLOR_VERSION = '_gacha_lights_plus_color_version'
+EXT_VERSIONS_KEY = '_gacha_lights_plus_ext_versions'
 CURRENT_COLOR_VERSION = 13
+
+
+def _read_ext_versions(owner):
+    raw = owner.get(EXT_VERSIONS_KEY, '') if owner is not None else ''
+    if not raw:
+        return {}
+    try:
+        data = json.loads(str(raw))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _write_ext_versions(owner, mapping):
+    if owner is None:
+        return
+    owner[EXT_VERSIONS_KEY] = json.dumps(mapping, ensure_ascii=False, sort_keys=True)
+
+
+def _matching_ext_specs(owner):
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.ui.character_settings_utils import detect_armature_game
+
+        game_id = detect_armature_game(owner) if owner is not None else ''
+        return get_registry_hub().lights_plus_for_game(game_id or '')
+    except Exception:
+        return []
+
+
+def _ext_versions_need_update(owner):
+    specs = [s for s in _matching_ext_specs(owner) if getattr(s, 'version', '')]
+    if not specs:
+        return False
+    applied = _read_ext_versions(owner)
+    return any(str(applied.get(s.id, '')) != str(s.version) for s in specs)
 
 
 def supported():
@@ -168,11 +205,18 @@ _NEEDS_SETUP_CACHE = {}
 
 
 def _lights_cache_key(owner):
+    ext_sig = tuple(
+        (s.id, getattr(s, 'version', ''))
+        for s in _matching_ext_specs(owner)
+        if getattr(s, 'version', '')
+    )
     return (
         owner.as_pointer(),
         len(bpy.data.objects),
         len(bpy.data.materials),
         bool(owner.get(TAG)),
+        str(owner.get(EXT_VERSIONS_KEY, '')),
+        ext_sig,
     )
 
 
@@ -433,6 +477,43 @@ def setup_material(material, owner, group, exclusions=None, clone_cache=None):
     return count
 
 
+_BUILTIN_LIGHTS_PLUS_MODES = (
+    ('DEFAULT', 'Default', '', 0),
+    ('LIGHT_COLOR', 'Light Color', '', 1),
+    ('DIFFUSE', 'Diffuse', '', 2),
+    ('NPR', 'NPR', '', 3),
+)
+_LIGHTS_PLUS_MODE_ITEMS_CACHE = list(_BUILTIN_LIGHTS_PLUS_MODES)
+
+
+def _lights_plus_mode_specs(owner=None):
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.ui.character_settings_utils import detect_armature_game
+
+        game_id = detect_armature_game(owner) if owner is not None else ''
+        specs = get_registry_hub().lights_plus_for_game(game_id or '')
+        return [s for s in specs if getattr(s, 'mode_id', '')]
+    except Exception:
+        return []
+
+
+def _lights_plus_mode_items(self, context):
+    global _LIGHTS_PLUS_MODE_ITEMS_CACHE
+    items = list(_BUILTIN_LIGHTS_PLUS_MODES)
+    seen = {it[0] for it in items}
+    idx = 100
+    for spec in _lights_plus_mode_specs(self):
+        mid = str(spec.mode_id).strip().upper()
+        if not mid or mid in seen:
+            continue
+        seen.add(mid)
+        items.append((mid, spec.mode_label or spec.display_name or mid, spec.mode_description or '', idx))
+        idx += 1
+    _LIGHTS_PLUS_MODE_ITEMS_CACHE = items
+    return _LIGHTS_PLUS_MODE_ITEMS_CACHE
+
+
 def get_mode(self):
     return int(self.get(MODE, 0))
 
@@ -474,6 +555,14 @@ def set_mode(self, value):
         npr_lights.sync_npr_world_light(bpy.context.scene, is_render=False)
     else:
         npr_lights.set_lighting_collections_hidden(self, False, bpy.context)
+    if mode_val >= 100:
+        specs = _lights_plus_mode_specs(self)
+        spec_idx = mode_val - 100
+        if 0 <= spec_idx < len(specs) and callable(specs[spec_idx].on_mode_activate):
+            try:
+                specs[spec_idx].on_mode_activate(self, bpy.context)
+            except Exception as exc:
+                print(f"[LIGHTS+] Extension mode '{specs[spec_idx].id}' error: {exc}")
     self.update_tag()
 
 
@@ -514,6 +603,21 @@ class GACHA_OT_SetupNewLights(Operator):
             npr_lights.ensure_npr_scene_lights(context, owner=owner)
             npr_lights.set_lighting_collections_hidden(owner, True, context)
             npr_lights.sync_npr_world_light(context.scene, is_render=False)
+        try:
+            applied_ext_versions = _read_ext_versions(owner)
+            for spec in _matching_ext_specs(owner):
+                if callable(getattr(spec, 'on_after_setup', None)):
+                    try:
+                        spec.on_after_setup(owner, context)
+                    except Exception as exc:
+                        print(f"[LIGHTS+] Extension on_after_setup '{spec.id}' error: {exc}")
+                spec_ver = getattr(spec, 'version', '')
+                if spec_ver:
+                    applied_ext_versions[spec.id] = str(spec_ver)
+            if applied_ext_versions:
+                _write_ext_versions(owner, applied_ext_versions)
+        except Exception:
+            pass
         _clear_lights_cache()
         self.report({'INFO'}, f'Lights+ configured on {count} character materials')
         return {'FINISHED'}
@@ -557,6 +661,8 @@ def _needs_setup_uncached(owner):
                     and node.inputs.get('Index') and node.inputs.get('Shader')
                     and node.inputs['Shader'].is_linked):
                 return True
+    if _ext_versions_need_update(owner):
+        return True
     return False
 
 
@@ -574,6 +680,19 @@ def draw_lights_plus(layout, context):
         box.operator('gacha.setup_new_lights', text=text, icon='LIGHT_SUN')
     if installed:
         box.prop(owner, 'gacha_lights_plus_mode', text='Mode')
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.ui.character_settings_utils import detect_armature_game
+
+        game_id = detect_armature_game(owner) if owner is not None else ''
+        for spec in get_registry_hub().lights_plus_for_game(game_id or ''):
+            if callable(getattr(spec, 'draw_callback', None)):
+                try:
+                    spec.draw_callback(box, context, owner)
+                except Exception as exc:
+                    box.label(text=f"{spec.display_name}: {exc}", icon='ERROR')
+    except Exception:
+        pass
 
 
 _NPR_LIGHT_PROPS = (
@@ -661,11 +780,10 @@ class GACHA_PT_NPRLightSettings(Panel):
 
 def register():
     bpy.types.Object.gacha_lights_plus_mode = EnumProperty(
-        name='Mode', items=[('DEFAULT', 'Default', '', 0),
-                                 ('LIGHT_COLOR', 'Light Color', '', 1),
-                                 ('DIFFUSE', 'Diffuse', '', 2),
-                                 ('NPR', 'NPR', '', 3)],
-        get=get_mode, set=set_mode,
+        name='Mode',
+        items=_lights_plus_mode_items,
+        get=get_mode,
+        set=set_mode,
     )
     bpy.utils.register_class(GACHA_OT_SetupNewLights)
     bpy.utils.register_class(GACHA_PT_NPRLightSettings)

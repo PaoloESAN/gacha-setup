@@ -896,6 +896,8 @@ class ZZZ_PT_Rig_Character_Settings(Panel):
         draw_animate_mode_button(layout, context, arm)
 
         if is_settings_category_visible("lighting"):
+            box_lighting = layout.box()
+            box_lighting.label(text="Lighting", icon="LIGHT")
             from setup_wizard.character_rig_setup.lighting_panel_setup import (
                 armature_has_lighting_panel,
             )
@@ -908,7 +910,7 @@ class ZZZ_PT_Rig_Character_Settings(Panel):
             is_legacy = (arm_shader_type == "LEGACY") or (bpy.app.version < (5, 2, 0) and not has_kythera) or (has_legacy and not has_kythera)
 
             if has_lp:
-                col_type = layout.column(align=False)
+                col_type = box_lighting.column(align=False)
                 col_type.label(text="Lighting Type:")
                 row_btn = col_type.row(align=True)
                 row_btn.prop(scene, "zzz_lighting_control_type", expand=True)
@@ -916,19 +918,19 @@ class ZZZ_PT_Rig_Character_Settings(Panel):
                 is_lp_mode = (getattr(scene, "zzz_lighting_control_type", "PANEL") == "PANEL")
 
                 if not is_lp_mode:
-                    _draw_zzz_this_panel_controls(layout, context, scene, is_legacy)
+                    _draw_zzz_this_panel_controls(box_lighting, context, scene, is_legacy)
                     if is_legacy:
-                        _draw_zzz_legacy_rim_light(layout, scene)
+                        _draw_zzz_legacy_rim_light(box_lighting, scene)
                 else:
-                    draw_lights_plus(layout, context)
+                    draw_lights_plus(box_lighting, context)
                     if not is_legacy:
-                        box_rim = layout.box()
+                        box_rim = box_lighting.box()
                         box_rim.label(text="Rim Light", icon="LIGHT_SUN")
                         box_rim.prop(scene, "zzz_enable_rim_light", text="Enable Rim Light")
             else:
-                _draw_zzz_this_panel_controls(layout, context, scene, is_legacy)
+                _draw_zzz_this_panel_controls(box_lighting, context, scene, is_legacy)
                 if is_legacy:
-                    _draw_zzz_legacy_rim_light(layout, scene)
+                    _draw_zzz_legacy_rim_light(box_lighting, scene)
 
         # Hair & Clothes Physics
         draw_hair_clothes_physics_section(layout, context)

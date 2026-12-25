@@ -78,8 +78,13 @@ class CSW_PT_Updater_UI_Layout(Panel):
         # Top Header: Thumbnail + Title + Version
         header_row = box.row()
 
-        # Thumbnail Image
-        icon_id = get_addon_icon_id("addon_icon.png")
+        # Thumbnail Image (uses game's optional change_logo if set, else default logo)
+        from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.ui.addon_icon_manager import resolve_addon_logo_icon_id
+
+        _sel_game = getattr(context.scene, "game_type_dropdown", "")
+        _gdef = get_registry_hub().games.get(_sel_game)
+        icon_id = resolve_addon_logo_icon_id(_gdef, "addon_icon.png")
         icon_col = header_row.column()
         if icon_id:
             icon_col.template_icon(icon_value=icon_id, scale=3.2)
@@ -208,24 +213,26 @@ class CSW_MT_GameSelectorMenu(bpy.types.Menu):
             visible_games = [g for g in hub.games.values() if g.id == current_game] or list(hub.games.values())
         grouped = {}
         for gdef in visible_games:
-            grouped.setdefault(gdef.category or "Extensions", []).append((gdef.id, gdef.display_name))
+            grouped.setdefault(gdef.category or "Extensions", []).append((gdef.id, gdef.display_name, gdef))
 
         if not grouped:
             grouped["Hoyoverse"] = [
-                (GameType.GENSHIN_IMPACT.name, "Genshin Impact"),
-                (GameType.HONKAI_STAR_RAIL.name, "Honkai: Star Rail"),
-                (GameType.ZENLESS_ZONE_ZERO.name, "Zenless Zone Zero"),
-                (GameType.HONKAI_IMPACT_3RD.name, "Honkai Impact 3rd"),
-                (GameType.HONKAI_NEXUS_ANIMA.name, "Honkai: Nexus Anima"),
-                (GameType.MILASTRA_WONDERLAND.name, "Milastra Wonderland"),
+                (GameType.GENSHIN_IMPACT.name, "Genshin Impact", None),
+                (GameType.HONKAI_STAR_RAIL.name, "Honkai: Star Rail", None),
+                (GameType.ZENLESS_ZONE_ZERO.name, "Zenless Zone Zero", None),
+                (GameType.HONKAI_IMPACT_3RD.name, "Honkai Impact 3rd", None),
+                (GameType.HONKAI_NEXUS_ANIMA.name, "Honkai: Nexus Anima", None),
+                (GameType.MILASTRA_WONDERLAND.name, "Milastra Wonderland", None),
             ]
             grouped["Others"] = [
-                (GameType.WUTHERING_WAVES.name, "Wuthering Waves"),
-                (GameType.PUNISHING_GRAY_RAVEN.name, "Punishing Gray Raven"),
-                (GameType.NEVERNESS_TO_EVERNESS.name, "Neverness to Everness"),
-                (GameType.ARKNIGHTS_ENDFIELD.name, "Arknights: Endfield"),
-                (GameType.SILVER_PALACE.name, "Silver Palace"),
+                (GameType.WUTHERING_WAVES.name, "Wuthering Waves", None),
+                (GameType.PUNISHING_GRAY_RAVEN.name, "Punishing Gray Raven", None),
+                (GameType.NEVERNESS_TO_EVERNESS.name, "Neverness to Everness", None),
+                (GameType.ARKNIGHTS_ENDFIELD.name, "Arknights: Endfield", None),
+                (GameType.SILVER_PALACE.name, "Silver Palace", None),
             ]
+
+        from setup_wizard.ui.addon_icon_manager import resolve_game_icon_kwargs
 
         row = layout.row()
         ordered_cats = [c for c in ("Hoyoverse", "Others") if c in grouped] + sorted(
@@ -235,9 +242,10 @@ class CSW_MT_GameSelectorMenu(bpy.types.Menu):
             col = row.column()
             col.label(text=cat)
             col.separator()
-            for g_type, g_label in grouped[cat]:
-                icon = "CHECKMARK" if current_game == g_type else "BLANK1"
-                props = col.operator("csw.select_game", text=g_label, icon=icon)
+            for g_type, g_label, gdef_item in grouped[cat]:
+                default_icon = "CHECKMARK" if current_game == g_type else "BLANK1"
+                icon_kw = resolve_game_icon_kwargs(gdef_item, default_icon=default_icon)
+                props = col.operator("csw.select_game", text=g_label, **icon_kw)
                 props.game_type = g_type
 
 
@@ -313,8 +321,11 @@ class CSW_PT_Unified_Character_Setup_Wizard_UI_Layout(Panel):
         gdef = get_registry_hub().games.get(selected_game)
         curr_label = gdef.display_name if gdef else game_display_names.get(selected_game, selected_game)
 
+        from setup_wizard.ui.addon_icon_manager import resolve_game_icon_kwargs
+
         selector_row = main_box.row(align=True)
-        selector_row.menu("CSW_MT_game_selector_menu", text=f"Game:  {curr_label}")
+        icon_kw = resolve_game_icon_kwargs(gdef, default_icon="NONE")
+        selector_row.menu("CSW_MT_game_selector_menu", text=f"Game:  {curr_label}", **icon_kw)
 
         game_op_map = {
             GameType.GENSHIN_IMPACT.name: ('genshin.setup_wizard_ui', GameType.GENSHIN_IMPACT.name, 'EXEC_DEFAULT'),

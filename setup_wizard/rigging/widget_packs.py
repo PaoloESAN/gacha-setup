@@ -15,6 +15,7 @@ from setup_wizard.api.registries import RegistryHub, get_registry_hub
 
 SETUP_WIZARD_ROOT = Path(__file__).resolve().parents[1]
 ROOT_SHAPE_BLEND = SETUP_WIZARD_ROOT / "character_rig_setup" / "RootShape.blend"
+STANDARD_WIDGET_PREFIX = "SW_WGT_"
 
 ROLE_BONE_PATTERNS: Mapping[str, Tuple[str, ...]] = {
     "root": ("root",),
@@ -36,6 +37,52 @@ ROLE_BONE_PATTERNS: Mapping[str, Tuple[str, ...]] = {
     "props": ("prop.L", "prop.R"),
     "settings": ("plate-settings", "thigh_parent.L", "thigh_parent.R", "upper_arm_parent.L", "upper_arm_parent.R"),
 }
+STANDARD_WIDGET_ROLES: Tuple[str, ...] = tuple(ROLE_BONE_PATTERNS.keys())
+
+
+def resolve_widget_pack_object_map(
+    available_object_names: Iterable[str],
+    role_map: Optional[Mapping[str, str]] = None,
+) -> Dict[str, str]:
+    """Resolve ``{role_or_bone: object_name}`` from explicit ``role_map`` plus ``SW_WGT_<role>`` auto-detection.
+
+    Explicit entries in ``role_map`` always take precedence. Any standard role
+    (or literal bone name) whose object in the ``.blend`` is named
+    ``SW_WGT_<role>`` (case-insensitive) is automatically detected.
+    """
+    resolved: Dict[str, str] = {}
+    for k, v in (role_map or {}).items():
+        if k and v:
+            resolved[str(k)] = str(v)
+
+    lower_to_actual: Dict[str, str] = {}
+    for raw_name in available_object_names or ():
+        if raw_name:
+            name_str = str(raw_name)
+            lower_to_actual.setdefault(name_str.lower(), name_str)
+
+    prefix_low = STANDARD_WIDGET_PREFIX.lower()
+    for role in STANDARD_WIDGET_ROLES:
+        if role in resolved:
+            continue
+        candidate = lower_to_actual.get(f"{prefix_low}{role.lower()}")
+        if candidate is not None:
+            resolved[role] = candidate
+
+    # Allow direct bone targeting via SW_WGT_<exact_bone_name> (e.g. SW_WGT_upper_arm_fk.L)
+    for raw_name in available_object_names or ():
+        if not raw_name:
+            continue
+        name_str = str(raw_name)
+        if name_str.lower().startswith(prefix_low):
+            suffix = name_str[len(STANDARD_WIDGET_PREFIX):]
+            if not suffix:
+                continue
+            if any(suffix.lower() == r.lower() for r in STANDARD_WIDGET_ROLES):
+                continue
+            resolved.setdefault(suffix, name_str)
+
+    return resolved
 
 ROOTSHAPE_EXPECTED_VERTS: Mapping[str, int] = {
     "root plate": 64,
@@ -1047,17 +1094,26 @@ def apply_widget_pack_to_rig(
             updated += 1
         except Exception as exc:
             print(f"[WIDGET PACK] Error running procedural pack '{pack_id}': {exc}")
-    elif pack is not None and pack.source_type == "blend" and pack.blend_path and pack.role_map:
-        needed_names = list(dict.fromkeys(pack.role_map.values()))
+    elif pack is not None and pack.source_type == "blend" and pack.blend_path:
+        import bpy
+
+        try:
+            with bpy.data.libraries.load(pack.blend_path, link=False) as (data_from, _data_to):
+                available_names = list(data_from.objects)
+        except Exception as exc:
+            print(f"[WIDGET PACK] Error inspecting blend pack '{pack_id}': {exc}")
+            available_names = []
+        effective_map = resolve_widget_pack_object_map(available_names, pack.role_map)
+        needed_names = list(dict.fromkeys(effective_map.values()))
         target_coll = _get_target_wgts_collection(rig)
         try:
-            loaded_objs = batch_load_blend_objects(pack.blend_path, needed_names)
+            loaded_objs = batch_load_blend_objects(pack.blend_path, needed_names) if needed_names else {}
         except Exception as exc:
             print(f"[WIDGET PACK] Error loading blend pack '{pack_id}': {exc}")
             loaded_objs = {}
         for obj in loaded_objs.values():
             _link_widget_to_collection(obj, target_coll)
-        for role, shape_name in pack.role_map.items():
+        for role, shape_name in effective_map.items():
             shape_obj = loaded_objs.get(shape_name)
             if shape_obj is None:
                 continue

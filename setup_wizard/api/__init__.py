@@ -49,6 +49,7 @@ from setup_wizard.api.types import (
     GamePipelineHooks,
     GameSettingsSchema,
     GeneralPreferences,
+    LightsPlusExtensionSpec,
     MaterialRule,
     RigConfig,
     RigProfileSpec,
@@ -218,6 +219,16 @@ def register_extension_updater(
     )
 
 
+def register_lights_plus_extension(
+    spec: LightsPlusExtensionSpec,
+    *,
+    extension_id: str = "external",
+    hub: RegistryHub | None = None,
+) -> LightsPlusExtensionSpec:
+    target = hub or get_registry_hub()
+    return target.lights_plus.register(spec.id, spec, extension_id=extension_id, builtin=spec.builtin)
+
+
 def unregister_extension(extension_id: str, *, hub: RegistryHub | None = None) -> Dict[str, int]:
     target = hub or get_registry_hub()
     return target.unregister_extension(extension_id)
@@ -241,6 +252,7 @@ __all__ = [
     "GamePipelineHooks",
     "GameSettingsSchema",
     "GeneralPreferences",
+    "LightsPlusExtensionSpec",
     "MaterialRule",
     "MaterialsAPI",
     "MotionAPI",
@@ -270,6 +282,7 @@ __all__ = [
     "register_extension_updater",
     "register_face_rig_engine",
     "register_game",
+    "register_lights_plus_extension",
     "register_material_rule",
     "register_rig_profile",
     "register_settings_schema",

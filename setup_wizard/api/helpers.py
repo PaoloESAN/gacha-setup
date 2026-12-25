@@ -244,6 +244,16 @@ class RigAPI:
         return resolve_rootshapes_bone_color(bone_name)
 
     @staticmethod
+    def list_widget_roles() -> Dict[str, Any]:
+        """Return standard ``SW_WGT_<role>`` prefix and bone role mapping for custom WidgetPacks."""
+        from setup_wizard.rigging.widget_packs import ROLE_BONE_PATTERNS, STANDARD_WIDGET_PREFIX
+
+        return {
+            "prefix": STANDARD_WIDGET_PREFIX,
+            "roles": {k: list(v) for k, v in ROLE_BONE_PATTERNS.items()},
+        }
+
+    @staticmethod
     def set_limb_mode(
         rig: Any,
         *,
@@ -830,6 +840,11 @@ class ExtensionScope:
         from setup_wizard import api as sw_api
 
         return sw_api.register_extension_updater(source, extension_id=self.extension_id, hub=self._target())
+
+    def register_lights_plus_extension(self, spec: object) -> object:
+        from setup_wizard import api as sw_api
+
+        return sw_api.register_lights_plus_extension(spec, extension_id=self.extension_id, hub=self._target())
 
     def unregister_all(self) -> Dict[str, int]:
         from setup_wizard import api as sw_api

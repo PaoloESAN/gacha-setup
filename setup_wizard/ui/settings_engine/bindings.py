@@ -76,8 +76,22 @@ STANDARD_SETTINGS_CATEGORIES: Sequence[tuple] = (
     ("shader", "Body & Shader", "SHADING_RENDERED"),
     ("outlines", "Outlines", "MOD_SOLIDIFY"),
     ("physics", "Hair & Clothes Physics", "PHYSICS"),
-    ("extras", "Extras & Extensions", "PREFERENCES"),
 )
+
+
+def resolve_section_category(sec: Any) -> tuple:
+    """Resolve ``(category_id, display_label, icon)`` for a registered ``SettingsSectionSpec``.
+
+    Each extension section gets its own toggleable category by default (using ``sec.id``
+    and ``sec.title``) unless it explicitly declares a non-empty, non-``extras`` category.
+    """
+    raw_cat = str(getattr(sec, "category", "") or "").strip().lower()
+    icon = getattr(sec, "icon", None) or "PREFERENCES"
+    if raw_cat and raw_cat != "extras":
+        return (raw_cat, raw_cat.replace("_", " ").title(), icon)
+    sec_id = str(getattr(sec, "id", "") or "").strip().lower()
+    sec_title = str(getattr(sec, "title", "") or sec_id or "Extension").strip()
+    return (sec_id, sec_title, icon)
 
 _HIDDEN_SETTINGS_CATEGORIES: Optional[set] = None
 
@@ -113,10 +127,10 @@ def list_all_settings_categories(hub: Optional[RegistryHub] = None) -> list:
     seen = {cid for cid, _label, _icon in cats}
     target_hub = hub or get_registry_hub()
     for sec in target_hub.settings_sections.values():
-        cid = str(getattr(sec, "category", "extras") or "extras").strip().lower()
+        cid, label, icon = resolve_section_category(sec)
         if cid and cid not in seen:
             seen.add(cid)
-            cats.append((cid, cid.replace("_", " ").title(), "PREFERENCES"))
+            cats.append((cid, label, icon))
     return cats
 
 
@@ -264,8 +278,8 @@ def draw_registered_extension_sections(
     sections = target_hub.settings_sections_for_game(game_id)
     drawn = 0
     for sec in sections:
-        cat_id = str(getattr(sec, "category", "extras") or "extras").strip().lower()
-        if not is_settings_category_visible(cat_id):
+        cat_id, _cat_label, _cat_icon = resolve_section_category(sec)
+        if cat_id and not is_settings_category_visible(cat_id):
             continue
         box = layout.box()
         box.label(text=sec.title, icon=sec.icon or "PREFERENCES")
@@ -276,7 +290,7 @@ def draw_registered_extension_sections(
                 box.label(text=f"Error: {exc}", icon="ERROR")
         drawn += 1
 
-    if include_profile_ui and is_settings_category_visible("extras"):
+    if include_profile_ui:
         try:
             from setup_wizard.character_custom_setups.registry import draw_character_profile_ui
             draw_character_profile_ui(layout, context, game_type=game_id)

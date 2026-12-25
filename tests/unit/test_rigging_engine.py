@@ -454,3 +454,34 @@ def test_unified_finger_rig_module_and_palm_frame_invariance():
     assert palm_r[0] > 0.7 and palm_r[2] < -0.5
     assert abs(palm_r[0] + palm_l[0]) < 1e-6
     assert abs(palm_r[2] - palm_l[2]) < 1e-6
+
+
+@pytest.mark.unit
+def test_widget_pack_sw_wgt_auto_detection_and_api_roles():
+    from setup_wizard import api as sw_api
+    from setup_wizard.rigging.widget_packs import (
+        STANDARD_WIDGET_PREFIX,
+        resolve_widget_pack_object_map,
+    )
+
+    info = sw_api.rig.list_widget_roles()
+    assert info["prefix"] == STANDARD_WIDGET_PREFIX == "SW_WGT_"
+    assert "root" in info["roles"] and "hand_ik" in info["roles"] and "foot_ik" in info["roles"]
+
+    available = [
+        "SW_WGT_root",
+        "SW_WGT_Hand_IK",
+        "SW_WGT_upper_arm_fk.L",
+        "CustomFootShape",
+        "UnrelatedMesh",
+    ]
+    # Explicit role_map wins over SW_WGT_<role> auto-detection
+    resolved = resolve_widget_pack_object_map(
+        available,
+        role_map={"root": "OverrideRoot", "foot_ik": "CustomFootShape"},
+    )
+    assert resolved["root"] == "OverrideRoot"
+    assert resolved["foot_ik"] == "CustomFootShape"
+    assert resolved["hand_ik"] == "SW_WGT_Hand_IK"
+    assert resolved["upper_arm_fk.L"] == "SW_WGT_upper_arm_fk.L"
+    assert "UnrelatedMesh" not in resolved

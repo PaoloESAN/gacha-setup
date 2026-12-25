@@ -398,9 +398,11 @@ class HI3_PT_CharacterSettings(Panel):
             return
         from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket
         if is_settings_category_visible('lighting'):
+            box_lighting = layout.box()
+            box_lighting.label(text='Lighting', icon='LIGHT')
             mode = output.id_data.hi3_light_mode
-            lighting = layout.column(align=True)
-            lighting.label(text='Lighting Mode:', icon='LIGHT')
+            lighting = box_lighting.column(align=True)
+            lighting.label(text='Lighting Mode:')
             lighting.prop(output.id_data, 'hi3_light_mode', text='')
             if mode == '6':
                 custom = lighting.box()
@@ -411,7 +413,7 @@ class HI3_PT_CharacterSettings(Panel):
                         continue
                     socket = output.inputs.get(name)
                     draw_animatable_socket(colors, socket, name.replace(' Colour', ''))
-            draw_lights_plus(layout, context)
+            draw_lights_plus(box_lighting, context)
 
         if is_settings_category_visible('outlines'):
             outlines = layout.box()

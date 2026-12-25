@@ -255,7 +255,7 @@ if bpy is not None:
             items=[
                 ("GENERAL", "General", "Default game, visible games, and visible utilities"),
                 ("SHADERS", "Shaders", "Default shader selection for Genshin Impact & ZZZ"),
-                ("CHARACTER_SETTINGS", "Character Settings", "Show or hide Character Settings categories"),
+                ("CHARACTER_SETTINGS", "Char Settings", "Show or hide Character Settings categories"),
                 ("RIG", "Rig", "Bone shapes, IK/FK, pole vectors, limb parents, and physics"),
                 ("RIG_LAYERS", "Rig Layers", "Default visible bone collections when rigging a character"),
                 ("EXTENSIONS", "Extensions", "Manage external addons and local extension packs"),
@@ -498,7 +498,7 @@ if bpy is not None:
 
             box_cats = layout.box()
             header = box_cats.row(align=True)
-            header.label(text="Character Settings Categories", icon="PREFERENCES")
+            header.label(text="Char Settings Category", icon="PREFERENCES")
             op_all = header.operator("gacha.set_all_settings_categories_visibility", text="Show All")
             op_all.hidden = False
             op_none = header.operator("gacha.set_all_settings_categories_visibility", text="Hide All")
@@ -526,9 +526,12 @@ if bpy is not None:
             box_def.label(text="Startup Game", icon="HOME")
             gdef_def = hub.games.get(prefs.default_game_id)
             cur_def_label = gdef_def.display_name if gdef_def else prefs.default_game_id
+            from setup_wizard.ui.addon_icon_manager import resolve_game_icon_kwargs
+
             def_row = box_def.row(align=True)
             def_row.label(text="Default Game:")
-            def_row.menu("CSW_MT_default_game_selector_menu", text=f"Game:  {cur_def_label}")
+            icon_kw = resolve_game_icon_kwargs(gdef_def, default_icon="NONE")
+            def_row.menu("CSW_MT_default_game_selector_menu", text=f"Game:  {cur_def_label}", **icon_kw)
 
             box_games = layout.box()
             games_header = box_games.row(align=True)
@@ -759,9 +762,11 @@ if bpy is not None:
             prefs = UserConfigStore().load_general_prefs()
             current_default = prefs.default_game_id
             hub = get_registry_hub()
-            grouped: Dict[str, List[Tuple[str, str]]] = {}
+            from setup_wizard.ui.addon_icon_manager import resolve_game_icon_kwargs
+
+            grouped: Dict[str, List[Tuple[str, str, Any]]] = {}
             for gdef in hub.games.values():
-                grouped.setdefault(gdef.category or "Extensions", []).append((gdef.id, gdef.display_name))
+                grouped.setdefault(gdef.category or "Extensions", []).append((gdef.id, gdef.display_name, gdef))
 
             row = layout.row()
             ordered_cats = [c for c in ("Hoyoverse", "Others") if c in grouped] + sorted(
@@ -771,9 +776,10 @@ if bpy is not None:
                 col = row.column()
                 col.label(text=cat)
                 col.separator()
-                for g_id, g_label in grouped[cat]:
-                    icon = "CHECKMARK" if current_default == g_id else "BLANK1"
-                    op = col.operator("gacha.select_default_game", text=g_label, icon=icon)
+                for g_id, g_label, gdef_item in grouped[cat]:
+                    default_icon = "CHECKMARK" if current_default == g_id else "BLANK1"
+                    icon_kw = resolve_game_icon_kwargs(gdef_item, default_icon=default_icon)
+                    op = col.operator("gacha.select_default_game", text=g_label, **icon_kw)
                     op.game_id = g_id
 
     class GACHA_OT_SetAllGamesVisibility(Operator):

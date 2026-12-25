@@ -88,8 +88,10 @@ class HNA_PT_CharacterSettings(Panel):
         draw_animate_mode_button(self.layout, context, arm)
 
         if is_settings_category_visible('lighting'):
-            draw_lights_plus(self.layout, context)
-            rim = self.layout.box()
+            box_lighting = self.layout.box()
+            box_lighting.label(text='Lighting', icon='LIGHT')
+            draw_lights_plus(box_lighting, context)
+            rim = box_lighting.box()
             rim.label(text='Rim', icon='SHADING_RENDERED')
             if any(rim_sockets(mat) for mat in materials):
                 rim.prop(arm, 'hna_rim_intensity', text='Rim Intensity', slider=True)

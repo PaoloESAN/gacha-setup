@@ -1842,7 +1842,6 @@ class GI_PT_Rig_Character_Settings(Panel):
         show_shader = is_settings_category_visible("shader")
         show_outlines = is_settings_category_visible("outlines")
         show_face = is_settings_category_visible("face")
-        show_extras = is_settings_category_visible("extras")
 
         # 1. Lighting Type / Mode
         from setup_wizard.character_rig_setup.lighting_panel_setup import (
@@ -1852,15 +1851,17 @@ class GI_PT_Rig_Character_Settings(Panel):
         is_lp_mode = (getattr(scene, "gi_lighting_control_type", "PANEL") == "PANEL") if has_lp else False
 
         if show_lighting:
+            box_lighting = layout.box()
+            box_lighting.label(text="Lighting", icon="LIGHT")
             if has_lp:
-                col_type = layout.column(align=False)
+                col_type = box_lighting.column(align=False)
                 col_type.label(text="Lighting Type:")
                 row_btn = col_type.row(align=True)
                 row_btn.prop(scene, "gi_lighting_control_type", expand=True)
 
                 if not is_lp_mode:
                     # This Panel mode: show Lighting Mode label and preset dropdown
-                    col_preset = layout.column(align=True)
+                    col_preset = box_lighting.column(align=True)
                     col_preset.label(text="Lighting Mode:")
                     col_preset.prop(scene, "gi_light_mode", text="")
                     if getattr(scene, "gi_light_mode", "0") == "6":
@@ -1868,38 +1869,79 @@ class GI_PT_Rig_Character_Settings(Panel):
             else:
                 # Rig does not have lighting panel (e.g. pre-3.7.3 models):
                 # Hide Lighting Type completely, and show Lighting Mode preset selector directly.
-                col_preset = layout.column(align=True)
+                col_preset = box_lighting.column(align=True)
                 col_preset.label(text="Lighting Mode:")
                 col_preset.prop(scene, "gi_light_mode", text="")
                 if getattr(scene, "gi_light_mode", "0") == "6":
                     _draw_gi_custom_colors(col_preset, scene, gmp_out)
 
-            draw_lights_plus(layout, context)
+            draw_lights_plus(box_lighting, context)
 
-        # 3. Fresnel (Toggle checkbox + Power slider + Scaler slider)
-        # In Lighting Panel mode, Toggle Fresnel must NOT be visible
-        if show_shader and not is_lp_mode:
-            col_fresnel = layout.column(align=True)
-            fresnel_sock = _draw_gi_socket_or_fallback(
-                col_fresnel,
+        # 2. Body & Shader (Fresnel, Shadow Position, Catch Shadows, Day / Night)
+        if show_shader:
+            box_shader = layout.box()
+            box_shader.label(text="Body & Shader", icon="SHADING_RENDERED")
+            col_shader = box_shader.column(align=True)
+            # In Lighting Panel mode, Toggle Fresnel must NOT be visible
+            if not is_lp_mode:
+                fresnel_sock = _draw_gi_socket_or_fallback(
+                    col_shader,
+                    gmp_out,
+                    ("Toggle Fresnel", "Use Fresnel"),
+                    "Toggle Fresnel",
+                    scene,
+                    "gi_use_fresnel",
+                )
+                if fresnel_sock is not None:
+                    raw_fv = fresnel_sock.default_value
+                    fresnel_on = bool(raw_fv > 0.5) if isinstance(raw_fv, (int, float)) and not isinstance(raw_fv, bool) else bool(raw_fv)
+                else:
+                    fresnel_on = bool(getattr(scene, "gi_use_fresnel", False))
+                if fresnel_on:
+                    box_fr = col_shader.box()
+                    box_fr.label(text="Fresnel Options", icon="SHADING_RENDERED")
+                    col_fr_props = box_fr.column(align=True)
+                    _draw_gi_socket_or_fallback(col_fr_props, gmp_out, ("Fresnel Color",), "Fresnel Color", scene, "gi_fresnel_color")
+                    _draw_gi_socket_or_fallback(col_fr_props, gmp_out, ("Fresnel Power",), "Fresnel Power", scene, "gi_fresnel_power", slider=True)
+                    _draw_gi_socket_or_fallback(col_fr_props, gmp_out, ("Fresnel Scaler",), "Fresnel Scaler", scene, "gi_fresnel_scaler", slider=True)
+
+            # In Lighting Panel mode, Shadow Position and Day / Night must NOT be visible
+            if not is_lp_mode:
+                _draw_gi_socket_or_fallback(
+                    col_shader,
+                    gmp_out,
+                    ("Shadow Position Offset", "Shadow Position"),
+                    "Shadow Position",
+                    scene,
+                    "gi_shadow_position",
+                    slider=True,
+                )
+            _draw_gi_socket_or_fallback(
+                col_shader,
                 gmp_out,
-                ("Toggle Fresnel", "Use Fresnel"),
-                "Toggle Fresnel",
+                ("Toggle Catch Shadows", "Catch Shadows"),
+                "Catch Shadows",
                 scene,
-                "gi_use_fresnel",
+                "gi_catch_shadows",
             )
-            if fresnel_sock is not None:
-                raw_fv = fresnel_sock.default_value
-                fresnel_on = bool(raw_fv > 0.5) if isinstance(raw_fv, (int, float)) and not isinstance(raw_fv, bool) else bool(raw_fv)
-            else:
-                fresnel_on = bool(getattr(scene, "gi_use_fresnel", False))
-            if fresnel_on:
-                box_fr = col_fresnel.box()
-                box_fr.label(text="Fresnel Options", icon="SHADING_RENDERED")
-                col_fr_props = box_fr.column(align=True)
-                _draw_gi_socket_or_fallback(col_fr_props, gmp_out, ("Fresnel Color",), "Fresnel Color", scene, "gi_fresnel_color")
-                _draw_gi_socket_or_fallback(col_fr_props, gmp_out, ("Fresnel Power",), "Fresnel Power", scene, "gi_fresnel_power", slider=True)
-                _draw_gi_socket_or_fallback(col_fr_props, gmp_out, ("Fresnel Scaler",), "Fresnel Scaler", scene, "gi_fresnel_scaler", slider=True)
+            if not is_lp_mode:
+                _draw_gi_socket_or_fallback(
+                    col_shader,
+                    gmp_out,
+                    ("Warm / Cold Ramps", "Day/Night"),
+                    "Day / Night",
+                    scene,
+                    "gi_day_night",
+                )
+
+        # 3. Face & Expressions
+        if show_face:
+            box_face = layout.box()
+            box_face.label(text="Face & Expressions", icon="USER")
+            col_face = box_face.column(align=True)
+            from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket
+            if not draw_animatable_socket(col_face, blush_sock, "Blush Strength", slider=True):
+                col_face.prop(scene, "gi_blush_strength", text="Blush Strength", slider=True)
 
         # 4. Outlines Settings
         if show_outlines:
@@ -1911,58 +1953,18 @@ class GI_PT_Rig_Character_Settings(Panel):
                 _draw_gi_socket_or_fallback(col_outlines, gmp_out, ("Outline Tint",), "Outline Tint", scene, "gi_outline_tint")
 
             if character_has_night_soul(context):
-                box_ns = layout.box()
+                box_ns = box_outlines.box()
                 box_ns.label(text="Night Soul (Natlan Only)", icon="SOLO_ON")
                 col_ns = box_ns.column(align=True)
                 col_ns.prop(scene, "gi_enable_night_soul", text="Enable Night Soul")
                 col_ns.prop(scene, "gi_ns_outline_thickness", text="NS Outlines Thickness", slider=True)
 
         # Character-specific custom profile settings (e.g. Durin, etc.)
-        if show_extras:
-            try:
-                from setup_wizard.character_custom_setups import draw_character_profile_ui
-                draw_character_profile_ui(layout, context, game_type=GameType.GENSHIN_IMPACT.name)
-            except Exception:
-                pass
-
-        # 5. Shadows & Scene Settings (At the bottom)
-        if show_shader or show_face:
-            box_shadow = layout.box()
-            box_shadow.label(text="Shadow & Scene Settings", icon="SHADING_SOLID")
-            col_shadow = box_shadow.column(align=True)
-            if show_shader:
-                # In Lighting Panel mode, Shadow Position and Day / Night must NOT be visible
-                if not is_lp_mode:
-                    _draw_gi_socket_or_fallback(
-                        col_shadow,
-                        gmp_out,
-                        ("Shadow Position Offset", "Shadow Position"),
-                        "Shadow Position",
-                        scene,
-                        "gi_shadow_position",
-                        slider=True,
-                    )
-                _draw_gi_socket_or_fallback(
-                    col_shadow,
-                    gmp_out,
-                    ("Toggle Catch Shadows", "Catch Shadows"),
-                    "Catch Shadows",
-                    scene,
-                    "gi_catch_shadows",
-                )
-                if not is_lp_mode:
-                    _draw_gi_socket_or_fallback(
-                        col_shadow,
-                        gmp_out,
-                        ("Warm / Cold Ramps", "Day/Night"),
-                        "Day / Night",
-                        scene,
-                        "gi_day_night",
-                    )
-            if show_face:
-                from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket
-                if not draw_animatable_socket(col_shadow, blush_sock, "Blush Strength", slider=True):
-                    col_shadow.prop(scene, "gi_blush_strength", text="Blush Strength", slider=True)
+        try:
+            from setup_wizard.character_custom_setups import draw_character_profile_ui
+            draw_character_profile_ui(layout, context, game_type=GameType.GENSHIN_IMPACT.name)
+        except Exception:
+            pass
 
         # 5. Hair & Clothes Physics (Below Shadow & Scene Settings)
         draw_hair_clothes_physics_section(layout, context)

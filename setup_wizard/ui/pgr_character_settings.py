@@ -228,9 +228,11 @@ class PGR_PT_CharacterSettings(Panel):
             output = tree.nodes.get('Global Properties')
             palette = _palette(tree)
             if is_settings_category_visible('lighting'):
+                box_lighting = layout.box()
+                box_lighting.label(text='Lighting', icon='LIGHT')
                 if palette and 'Value' in palette.inputs:
                     mode = max(0, min(6, int(palette.inputs['Value'].default_value)))
-                    col = layout.column(align=True)
+                    col = box_lighting.column(align=True)
                     col.label(text='Lighting Mode:')
                     col.operator_menu_enum('pgr.character_lighting_preset', 'preset', text=PRESETS[mode])
                     if mode == 6:
@@ -238,8 +240,8 @@ class PGR_PT_CharacterSettings(Panel):
                         box.label(text='Custom Colors', icon='COLOR')
                         _draw_sockets(box.column(align=True), palette,
                                       ('Custom Ambient', 'Custom Light', 'Custom Shadow', 'Custom Rim Tint'))
-                draw_lights_plus(layout, context)
-                _draw_sockets(layout.column(align=True), output, ('Shadow Position',))
+                draw_lights_plus(box_lighting, context)
+                _draw_sockets(box_lighting.column(align=True), output, ('Shadow Position',))
             if is_settings_category_visible('shader'):
                 fresnel = layout.box()
                 fresnel.label(text='Fresnel', icon='SHADING_RENDERED')

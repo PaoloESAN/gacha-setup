@@ -147,6 +147,7 @@ class RegistryHub:
         self.settings_sections: ExtensionRegistry[SettingsSectionSpec] = ExtensionRegistry("settings_sections", protect_builtin=True)
         self.utilities: ExtensionRegistry[UtilityActionSpec] = ExtensionRegistry("utilities", protect_builtin=True)
         self.face_rig_engines: ExtensionRegistry[object] = ExtensionRegistry("face_rig_engines", protect_builtin=True)
+        self.lights_plus: ExtensionRegistry[object] = ExtensionRegistry("lights_plus", protect_builtin=True)
         self.extension_updaters: ExtensionRegistry[ExtensionUpdateSource] = ExtensionRegistry(
             "extension_updaters", protect_builtin=False
         )
@@ -167,6 +168,7 @@ class RegistryHub:
             "settings_sections": self.settings_sections,
             "utilities": self.utilities,
             "face_rig_engines": self.face_rig_engines,
+            "lights_plus": self.lights_plus,
             "extension_updaters": self.extension_updaters,
             "shader_default_overrides": self.shader_default_overrides,
         }
@@ -214,6 +216,14 @@ class RegistryHub:
         norm = str(game_id).strip().upper()
         sections = [s for s in self.settings_sections.values() if s.game_id.strip().upper() == norm]
         return sorted(sections, key=lambda s: (s.order, s.id))
+
+    def lights_plus_for_game(self, game_id: str = "") -> List[object]:
+        norm = str(game_id or "").strip().upper()
+        items = [
+            spec for spec in self.lights_plus.values()
+            if not getattr(spec, "game_ids", ()) or (norm and norm in spec.game_ids)
+        ]
+        return sorted(items, key=lambda s: (getattr(s, "order", 100), getattr(s, "id", "")))
 
     def ordered_utilities(
         self,
