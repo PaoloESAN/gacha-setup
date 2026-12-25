@@ -734,7 +734,7 @@ def draw_sp_shader_choice(layout, scene):
     layout.prop(scene, "sp_shader_type", text="Shader")
     row = layout.row(align=True)
     row.alignment = 'RIGHT'
-    row.label(text="Made by ShikiKaizer_" if scene.sp_shader_type == 'NEW' else "Made by Zutomi")
+    row.label(text="Made by ShikiKaizer_" if scene.sp_shader_type == 'NEW' else "Made by Zutomi, Gladius Tyrfing")
     return True
 
 
@@ -745,7 +745,7 @@ def register():
         description="Silver Palace shader used when setting up a character",
         items=[
             ('NEW', 'Quality', "ShikiKaizer_'s Silver Palace shader"),
-            ('OLD', 'Performance', "Zutomi's Silver Palace shader"),
+            ('OLD', 'Performance', "Zutomi and Gladius Tyrfing's Silver Palace shader"),
         ],
         default=default_sp_shader(),
     )

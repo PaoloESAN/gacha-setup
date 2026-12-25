@@ -2579,9 +2579,12 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
                 # Assign camera and outline materials
                 outline_mat = bpy.data.materials.get("WW - Outlines")
                 char_materials = []
+                excluded_outline_materials = []
                 for slot in mesh.material_slots:
                     if slot.material and slot.material not in char_materials:
                         if slot.material.get("ww_no_outline"):
+                            if slot.material not in excluded_outline_materials:
+                                excluded_outline_materials.append(slot.material)
                             continue
                         mat_low = slot.material.name.lower()
                         original_low = str(slot.material.get("ww_original_name", "")).lower()
@@ -2592,6 +2595,8 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
                             k in mat_low or k in original_low
                             for k in ["alpha", "touming", "transparency", "fur", "flur"]
                         ):
+                            if slot.material not in excluded_outline_materials:
+                                excluded_outline_materials.append(slot.material)
                             continue
                         if not any(ign in mat_low for ign in ["eye", "star", "highlight", "outline"]):
                             char_materials.append(slot.material)
@@ -2680,6 +2685,10 @@ class WutheringWavesGeometryNodesSetup(GameGeometryNodesSetup):
                     target_ol = specific_ol_mat or outline_mat
                     if target_ol:
                         _set_outline_input(f"Outline {idx} Material", target_ol)
+
+                if excluded_outline_materials:
+                    from setup_wizard.utils.wuwa_fur import exclude_materials_from_wuwa_outline_modifier
+                    exclude_materials_from_wuwa_outline_modifier(mesh, mod, excluded_outline_materials)
 
             # 3. Add ResonatorStar Move if mesh has ResonatorStar material
             has_star = any(s.material and "star" in s.material.name.lower() for s in mesh.material_slots)

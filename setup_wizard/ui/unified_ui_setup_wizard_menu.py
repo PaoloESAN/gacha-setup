@@ -294,8 +294,8 @@ def draw_file_browser_setup_settings(layout, context, game_type=None, operator=N
     # 1. Shader settings
     has_shader = False
     if selected_game in (GameType.GENSHIN_IMPACT.name, GameType.MILASTRA_WONDERLAND.name):
-        settings_col.prop(context.scene, "gi_shader_type", text="Shader")
-        has_shader = True
+        from setup_wizard.ui.gi_ui_setup_wizard_menu import draw_gi_shader_choice
+        has_shader = draw_gi_shader_choice(settings_col, context.scene)
     if (selected_game == GameType.ZENLESS_ZONE_ZERO.name
             and bpy.app.version >= (5, 2, 0) and hasattr(context.scene, "zzz_shader_type")):
         settings_col.prop(context.scene, "zzz_shader_type", text="Shader")
