@@ -39,6 +39,7 @@ assert hasattr(bpy.types, "CSW_MT_default_game_selector_menu")
 assert hasattr(bpy.ops.gacha, "toggle_hidden_utility")
 assert hasattr(bpy.ops.gacha, "set_all_utilities_visibility")
 assert hasattr(bpy.ops.gacha, "reset_rig_defaults")
+assert hasattr(bpy.ops.gacha, "reset_rig_layers_defaults")
 assert hasattr(bpy.ops.gacha, "open_extensions_folder")
 assert hasattr(bpy.ops.gacha, "reload_extensions")
 assert hasattr(bpy.ops.gacha, "save_shader_default_lock")
@@ -230,6 +231,46 @@ finally:
     s3.unregister_all()
     bpy.utils.unregister_class(_ExtOneOp)
     bpy.utils.unregister_class(_ExtTwoOp)
+
+# 5b. Scoped reset operators update only their domain and sync active dialog immediately
+from types import SimpleNamespace as _NS
+from setup_wizard.api.types import DEFAULT_VISIBLE_BONE_COLLECTIONS, RigConfig as _RigCfg
+from setup_wizard.ui import global_settings as _gs_mod
+
+_custom_cfg = _RigCfg(
+    use_arm_ik_poles=True,
+    arm_ik_fk_default=0.8,
+    default_visible_collections=("Hair", "Clothes"),
+)
+UserConfigStore().save_rig_config(_custom_cfg)
+_fake_dlg = _NS(**_gs_mod.rig_config_to_dialog_fields(_custom_cfg))
+_gs_mod._ACTIVE_GLOBAL_SETTINGS_DIALOG = _fake_dlg
+try:
+    assert bpy.ops.gacha.reset_rig_layers_defaults() == {{"FINISHED"}}
+    _after_layers = UserConfigStore().load_rig_config()
+    assert set(_after_layers.default_visible_collections) == set(DEFAULT_VISIBLE_BONE_COLLECTIONS)
+    assert _after_layers.use_arm_ik_poles is True
+    assert abs(_after_layers.arm_ik_fk_default - 0.8) < 1e-5
+    assert _fake_dlg.coll_lighting is True
+    assert _fake_dlg.coll_face is True
+    assert _fake_dlg.coll_hair is False
+    assert _fake_dlg.use_arm_ik_poles is True
+
+    _after_layers.default_visible_collections = ("Hair", "Root")
+    UserConfigStore().save_rig_config(_after_layers)
+    _fake_dlg.coll_hair = True
+    _fake_dlg.coll_lighting = False
+    assert bpy.ops.gacha.reset_rig_defaults() == {{"FINISHED"}}
+    _after_rig = UserConfigStore().load_rig_config()
+    assert _after_rig.use_arm_ik_poles is False
+    assert abs(_after_rig.arm_ik_fk_default) < 1e-5
+    assert _after_rig.default_visible_collections == ("Hair", "Root")
+    assert _fake_dlg.use_arm_ik_poles is False
+    assert abs(_fake_dlg.arm_ik_fk_default) < 1e-5
+    assert _fake_dlg.coll_hair is True
+    assert _fake_dlg.coll_lighting is False
+finally:
+    _gs_mod._ACTIVE_GLOBAL_SETTINGS_DIALOG = None
 
 setup_wizard.unregister()
 

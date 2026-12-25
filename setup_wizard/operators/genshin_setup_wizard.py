@@ -485,12 +485,12 @@ def setup_dependencies():
         setup_wizard.importing.mesh_import_setup.chibi_face_setup.PGR_OT_SetUpChibiFace,
         setup_wizard.importing.mesh_import_setup.chibi_face_setup.PGR_OT_ImportChibiFaceTexture,
     ]:
-        try:
-            bpy.utils.unregister_class(class_to_register)
-        except Exception:
-            pass
+        if getattr(class_to_register, "is_registered", False):
+            continue
         try:
             bpy.utils.register_class(class_to_register)
+        except ValueError:
+            pass
         except Exception:
             pass
     return setup_wizard.import_order.invoke_next_step

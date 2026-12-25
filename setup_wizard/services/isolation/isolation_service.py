@@ -36,6 +36,32 @@ def should_auto_cleanup():
     return True
 
 
+SETUP_LOG_TEXT_NAME = "Gacha_Setup_Log"
+
+
+def store_setup_log_text(log_path, extra_header=""):
+    """Store the isolated setup log inside a Blender Text datablock so it survives temp cleanup."""
+    content = ""
+    if log_path and os.path.isfile(log_path):
+        try:
+            content = Path(log_path).read_text(encoding="utf-8", errors="replace")
+        except Exception as exc:
+            content = f"Could not read log file '{log_path}': {exc}\n"
+    if not content and not extra_header:
+        return None
+    text = bpy.data.texts.get(SETUP_LOG_TEXT_NAME)
+    if text is None:
+        text = bpy.data.texts.new(SETUP_LOG_TEXT_NAME)
+    text.clear()
+    payload = f"{extra_header}\n{content}" if extra_header else content
+    text.write(payload)
+    try:
+        text.use_fake_user = False
+    except Exception:
+        pass
+    return text
+
+
 def draw_setup_status_box(sub_layout, context, column):
     """Draws execution status and cancel/open log buttons in wizard UI panels."""
     is_running = getattr(context.scene, "gacha_setup_is_running", False) and _ACTIVE_JOB is not None
@@ -57,7 +83,10 @@ def draw_setup_status_box(sub_layout, context, column):
                 else "CHECKMARK"
             )
             status_row.label(text=status_txt[:50], icon=icon)
-            if "error" in status_txt.lower() or "failed" in status_txt.lower():
+            has_text = bpy.data.texts.get(SETUP_LOG_TEXT_NAME) is not None
+            last_log = getattr(context.scene, "gacha_setup_last_log", "")
+            has_file = bool(last_log and os.path.isfile(last_log))
+            if has_text or has_file:
                 status_row.operator(
                     "hoyoverse.open_isolated_setup_log", text="", icon="TEXT"
                 )
@@ -379,6 +408,15 @@ def _poll_job():
     job_dir = _ACTIVE_JOB["job_dir"]
     status = _read_status(_ACTIVE_JOB["status_path"])
 
+    # Always store the setup log in a Blender Text datablock before any temp cleanup.
+    try:
+        extra_hdr = ""
+        if status.get("traceback"):
+            extra_hdr = f"=== STATUS: {status.get('state')} ===\n{status.get('traceback')}\n=== WORKER LOG ==="
+        store_setup_log_text(_ACTIVE_JOB.get("log_path", ""), extra_header=extra_hdr)
+    except Exception as log_err:
+        print(f"[GACHA SETUP] Could not store setup log text: {log_err}")
+
     if status.get("state") == "SUCCESS" and os.path.isfile(result_path):
         try:
             manifest_collections = status.get("collections", [])
@@ -393,9 +431,8 @@ def _poll_job():
                 character_directory=_ACTIVE_JOB.get('character_directory', ''),
             )
             if rig_stats.get('rig_ui_errors'):
-                scene.gacha_setup_status = "Setup completed; some Rig UI panels could not be loaded. Check the log."
-            else:
-                scene.gacha_setup_status = "Setup completed successfully."
+                print(f"[GACHA SETUP] Rig UI notices: {rig_stats.get('rig_ui_errors')}")
+            scene.gacha_setup_status = "Setup completed successfully."
 
             # Pack textures if imported from an archive (.zip/.7z) OR if any image still
             # references a file inside job_dir before we delete job_dir.

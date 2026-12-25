@@ -136,7 +136,10 @@ def ensure_gacha_registered():
             print(f"[GACHA SETUP WORKER] Direct register notice: {exc!r}", flush=True)
 
     try:
-        wizard = importlib.import_module(module_name + ".genshin_setup_wizard")
+        try:
+            wizard = importlib.import_module(module_name + ".operators.genshin_setup_wizard")
+        except ModuleNotFoundError:
+            wizard = importlib.import_module(module_name + ".genshin_setup_wizard")
         if hasattr(wizard, "on_register"):
             wizard.on_register()
     except Exception as exc:
@@ -308,7 +311,7 @@ def save_and_quit():
         # paths before changing the blend's directory to the worker temp folder.
         from setup_wizard.utils.texture_utils import prepare_image_paths, path_key
         from setup_wizard.import_order import get_active_character_directory
-        missing = prepare_image_paths(get_active_character_directory() or JOB.get('character_directory'))
+        missing = prepare_image_paths(JOB.get('character_directory') or get_active_character_directory())
         if missing:
             print(f"[GACHA SETUP WORKER] Unresolved texture files: {', '.join(missing)}", flush=True)
 

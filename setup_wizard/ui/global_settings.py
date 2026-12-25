@@ -65,6 +65,22 @@ RIG_LAYERS_TOGGLE_ROWS: Tuple[Tuple[str, ...], ...] = (
 )
 
 _COLL_LABELS: Dict[str, str] = dict(STANDARD_COLLECTION_TOGGLES)
+_RIG_LAYER_FIELD_NAMES = frozenset(prop_name for prop_name, _ in STANDARD_COLLECTION_TOGGLES)
+
+
+def reset_rig_behavior_config(cfg: RigConfig) -> RigConfig:
+    """Reset Rig behavior defaults while preserving Rig Layers and widget overrides."""
+    return RigConfig(
+        default_visible_collections=cfg.default_visible_collections,
+        widget_overrides={k: dict(v) for k, v in (cfg.widget_overrides or {}).items()},
+    )
+
+
+def reset_rig_layers_config(cfg: RigConfig) -> RigConfig:
+    """Reset default visible bone collections while preserving Rig behavior defaults."""
+    data = cfg.to_dict()
+    data["default_visible_collections"] = list(RigConfig().default_visible_collections)
+    return RigConfig.from_dict(data)
 
 
 def rig_config_to_dialog_fields(cfg: RigConfig) -> Dict[str, Any]:
@@ -150,6 +166,34 @@ if bpy is not None:
     _GAME_ENUM_CACHE: List[Tuple[str, str, str]] = []
     _GI_SHADER_ENUM_CACHE: List[Tuple[str, str, str]] = []
     _ZZZ_SHADER_ENUM_CACHE: List[Tuple[str, str, str]] = []
+    _ACTIVE_GLOBAL_SETTINGS_DIALOG = None
+
+    def _sync_active_dialog_fields(fields: Mapping[str, Any], keys) -> bool:
+        """Update properties on the currently open Global Settings dialog and force redraw."""
+        global _ACTIVE_GLOBAL_SETTINGS_DIALOG
+        dlg = _ACTIVE_GLOBAL_SETTINGS_DIALOG
+        if dlg is None:
+            return False
+        updated = False
+        try:
+            for k in keys:
+                if k in fields and hasattr(dlg, k):
+                    setattr(dlg, k, fields[k])
+                    updated = True
+        except ReferenceError:
+            _ACTIVE_GLOBAL_SETTINGS_DIALOG = None
+            return False
+        try:
+            wm = getattr(bpy.context, "window_manager", None)
+            for win in getattr(wm, "windows", ()) or ():
+                screen = getattr(win, "screen", None)
+                for area in getattr(screen, "areas", ()) or ():
+                    area.tag_redraw()
+                    for region in getattr(area, "regions", ()) or ():
+                        region.tag_redraw()
+        except Exception:
+            pass
+        return updated
 
     def _widget_pack_items(self, context):
         global _WIDGET_PACK_ENUM_CACHE
@@ -378,9 +422,19 @@ if bpy is not None:
                     self.zzz_default_shader = zzz_pref
                 except Exception:
                     pass
+            global _ACTIVE_GLOBAL_SETTINGS_DIALOG
+            _ACTIVE_GLOBAL_SETTINGS_DIALOG = self
             return context.window_manager.invoke_props_dialog(self, width=540)
 
+        def cancel(self, context):
+            global _ACTIVE_GLOBAL_SETTINGS_DIALOG
+            if _ACTIVE_GLOBAL_SETTINGS_DIALOG is self:
+                _ACTIVE_GLOBAL_SETTINGS_DIALOG = None
+
         def execute(self, context):
+            global _ACTIVE_GLOBAL_SETTINGS_DIALOG
+            if _ACTIVE_GLOBAL_SETTINGS_DIALOG is self:
+                _ACTIVE_GLOBAL_SETTINGS_DIALOG = None
             store = UserConfigStore()
 
             # 1. Save General preferences (default_game_id/hidden updated live by menu & toggle ops)
@@ -620,7 +674,7 @@ if bpy is not None:
                 for prop_name in row_props:
                     row.prop(self, prop_name, text=_COLL_LABELS[prop_name], toggle=True)
 
-            layout.operator("gacha.reset_rig_defaults", text="Reset Rig Defaults", icon="LOOP_BACK")
+            layout.operator("gacha.reset_rig_layers_defaults", text="Reset Rig Layers", icon="LOOP_BACK")
 
         def _draw_extensions_tab(self):
             layout = self.layout
@@ -803,14 +857,34 @@ if bpy is not None:
             return {"FINISHED"}
 
     class GACHA_OT_ResetRigDefaults(Operator):
-        """Reset saved RigConfig back to built-in defaults (Genshin bone shapes)"""
+        """Reset saved Rig behavior defaults back to built-in defaults (preserving Rig Layers)"""
 
         bl_idname = "gacha.reset_rig_defaults"
         bl_label = "Reset Rig Defaults"
 
         def execute(self, context):
-            UserConfigStore().save_rig_config(RigConfig())
-            self.report({"INFO"}, "Rig defaults reset to built-in Genshin defaults.")
+            store = UserConfigStore()
+            updated = reset_rig_behavior_config(store.load_rig_config())
+            store.save_rig_config(updated)
+            fields = rig_config_to_dialog_fields(updated)
+            rig_only_keys = [k for k in fields.keys() if k not in _RIG_LAYER_FIELD_NAMES]
+            _sync_active_dialog_fields(fields, rig_only_keys)
+            self.report({"INFO"}, "Rig defaults reset to built-in defaults.")
+            return {"FINISHED"}
+
+    class GACHA_OT_ResetRigLayersDefaults(Operator):
+        """Reset default visible bone collections (Rig Layers) back to built-in defaults"""
+
+        bl_idname = "gacha.reset_rig_layers_defaults"
+        bl_label = "Reset Rig Layers"
+
+        def execute(self, context):
+            store = UserConfigStore()
+            updated = reset_rig_layers_config(store.load_rig_config())
+            store.save_rig_config(updated)
+            fields = rig_config_to_dialog_fields(updated)
+            _sync_active_dialog_fields(fields, _RIG_LAYER_FIELD_NAMES)
+            self.report({"INFO"}, "Rig Layers reset to built-in defaults.")
             return {"FINISHED"}
 
     class GACHA_OT_OpenExtensionsFolder(Operator):
@@ -994,6 +1068,7 @@ if bpy is not None:
         GACHA_OT_SetAllSettingsCategoriesVisibility,
         GACHA_OT_UpdateExtensions,
         GACHA_OT_ResetRigDefaults,
+        GACHA_OT_ResetRigLayersDefaults,
         GACHA_OT_OpenExtensionsFolder,
         GACHA_OT_ReloadExtensions,
         GACHA_OT_SaveShaderDefaultLock,

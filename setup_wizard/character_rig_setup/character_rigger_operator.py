@@ -188,11 +188,57 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
             return {'FINISHED'}
 
         if not rigify_installed:
-            self.report(
-                {'WARNING'},
-                'Rigging skipped. Rigify add-on is required.'
-            )
+            print('[SETUP WIZARD] Rigging skipped. Rigify add-on is required.')
             self.invoke_next_step()
+            super().clear_custom_properties()
+            return {'FINISHED'}
+
+        has_bones = bool(
+            selected_armatures
+            and getattr(selected_armatures[0], 'data', None) is not None
+            and len(getattr(selected_armatures[0].data, 'bones', ())) > 0
+        )
+        if not has_bones:
+            if is_full_setup or self.next_step_idx:
+                print(
+                    '[SETUP WIZARD] No armature with bones found; '
+                    'automatically switching to Disable Rigging and continuing setup.'
+                )
+                try:
+                    context.scene["setup_wizard_rigging_fallback"] = True
+                except Exception:
+                    pass
+                if props is not None and hasattr(props, "disable_rigging"):
+                    try:
+                        props.disable_rigging = True
+                    except Exception:
+                        pass
+                if self.game_type == GameType.GENSHIN_IMPACT.name:
+                    try:
+                        from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                            setup_unrigged_genshin_lighting,
+                        )
+                        active_obj = context.view_layer.objects.active
+                        target_obj = (
+                            active_obj
+                            if active_obj and active_obj.type in {'ARMATURE', 'MESH'}
+                            else next(
+                                (o for o in context.scene.objects if o.type == 'MESH'),
+                                None,
+                            )
+                        )
+                        setup_unrigged_genshin_lighting(
+                            context,
+                            only_if_panel_missing=False,
+                            target_object=target_obj,
+                        )
+                    except Exception as light_ex:
+                        print(f"[SETUP WIZARD] Notice disconnecting Lighting Panel on no-bones fallback: {light_ex}")
+                self.invoke_next_step()
+                super().clear_custom_properties()
+                return {'FINISHED'}
+            self.report({'INFO'}, 'No armature found. Rigging skipped.')
+            super().clear_custom_properties()
             return {'FINISHED'}
 
         # Snapshot pre-rigging scene state so a failed rig can cleanly fall back to Disable Rigging
@@ -267,10 +313,6 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                         )
                     except Exception as light_ex:
                         print(f"[SETUP WIZARD] Notice disconnecting Lighting Panel after failed rig: {light_ex}")
-                self.report(
-                    {'WARNING'},
-                    f'Rigging failed ({ex}). Disable Rigging enabled automatically; continuing setup.'
-                )
             self.invoke_next_step()
         finally:
             super().clear_custom_properties()

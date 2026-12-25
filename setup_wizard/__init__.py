@@ -482,6 +482,8 @@ else:
         except Exception:
             pass
         for cls in classes:
+            if getattr(cls, "is_registered", False):
+                continue
             try:
                 bpy.utils.register_class(cls)
             except ValueError:

@@ -246,7 +246,10 @@ class GenshinImpactCharacterRigger(CharacterRigger):
 
         armature: Armature = _get_character_armature(self.context)
         if not armature:
-            self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
+            if getattr(self.blender_operator, 'next_step_idx', 0):
+                print('[SETUP WIZARD] No armature found; skipping rigging.')
+            else:
+                self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
             return
 
         hand_bones = [bone for bone in armature.pose.bones.values() if 'Hand' in bone.name]
@@ -469,7 +472,10 @@ class HonkaiStarRailCharacterRigger(CharacterRigger):
 
         armature = _get_character_armature(self.context)
         if not armature:
-            self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
+            if getattr(self.blender_operator, 'next_step_idx', 0):
+                print('[SETUP WIZARD] No armature found; skipping rigging.')
+            else:
+                self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
             return
 
         # Ensure multi-branch duplicated armature (e.g. Stelle) is unified before rigging
@@ -1269,7 +1275,10 @@ class PunishingGrayRavenCharacterRigger(CharacterRigger):
 
         armature = _get_character_armature(self.context)
         if not armature:
-            self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
+            if getattr(self.blender_operator, 'next_step_idx', 0):
+                print('[SETUP WIZARD] No armature found; skipping rigging.')
+            else:
+                self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
             return
 
         character_rigger_props: CharacterRiggerPropertyGroup = self.context.scene.character_rigger_props
@@ -1319,7 +1328,10 @@ class HonkaiImpact3rdCharacterRigger(CharacterRigger):
 
         armature = _get_character_armature(self.context)
         if not armature:
-            self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
+            if getattr(self.blender_operator, 'next_step_idx', 0):
+                print('[SETUP WIZARD] No armature found; skipping rigging.')
+            else:
+                self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
             return
 
         character_rigger_props: CharacterRiggerPropertyGroup = self.context.scene.character_rigger_props
@@ -1390,7 +1402,10 @@ class HonkaiNexusAnimaCharacterRigger(CharacterRigger):
 
         armature = _get_character_armature(self.context)
         if not armature:
-            self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
+            if getattr(self.blender_operator, 'next_step_idx', 0):
+                print('[SETUP WIZARD] No armature found; skipping rigging.')
+            else:
+                self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
             return
 
         character_rigger_props: CharacterRiggerPropertyGroup = self.context.scene.character_rigger_props
@@ -1437,7 +1452,10 @@ class ZenlessZoneZeroCharacterRigger(CharacterRigger):
 
         armature = _get_character_armature(self.context)
         if not armature:
-            self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
+            if getattr(self.blender_operator, 'next_step_idx', 0):
+                print('[SETUP WIZARD] No armature found; skipping rigging.')
+            else:
+                self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
             return
 
         if _is_bangboo_character(self.context, armature):
@@ -1933,7 +1951,10 @@ class ArknightsEndfieldCharacterRigger(CharacterRigger):
 
         armature = _get_character_armature(self.context)
         if not armature:
-            self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
+            if getattr(self.blender_operator, 'next_step_idx', 0):
+                print('[SETUP WIZARD] No armature found; skipping rigging.')
+            else:
+                self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
             return
 
         character_rigger_props: CharacterRiggerPropertyGroup = self.context.scene.character_rigger_props

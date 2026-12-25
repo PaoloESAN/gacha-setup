@@ -2528,6 +2528,30 @@ def rig_character(
     del_bone("VIS_thigh_ik_pole.L")
     del_bone("VIS_thigh_ik_pole.R")
 
+    # Remove constraints referencing palm.L / palm.R BEFORE deleting those edit bones
+    # so Blender doesn't spam thousands of depsgraph "Failed to add relation" errors.
+    bpy.ops.object.mode_set(mode="POSE")
+    for _palm_org in (
+        "ORG-palm.04.R",
+        "ORG-palm.03.R",
+        "ORG-palm.02.R",
+        "ORG-palm.04.L",
+        "ORG-palm.03.L",
+        "ORG-palm.02.L",
+    ):
+        _pb = this_obj.pose.bones.get(_palm_org)
+        if _pb is None:
+            continue
+        for _c in list(_pb.constraints):
+            if _c.type in ("COPY_TRANSFORMS", "COPY_ROTATION"):
+                _pb.constraints.remove(_c)
+    for _pb in this_obj.pose.bones:
+        for _c in list(_pb.constraints):
+            if getattr(_c, "subtarget", None) in ("palm.L", "palm.R"):
+                _pb.constraints.remove(_c)
+    bpy.context.view_layer.objects.active = this_obj
+    bpy.ops.object.mode_set(mode="EDIT")
+
     del_bone("palm.L")
     del_bone("palm.R")
 
@@ -3658,11 +3682,12 @@ def rig_character(
                         _rig_log.append(f"Brow driver failed: '{sk_name}' / '{bone_name}' -> {e}")
 
         # HSR brow variants
-        try:
-            makeCon("00_Default_Brow", "Brow-L-Control", "bone * 2", "LOC_X")
-            makeCon("00_Default_Brow", "Brow-R-Control", "bone * 2", "LOC_X")
-        except Exception as e:
-            _rig_log.append(f"HSR Brow driver failed: {e}")
+        if "00_Default_Brow" in obj.data.shape_keys.key_blocks:
+            try:
+                makeCon("00_Default_Brow", "Brow-L-Control", "bone * 2", "LOC_X")
+                makeCon("00_Default_Brow", "Brow-R-Control", "bone * 2", "LOC_X")
+            except Exception as e:
+                _rig_log.append(f"HSR Brow driver failed: {e}")
 
     # EYE SHAPE KEYS
     obj = (
@@ -3730,12 +3755,13 @@ def rig_character(
             ("00_Default_Eye", "Eye-Up-Control", "bone * -2.22", "LOC_Y"),
         ]
         for sk_name, bone_name, expression, transform in hsr_eye_configs:
-            try:
-                makeCon(sk_name, bone_name, expression, transform)
-            except Exception as e:
-                _rig_log.append(
-                    f"HSR Eye driver failed: '{sk_name}' / '{bone_name}' -> {e}"
-                )
+            if sk_name in obj.data.shape_keys.key_blocks:
+                try:
+                    makeCon(sk_name, bone_name, expression, transform)
+                except Exception as e:
+                    _rig_log.append(
+                        f"HSR Eye driver failed: '{sk_name}' / '{bone_name}' -> {e}"
+                    )
 
     # Pupils shape key drivers
     try:
@@ -3883,12 +3909,13 @@ def rig_character(
             ("Mouth_Phoneme_cn_zh", "Mouth-Default-Control", "bone * 1.67", "LOC_X"),
         ]
         for sk_name, bone_name, expression, transform in hsr_mouth_configs:
-            try:
-                makeCon(sk_name, bone_name, expression, transform)
-            except Exception as e:
-                _rig_log.append(
-                    f"HSR Mouth driver failed: '{sk_name}' / '{bone_name}' -> {e}"
-                )
+            if sk_name in obj.data.shape_keys.key_blocks:
+                try:
+                    makeCon(sk_name, bone_name, expression, transform)
+                except Exception as e:
+                    _rig_log.append(
+                        f"HSR Mouth driver failed: '{sk_name}' / '{bone_name}' -> {e}"
+                    )
 
     # Since we're still in object mode, here we can add the head pole object in the neck to track head movement
     bpy.ops.object.empty_add(
@@ -4686,6 +4713,8 @@ def rig_character(
     # Automatically builds the constraint stuff for SWITCH PARENT. DO NOT FORGET TO REENABLE THE CONSTRAINTS BELOW!!!!!!
     def generate_switch_parent_constraints(toggle_parent, location_of_switcher):
         const = this_obj.pose.bones[toggle_parent].constraints["SWITCH PARENT"]
+        # Keep disabled while wiring targets/drivers so depsgraph doesn't evaluate partial states.
+        const.enabled = False
         const.targets[0].target = bpy.data.objects[char_name + "Rig"]
         const.targets[0].subtarget = "root"
 
@@ -4700,6 +4729,7 @@ def rig_character(
 
         const.targets[4].target = bpy.data.objects[char_name + "Rig"]
         const.targets[4].subtarget = "chest"
+        self_obj_name = ourRig
 
         location_str = 'pose.bones["' + location_of_switcher + '"]["parent_switch"]'
 
@@ -4708,35 +4738,17 @@ def rig_character(
             var = driver.variables.new()
             var.name = "toggle"
             var.type = "SINGLE_PROP"
-            var.targets[0].id = bpy.context.scene.objects[ourRig]
+            var.targets[0].id = bpy.context.scene.objects[self_obj_name]
             var.targets[0].data_path = location_str
 
             driver.type = "SCRIPTED"
             driver.expression = "toggle == " + str(x + 1)
 
-            depsgraph = bpy.context.evaluated_depsgraph_get()
-            depsgraph.update()
-
         # Toggle the constraint off, we HAVE to reenable it later to work!!
         const.enabled = False
 
-    # REENABLE CONSTRAINTS BELOW
-
-    generate_switch_parent_constraints("MCH-head-controller-parent", "head-controller")
-
-    # REENABLE THE CONSTRAINT BELOW.
-    generate_switch_parent_constraints(
-        "MCH-forearm_tweak-pin.parent.L", "forearm_tweak-pin.L"
-    )
-    generate_switch_parent_constraints(
-        "MCH-forearm_tweak-pin.parent.R", "forearm_tweak-pin.R"
-    )
-    generate_switch_parent_constraints(
-        "MCH-shin_tweak-pin.parent.L", "shin_tweak-pin.L"
-    )
-    generate_switch_parent_constraints(
-        "MCH-shin_tweak-pin.parent.R", "shin_tweak-pin.R"
-    )
+    # Note: generate_switch_parent_constraints(...) calls are deferred until AFTER
+    # rename_bones_list so root.001, root.002, and torso.002 already exist (no depsgraph spam).
 
     # For each tweak bone, we make the custom property, the constraint and driver.
     def prepare_tweak_bone(tweak_bone, pin_bone):
@@ -5051,6 +5063,21 @@ def rig_character(
                 this_obj.pose.bones[bone].custom_shape_transform = this_obj.pose.bones[
                     "MCH-thigh_parent_widget.R"
                 ]
+
+    # Build SWITCH PARENT targets/drivers now that rename_bones_list has created root.001, root.002, torso.002.
+    generate_switch_parent_constraints("MCH-head-controller-parent", "head-controller")
+    generate_switch_parent_constraints(
+        "MCH-forearm_tweak-pin.parent.L", "forearm_tweak-pin.L"
+    )
+    generate_switch_parent_constraints(
+        "MCH-forearm_tweak-pin.parent.R", "forearm_tweak-pin.R"
+    )
+    generate_switch_parent_constraints(
+        "MCH-shin_tweak-pin.parent.L", "shin_tweak-pin.L"
+    )
+    generate_switch_parent_constraints(
+        "MCH-shin_tweak-pin.parent.R", "shin_tweak-pin.R"
+    )
 
     # ENABLE CONSTRAINTS AGAIN HERE
     this_obj.pose.bones["MCH-head-controller-parent"].constraints[0].enabled = True

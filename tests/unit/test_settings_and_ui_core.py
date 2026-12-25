@@ -314,3 +314,38 @@ def test_settings_engine_shared_blocks_and_deferred_pull(monkeypatch):
     assert len(registered) == 1
     registered[0]()
     assert calls == ["a"]
+
+
+@pytest.mark.unit
+def test_reset_rig_and_rig_layers_are_isolated():
+    from setup_wizard.api.types import DEFAULT_VISIBLE_BONE_COLLECTIONS
+    from setup_wizard.ui.global_settings import (
+        reset_rig_behavior_config,
+        reset_rig_layers_config,
+    )
+
+    custom = RigConfig(
+        widget_pack_id="custom_pack",
+        use_arm_ik_poles=True,
+        arm_ik_fk_default=0.75,
+        arm_ik_parent=3,
+        default_visible_collections=("Hair", "Clothes"),
+        widget_overrides={"root": {"scale": 1.2}},
+    )
+
+    rig_reset = reset_rig_behavior_config(custom)
+    assert rig_reset.use_arm_ik_poles is False
+    assert rig_reset.arm_ik_fk_default == 0.0
+    assert rig_reset.arm_ik_parent == 1
+    assert rig_reset.widget_pack_id == "default_genshin"
+    # Rig Layers and widget overrides MUST be preserved
+    assert rig_reset.default_visible_collections == ("Hair", "Clothes")
+    assert rig_reset.widget_overrides == {"root": {"scale": 1.2}}
+
+    layers_reset = reset_rig_layers_config(custom)
+    assert layers_reset.default_visible_collections == DEFAULT_VISIBLE_BONE_COLLECTIONS
+    # Rig behavior defaults MUST be preserved
+    assert layers_reset.use_arm_ik_poles is True
+    assert layers_reset.arm_ik_fk_default == 0.75
+    assert layers_reset.arm_ik_parent == 3
+    assert layers_reset.widget_pack_id == "custom_pack"

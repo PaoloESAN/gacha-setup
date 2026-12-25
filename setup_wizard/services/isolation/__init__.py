@@ -36,17 +36,49 @@ if bpy is not None:
             return {"CANCELLED"}
 
     class GACHA_OT_OpenIsolatedSetupLog(Operator):
-        """Opens the log file of the last background setup process"""
+        """Open the last setup log in a Text Editor (existing area or a new Blender window)"""
 
         bl_idname = "hoyoverse.open_isolated_setup_log"
         bl_label = "Open Setup Log"
 
         def execute(self, context):
-            log_path = getattr(context.scene, "gacha_setup_last_log", "")
-            if not log_path or not os.path.isfile(log_path):
-                self.report({"WARNING"}, "No log file available.")
+            from setup_wizard.services.isolation.isolation_service import (
+                SETUP_LOG_TEXT_NAME,
+                store_setup_log_text,
+            )
+
+            text = bpy.data.texts.get(SETUP_LOG_TEXT_NAME)
+            if text is None:
+                log_path = getattr(context.scene, "gacha_setup_last_log", "")
+                if log_path and os.path.isfile(log_path):
+                    text = store_setup_log_text(log_path)
+            if text is None:
+                self.report({"INFO"}, "No setup log available yet.")
                 return {"CANCELLED"}
-            bpy.ops.wm.path_open(filepath=log_path)
+
+            screen = getattr(context, "screen", None)
+            area = (
+                next((a for a in screen.areas if a.type == "TEXT_EDITOR"), None)
+                if screen is not None
+                else None
+            )
+            if area is None:
+                wm = getattr(context, "window_manager", None)
+                if wm is None or bpy.app.background:
+                    self.report({"INFO"}, f"Log is available in Text Editor as '{text.name}'.")
+                    return {"FINISHED"}
+                windows = set(wm.windows)
+                bpy.ops.wm.window_new()
+                window = next((w for w in wm.windows if w not in windows), None)
+                if window is None:
+                    self.report({"INFO"}, f"Log is available in Text Editor as '{text.name}'.")
+                    return {"FINISHED"}
+                area = window.screen.areas[0]
+                area.type = "TEXT_EDITOR"
+            space = area.spaces.active
+            space.text = text
+            space.top = 0
+            space.show_word_wrap = True
             return {"FINISHED"}
 
     CLASSES = (
