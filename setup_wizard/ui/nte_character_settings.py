@@ -381,6 +381,7 @@ def draw_nte_character_settings(layout, context):
     from setup_wizard.ui.settings_engine.bindings import (
         draw_animate_mode_button,
         draw_hair_clothes_physics_section,
+        is_settings_category_visible,
         schedule_deferred_panel_pull,
     )
     scene = context.scene
@@ -391,6 +392,10 @@ def draw_nte_character_settings(layout, context):
     # 0. Animate Mode (fast playback: lightweight materials, no outlines)
     draw_animate_mode_button(layout, context, arm)
 
+    show_lighting = is_settings_category_visible("lighting")
+    show_shader = is_settings_category_visible("shader")
+    show_outlines = is_settings_category_visible("outlines")
+
     nodes = _global_nodes(mats)
     tree = nodes[0].node_tree if nodes else None
     out = _get_gmp_output(tree)
@@ -400,28 +405,29 @@ def draw_nte_character_settings(layout, context):
     has_lp = bool(arm and armature_has_lighting_panel(arm))
     is_lp_mode = False
 
-    if has_lp:
-        col_type = layout.column(align=False)
-        col_type.label(text="Lighting Type:")
-        row_btn = col_type.row(align=True)
-        row_btn.prop(scene, "nte_lighting_control_type", expand=True)
-        is_lp_mode = getattr(scene, "nte_lighting_control_type", "PANEL") == "PANEL"
+    if show_lighting:
+        if has_lp:
+            col_type = layout.column(align=False)
+            col_type.label(text="Lighting Type:")
+            row_btn = col_type.row(align=True)
+            row_btn.prop(scene, "nte_lighting_control_type", expand=True)
+            is_lp_mode = getattr(scene, "nte_lighting_control_type", "PANEL") == "PANEL"
 
-    if tree and out and not is_lp_mode:
-        col_light = layout.column(align=True)
-        col_light.label(text="Lighting Mode:")
-        col_light.prop(scene, "nte_light_mode", text="")
-        if getattr(scene, "nte_light_mode", "0") == "6":
-            box_col = col_light.box()
-            box_col.label(text="Custom Colors", icon="COLOR")
-            _draw_sockets(
-                box_col.column(align=True),
-                out,
-                ("Ambient Colour", "Light Colour", "Shadow Colour", "Rim Lit", "Rim Shadow"),
-            )
+        if tree and out and not is_lp_mode:
+            col_light = layout.column(align=True)
+            col_light.label(text="Lighting Mode:")
+            col_light.prop(scene, "nte_light_mode", text="")
+            if getattr(scene, "nte_light_mode", "0") == "6":
+                box_col = col_light.box()
+                box_col.label(text="Custom Colors", icon="COLOR")
+                _draw_sockets(
+                    box_col.column(align=True),
+                    out,
+                    ("Ambient Colour", "Light Colour", "Shadow Colour", "Rim Lit", "Rim Shadow"),
+                )
 
-    # 2. Lights+
-    draw_lights_plus(layout, context)
+        # 2. Lights+
+        draw_lights_plus(layout, context)
 
     # Ensure Rim Light patch runs outside draw() once per session
     if not _NTE_RIMLIGHT_PATCH_QUEUED:
@@ -430,33 +436,36 @@ def draw_nte_character_settings(layout, context):
 
     # 3. Shadow Position, Rim Light, Fresnel
     if tree and out:
-        _draw_sockets(layout.column(align=True), out, ("Shadow Position",))
+        if show_lighting:
+            _draw_sockets(layout.column(align=True), out, ("Shadow Position",))
 
-        box_rim = layout.box()
-        box_rim.label(text="Rim Light", icon="LIGHT_SUN")
-        col_rim = box_rim.column(align=True)
-        _draw_sockets(col_rim, out, ("Rim Intensity",))
-        if not is_lp_mode:
-            col_rim.prop(tree, "nte_rim_x", text="Rim Light X", slider=True)
-            col_rim.prop(tree, "nte_rim_y", text="Rim Light Y", slider=True)
-            _draw_sockets(col_rim, out, ("Rim Lit", "Rim Shadow"))
+            box_rim = layout.box()
+            box_rim.label(text="Rim Light", icon="LIGHT_SUN")
+            col_rim = box_rim.column(align=True)
+            _draw_sockets(col_rim, out, ("Rim Intensity",))
+            if not is_lp_mode:
+                col_rim.prop(tree, "nte_rim_x", text="Rim Light X", slider=True)
+                col_rim.prop(tree, "nte_rim_y", text="Rim Light Y", slider=True)
+                _draw_sockets(col_rim, out, ("Rim Lit", "Rim Shadow"))
 
-        box_fresnel = layout.box()
-        box_fresnel.label(text="Fresnel", icon="SHADING_RENDERED")
-        box_fresnel.prop(tree, "nte_use_fresnel", text="Use Fresnel")
-        if getattr(tree, "nte_use_fresnel", False):
-            col_fres = box_fresnel.column(align=True)
-            _draw_sockets(col_fres, out, ("Fresnel Color",))
-            col_fres.prop(tree, "nte_fresnel_strength", text="Fresnel Strength", slider=True)
-            _draw_sockets(col_fres, out, ("Fresnel Scale",))
+        if show_shader:
+            box_fresnel = layout.box()
+            box_fresnel.label(text="Fresnel", icon="SHADING_RENDERED")
+            box_fresnel.prop(tree, "nte_use_fresnel", text="Use Fresnel")
+            if getattr(tree, "nte_use_fresnel", False):
+                col_fres = box_fresnel.column(align=True)
+                _draw_sockets(col_fres, out, ("Fresnel Color",))
+                col_fres.prop(tree, "nte_fresnel_strength", text="Fresnel Strength", slider=True)
+                _draw_sockets(col_fres, out, ("Fresnel Scale",))
 
         # 4. Outlines
-        box_ol = layout.box()
-        box_ol.label(text="Outlines", icon="STROKE")
-        col_ol = box_ol.column(align=True)
-        _draw_sockets(col_ol, out, ("Outline Color",))
-        if arm:
-            col_ol.prop(arm, "nte_outline_thickness", text="Outline Thickness", slider=True)
+        if show_outlines:
+            box_ol = layout.box()
+            box_ol.label(text="Outlines", icon="STROKE")
+            col_ol = box_ol.column(align=True)
+            _draw_sockets(col_ol, out, ("Outline Color",))
+            if arm:
+                col_ol.prop(arm, "nte_outline_thickness", text="Outline Thickness", slider=True)
 
     # 5. Hair & Clothes Physics
     draw_hair_clothes_physics_section(layout, context)

@@ -877,6 +877,7 @@ class HSR_PT_Rig_Character_Settings(Panel):
         from setup_wizard.ui.settings_engine.bindings import (
             draw_animate_mode_button,
             draw_hair_clothes_physics_section,
+            is_settings_category_visible,
             schedule_deferred_panel_pull,
         )
         from setup_wizard.ui.character_settings_utils import has_active_character_changed
@@ -897,51 +898,54 @@ class HSR_PT_Rig_Character_Settings(Panel):
         draw_animate_mode_button(layout, context, arm)
 
         # 1. Lighting Type (Light Panel vs This Panel) & Lighting Mode / Presets
-        from setup_wizard.character_rig_setup.lighting_panel_setup import armature_has_lighting_panel
-        has_lp = armature_has_lighting_panel(arm)
+        if is_settings_category_visible("lighting"):
+            from setup_wizard.character_rig_setup.lighting_panel_setup import armature_has_lighting_panel
+            has_lp = armature_has_lighting_panel(arm)
 
-        if has_lp:
-            col_type = layout.column(align=False)
-            col_type.label(text="Lighting Type:")
-            row_btn = col_type.row(align=True)
-            row_btn.prop(scene, "hsr_lighting_control_type", expand=True)
+            if has_lp:
+                col_type = layout.column(align=False)
+                col_type.label(text="Lighting Type:")
+                row_btn = col_type.row(align=True)
+                row_btn.prop(scene, "hsr_lighting_control_type", expand=True)
 
-            is_lp_mode = (getattr(scene, "hsr_lighting_control_type", "PANEL") == "PANEL")
-            if not is_lp_mode:
-                _draw_hsr_this_panel_controls(layout, context, scene)
+                is_lp_mode = (getattr(scene, "hsr_lighting_control_type", "PANEL") == "PANEL")
+                if not is_lp_mode:
+                    _draw_hsr_this_panel_controls(layout, context, scene)
+                else:
+                    draw_lights_plus(layout, context)
             else:
-                draw_lights_plus(layout, context)
-        else:
-            _draw_hsr_this_panel_controls(layout, context, scene)
+                _draw_hsr_this_panel_controls(layout, context, scene)
 
         # 3. Expressions
-        box_exp = layout.box()
-        box_exp.label(text="Expressions", icon="COMMUNITY")
-        col_exp = box_exp.column(align=True)
-        col_exp.prop(scene, "hsr_exp_cheek", text="Cheek", slider=True)
-        col_exp.prop(scene, "hsr_exp_shy", text="Shy", slider=True)
-        col_exp.prop(scene, "hsr_exp_shadow", text="Shadow", slider=True)
-        col_exp.prop(scene, "hsr_exp_glow", text="Expressions Glow")
+        if is_settings_category_visible("face"):
+            box_exp = layout.box()
+            box_exp.label(text="Expressions", icon="COMMUNITY")
+            col_exp = box_exp.column(align=True)
+            col_exp.prop(scene, "hsr_exp_cheek", text="Cheek", slider=True)
+            col_exp.prop(scene, "hsr_exp_shy", text="Shy", slider=True)
+            col_exp.prop(scene, "hsr_exp_shadow", text="Shadow", slider=True)
+            col_exp.prop(scene, "hsr_exp_glow", text="Expressions Glow")
 
-        # 4. Eyes (Sclera / Pupil / Eye Can't Be Tinted?)
-        box_eyes = layout.box()
-        box_eyes.label(text="Eyes", icon="HIDE_OFF")
-        col_eyes = box_eyes.column(align=True)
-        row_sclera = col_eyes.row(align=True)
-        row_sclera.prop(scene, "hsr_sclera_color", text="")
-        row_sclera.prop(scene, "hsr_sclera_glow", text="Sclera Glow")
-        row_pupil = col_eyes.row(align=True)
-        row_pupil.prop(scene, "hsr_pupil_color", text="")
-        row_pupil.prop(scene, "hsr_pupil_glow", text="Pupil Glow")
-        col_eyes.prop(scene, "hsr_eye_cant_be_tinted", text="Eye Can't Be Tinted?")
+            # 4. Eyes (Sclera / Pupil / Eye Can't Be Tinted?)
+            box_eyes = layout.box()
+            box_eyes.label(text="Eyes", icon="HIDE_OFF")
+            col_eyes = box_eyes.column(align=True)
+            row_sclera = col_eyes.row(align=True)
+            row_sclera.prop(scene, "hsr_sclera_color", text="")
+            row_sclera.prop(scene, "hsr_sclera_glow", text="Sclera Glow")
+            row_pupil = col_eyes.row(align=True)
+            row_pupil.prop(scene, "hsr_pupil_color", text="")
+            row_pupil.prop(scene, "hsr_pupil_glow", text="Pupil Glow")
+            col_eyes.prop(scene, "hsr_eye_cant_be_tinted", text="Eye Can't Be Tinted?")
 
         # 5. Outlines
-        box_outlines = layout.box()
-        box_outlines.label(text="Outlines", icon="STROKE")
-        col_outlines = box_outlines.column(align=True)
-        col_outlines.prop(scene, "hsr_outline_color", text="Outline Color")
-        col_outlines.prop(scene, "hsr_outline_color_mix", text="Mix (0 = Original)", slider=True)
-        col_outlines.prop(scene, "hsr_outline_thickness", text="Outline Thickness", slider=True)
+        if is_settings_category_visible("outlines"):
+            box_outlines = layout.box()
+            box_outlines.label(text="Outlines", icon="STROKE")
+            col_outlines = box_outlines.column(align=True)
+            col_outlines.prop(scene, "hsr_outline_color", text="Outline Color")
+            col_outlines.prop(scene, "hsr_outline_color_mix", text="Mix (0 = Original)", slider=True)
+            col_outlines.prop(scene, "hsr_outline_thickness", text="Outline Thickness", slider=True)
 
         # 6. Hair & Clothes Physics
         draw_hair_clothes_physics_section(layout, context)

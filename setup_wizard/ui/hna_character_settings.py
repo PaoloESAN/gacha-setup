@@ -83,14 +83,16 @@ class HNA_PT_CharacterSettings(Panel):
         from setup_wizard.ui.settings_engine.bindings import (
             draw_animate_mode_button,
             draw_hair_clothes_physics_section,
+            is_settings_category_visible,
         )
         draw_animate_mode_button(self.layout, context, arm)
 
-        draw_lights_plus(self.layout, context)
-        rim = self.layout.box()
-        rim.label(text='Rim', icon='SHADING_RENDERED')
-        if any(rim_sockets(mat) for mat in materials):
-            rim.prop(arm, 'hna_rim_intensity', text='Rim Intensity', slider=True)
-        else:
-            rim.label(text='Set up HNA materials first', icon='INFO')
+        if is_settings_category_visible('lighting'):
+            draw_lights_plus(self.layout, context)
+            rim = self.layout.box()
+            rim.label(text='Rim', icon='SHADING_RENDERED')
+            if any(rim_sockets(mat) for mat in materials):
+                rim.prop(arm, 'hna_rim_intensity', text='Rim Intensity', slider=True)
+            else:
+                rim.label(text='Set up HNA materials first', icon='INFO')
         draw_hair_clothes_physics_section(self.layout, context)

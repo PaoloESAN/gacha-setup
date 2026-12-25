@@ -332,73 +332,82 @@ def draw_sp_character_settings(layout, context):
     from setup_wizard.ui.settings_engine.bindings import (
         draw_animate_mode_button,
         draw_hair_clothes_physics_section,
+        is_settings_category_visible,
     )
     draw_animate_mode_button(layout, context, arm)
+
+    show_lighting = is_settings_category_visible("lighting")
+    show_shader = is_settings_category_visible("shader")
+    show_outlines = is_settings_category_visible("outlines")
 
     # 1. Lighting Type (Light Panel vs This Panel) & Lighting Mode Presets
     from setup_wizard.character_rig_setup.lighting_panel_setup import armature_has_lighting_panel
     has_lp = bool(arm and armature_has_lighting_panel(arm))
     is_lp_mode = False
 
-    if has_lp:
-        col_type = layout.column(align=False)
-        col_type.label(text="Lighting Type:")
-        row_btn = col_type.row(align=True)
-        row_btn.prop(scene, "sp_lighting_control_type", expand=True)
-        is_lp_mode = getattr(scene, "sp_lighting_control_type", "PANEL") == "PANEL"
+    if show_lighting:
+        if has_lp:
+            col_type = layout.column(align=False)
+            col_type.label(text="Lighting Type:")
+            row_btn = col_type.row(align=True)
+            row_btn.prop(scene, "sp_lighting_control_type", expand=True)
+            is_lp_mode = getattr(scene, "sp_lighting_control_type", "PANEL") == "PANEL"
 
-    if tree and out and not is_lp_mode:
-        col_light = layout.column(align=True)
-        col_light.label(text="Lighting Mode:")
-        col_light.prop(scene, "sp_lighting_preset", text="")
-        if getattr(scene, "sp_lighting_preset", "0") == "6":
-            box_col = col_light.box()
-            box_col.label(text="Custom Colors", icon="COLOR")
-            _draw_sockets(
-                box_col.column(align=True),
-                out,
-                ("Ambient Colour", "Light Colour", "Shadow Colour", "Rim Lit", "Rim Shadow"),
-            )
+        if tree and out and not is_lp_mode:
+            col_light = layout.column(align=True)
+            col_light.label(text="Lighting Mode:")
+            col_light.prop(scene, "sp_lighting_preset", text="")
+            if getattr(scene, "sp_lighting_preset", "0") == "6":
+                box_col = col_light.box()
+                box_col.label(text="Custom Colors", icon="COLOR")
+                _draw_sockets(
+                    box_col.column(align=True),
+                    out,
+                    ("Ambient Colour", "Light Colour", "Shadow Colour", "Rim Lit", "Rim Shadow"),
+                )
 
-    # 2. Lights+
-    try:
-        draw_lights_plus(layout, context)
-    except Exception:
-        pass
+        # 2. Lights+
+        try:
+            draw_lights_plus(layout, context)
+        except Exception:
+            pass
 
     # 3. Rim Light, Fresnel & Outlines (clean NTE/WuWa layout with zero-lag socket keyframes)
     if tree and out:
         from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket
 
-        box_rim = layout.box()
-        box_rim.label(text="Rim Light", icon="LIGHT_SUN")
-        col_rim = box_rim.column(align=True)
-        _draw_sockets(col_rim, out, ("Rim Color",))
-        if not draw_animatable_socket(col_rim, out.inputs.get("Rim Intensity"), "Rim Intensity", slider=True):
-            col_rim.prop(tree, "sp_rim_intensity", text="Rim Intensity", slider=True)
-        if not is_lp_mode:
-            _draw_sockets(col_rim, out, ("Rim Lit", "Rim Shadow"))
+        if show_lighting:
+            box_rim = layout.box()
+            box_rim.label(text="Rim Light", icon="LIGHT_SUN")
+            col_rim = box_rim.column(align=True)
+            _draw_sockets(col_rim, out, ("Rim Color",))
+            if not draw_animatable_socket(col_rim, out.inputs.get("Rim Intensity"), "Rim Intensity", slider=True):
+                col_rim.prop(tree, "sp_rim_intensity", text="Rim Intensity", slider=True)
+            if not is_lp_mode:
+                _draw_sockets(col_rim, out, ("Rim Lit", "Rim Shadow"))
 
-        box_fresnel = layout.box()
-        box_fresnel.label(text="Fresnel", icon="SHADING_RENDERED")
-        fresnel_sock = out.inputs.get("Use Fresnel")
-        if draw_animatable_socket(box_fresnel, fresnel_sock, "Use Fresnel"):
-            raw_fv = fresnel_sock.default_value
-            use_fresnel_on = bool(raw_fv > 0.5) if isinstance(raw_fv, (int, float)) and not isinstance(raw_fv, bool) else bool(raw_fv)
-        else:
-            box_fresnel.prop(tree, "sp_use_fresnel", text="Use Fresnel")
-            use_fresnel_on = bool(getattr(tree, "sp_use_fresnel", False))
-        if use_fresnel_on:
-            col_fres = box_fresnel.column(align=True)
-            _draw_sockets(col_fres, out, ("Fresnel Color",))
-            if not draw_animatable_socket(col_fres, out.inputs.get("Fresnel Strength"), "Fresnel Strength", slider=True):
-                col_fres.prop(tree, "sp_fresnel_strength", text="Fresnel Strength", slider=True)
+        if show_shader:
+            box_fresnel = layout.box()
+            box_fresnel.label(text="Fresnel", icon="SHADING_RENDERED")
+            fresnel_sock = out.inputs.get("Use Fresnel")
+            if draw_animatable_socket(box_fresnel, fresnel_sock, "Use Fresnel"):
+                raw_fv = fresnel_sock.default_value
+                use_fresnel_on = bool(raw_fv > 0.5) if isinstance(raw_fv, (int, float)) and not isinstance(raw_fv, bool) else bool(raw_fv)
+            else:
+                box_fresnel.prop(tree, "sp_use_fresnel", text="Use Fresnel")
+                use_fresnel_on = bool(getattr(tree, "sp_use_fresnel", False))
+            if use_fresnel_on:
+                col_fres = box_fresnel.column(align=True)
+                _draw_sockets(col_fres, out, ("Fresnel Color",))
+                if not draw_animatable_socket(col_fres, out.inputs.get("Fresnel Strength"), "Fresnel Strength", slider=True):
+                    col_fres.prop(tree, "sp_fresnel_strength", text="Fresnel Strength", slider=True)
 
-        box_ol = layout.box()
-        box_ol.label(text="Outlines", icon="STROKE")
-        col_ol = box_ol.column(align=True)
-        _draw_sockets(col_ol, out, ("Outline Color",))
-        col_ol.prop(arm, "sp_outline_thickness", text="Outline Thickness", slider=True)
+        if show_outlines:
+            box_ol = layout.box()
+            box_ol.label(text="Outlines", icon="STROKE")
+            col_ol = box_ol.column(align=True)
+            _draw_sockets(col_ol, out, ("Outline Color",))
+            col_ol.prop(arm, "sp_outline_thickness", text="Outline Thickness", slider=True)
 
     # 4. Hair & Clothes Physics
     draw_hair_clothes_physics_section(layout, context)

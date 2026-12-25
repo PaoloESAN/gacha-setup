@@ -459,6 +459,256 @@ class CharacterAPI:
 
         return ensure_character_node_trees_isolated(armature, materials, force=force)
 
+    @staticmethod
+    def apply_physics(context: Any, rig: Any = None) -> Any:
+        import bpy
+
+        if rig is not None:
+            bpy.context.view_layer.objects.active = rig
+        return bpy.ops.hoyoverse.apply_hair_clothes_physics()
+
+    @staticmethod
+    def remove_physics(context: Any, rig: Any = None) -> Any:
+        import bpy
+
+        if rig is not None:
+            bpy.context.view_layer.objects.active = rig
+        return bpy.ops.hoyoverse.remove_hair_clothes_physics()
+
+
+class MaterialsAPI:
+    """Public material classification, texture slot detection, and shader contract helpers."""
+
+    @staticmethod
+    def list_standard_slots() -> List[Any]:
+        from setup_wizard.materials.contracts import list_standard_slots
+
+        return list_standard_slots()
+
+    @staticmethod
+    def get_shader_contract(shader_id: str, *, hub: Optional[RegistryHub] = None) -> Optional[Dict[str, Any]]:
+        target = hub or get_registry_hub()
+        sdef = target.shaders.get(shader_id)
+        if sdef is None:
+            return None
+        from setup_wizard.materials.contracts import get_node_name_for_slot
+
+        return {
+            "id": sdef.id,
+            "game_id": sdef.game_id,
+            "display_name": sdef.display_name,
+            "required_slots": tuple(sdef.required_slots),
+            "optional_slots": tuple(sdef.optional_slots),
+            "slot_to_node": {
+                s: get_node_name_for_slot(s, sdef.slot_to_node)
+                for s in (*sdef.required_slots, *sdef.optional_slots)
+            },
+            "slot_to_socket": {k: tuple(v) for k, v in sdef.slot_to_socket.items()},
+            "role_templates": dict(sdef.role_templates),
+        }
+
+    @staticmethod
+    def classify_material(
+        game_id: str,
+        shader_id: str,
+        material_name: str,
+        *,
+        mesh_name: str = "",
+        parsed_json: Any = None,
+        hub: Optional[RegistryHub] = None,
+    ) -> Any:
+        from setup_wizard.materials.classifier import MaterialClassifier
+
+        return MaterialClassifier(hub=hub).classify(
+            game_id, shader_id, material_name, mesh_name=mesh_name, parsed_json=parsed_json
+        )
+
+    @staticmethod
+    def detect_textures(
+        directory: str | Path,
+        *,
+        game_id: str = "",
+        shader_id: str = "",
+        material_name: str = "",
+        parsed_json: Any = None,
+        mesh_name: str = "",
+        hub: Optional[RegistryHub] = None,
+    ) -> Dict[str, Path]:
+        from setup_wizard.materials.texture_binder import TextureResolverEngine, index_texture_directory
+
+        image_index = index_texture_directory(directory)
+        return TextureResolverEngine(hub=hub).resolve_for_material(
+            game_id,
+            shader_id,
+            material_name or Path(directory).name,
+            image_index,
+            parsed_json=parsed_json,
+            mesh_name=mesh_name,
+        )
+
+    @staticmethod
+    def bind_textures(
+        material: Any,
+        resolved_paths: Dict[str, Path],
+        *,
+        shader_id: str = "",
+        node_map: Optional[Dict[str, str]] = None,
+        socket_map: Optional[Dict[str, Tuple[str, ...]]] = None,
+        hub: Optional[RegistryHub] = None,
+    ) -> int:
+        from setup_wizard.materials.texture_binder import bind_textures_to_material
+
+        eff_node_map: Dict[str, str] = {}
+        eff_socket_map: Dict[str, Tuple[str, ...]] = {}
+        if shader_id:
+            sdef = (hub or get_registry_hub()).shaders.get(shader_id)
+            if sdef is not None:
+                eff_node_map.update(sdef.slot_to_node)
+                eff_socket_map.update(sdef.slot_to_socket)
+        if node_map:
+            eff_node_map.update(node_map)
+        if socket_map:
+            eff_socket_map.update(socket_map)
+        return bind_textures_to_material(
+            material,
+            resolved_paths,
+            node_map=eff_node_map or None,
+            socket_map=eff_socket_map or None,
+        )
+
+    @staticmethod
+    def validate_shader(
+        material_or_blend: Any,
+        shader_def: Any = None,
+        *,
+        required_slots: Optional[Sequence[str]] = None,
+        optional_slots: Optional[Sequence[str]] = None,
+    ) -> Any:
+        from setup_wizard.materials.contracts import inspect_shader_blend, validate_shader_material
+
+        if isinstance(material_or_blend, (str, Path)):
+            return inspect_shader_blend(material_or_blend, shader_def=shader_def)
+        return validate_shader_material(
+            material_or_blend,
+            shader_def=shader_def,
+            required_slots=required_slots,
+            optional_slots=optional_slots,
+        )
+
+    @staticmethod
+    def apply_shader_to_character(
+        context: Any,
+        armature: Any,
+        shader_id: str,
+        *,
+        textures_dir: Optional[str | Path] = None,
+        hub: Optional[RegistryHub] = None,
+    ) -> Dict[str, Any]:
+        target_hub = hub or get_registry_hub()
+        sdef = target_hub.shaders.get(shader_id)
+        if sdef is None:
+            raise ValueError(f"Unknown shader_id: '{shader_id}'")
+        mats = CharacterAPI.get_materials(context, armature)
+        CharacterAPI.ensure_node_trees_isolated(armature, mats)
+        bound_total = 0
+        classified: Dict[str, str] = {}
+        for mat in mats:
+            match = MaterialsAPI.classify_material(
+                sdef.game_id, shader_id, mat.name, hub=target_hub
+            )
+            classified[mat.name] = match.role
+            if textures_dir is not None:
+                resolved = MaterialsAPI.detect_textures(
+                    textures_dir,
+                    game_id=sdef.game_id,
+                    shader_id=shader_id,
+                    material_name=mat.name,
+                    hub=target_hub,
+                )
+                bound_total += MaterialsAPI.bind_textures(
+                    mat, resolved, shader_id=shader_id, hub=target_hub
+                )
+        return {"shader_id": shader_id, "materials": classified, "textures_bound": bound_total}
+
+
+class FaceRigAPI:
+    """Public face-rig engine catalog, shape-key compatibility checker, and builder API."""
+
+    @staticmethod
+    def list_engines(*, hub: Optional[RegistryHub] = None) -> List[Any]:
+        return (hub or get_registry_hub()).face_rig_engines.values()
+
+    @staticmethod
+    def get_spec(engine_id: str, *, hub: Optional[RegistryHub] = None) -> Any:
+        return (hub or get_registry_hub()).face_rig_engines.get(engine_id)
+
+    @staticmethod
+    def check_mesh_compatibility(
+        mesh_or_keys: Any,
+        engine_id: str,
+        *,
+        shapekey_map: Optional[Dict[str, str]] = None,
+        hub: Optional[RegistryHub] = None,
+    ) -> Dict[str, Any]:
+        from setup_wizard.rigging.face.specs import check_shapekey_compatibility
+
+        spec = (hub or get_registry_hub()).face_rig_engines.get(engine_id)
+        if spec is None:
+            raise ValueError(f"Unknown face-rig engine: '{engine_id}'")
+        if hasattr(mesh_or_keys, "data") and getattr(mesh_or_keys.data, "shape_keys", None) is not None:
+            keys = list(mesh_or_keys.data.shape_keys.key_blocks.keys())
+        elif isinstance(mesh_or_keys, (list, tuple, set)):
+            keys = list(mesh_or_keys)
+        else:
+            keys = list(mesh_or_keys) if mesh_or_keys is not None else []
+        return check_shapekey_compatibility(keys, spec, shapekey_map=shapekey_map)
+
+    @staticmethod
+    def build(
+        context: Any,
+        rig: Any,
+        engine_id: str,
+        *,
+        face_mesh: Any = None,
+        head_bone: Optional[str] = None,
+        shapekey_map: Optional[Dict[str, str]] = None,
+        hub: Optional[RegistryHub] = None,
+        **options: Any,
+    ) -> bool:
+        from setup_wizard.rigging.face.engines import build_face_rig
+
+        return build_face_rig(
+            context,
+            rig,
+            engine_id,
+            face_mesh=face_mesh,
+            head_bone=head_bone,
+            shapekey_map=shapekey_map,
+            hub=hub,
+            **options,
+        )
+
+    @staticmethod
+    def build_shapekey_panel(
+        context: Any,
+        rig: Any,
+        face_mesh: Any,
+        *,
+        head_bone: Optional[str] = None,
+        groups: Optional[List[Dict[str, Any]]] = None,
+        **options: Any,
+    ) -> bool:
+        from setup_wizard.rigging.face.engines import build_shapekey_panel
+
+        return build_shapekey_panel(
+            context,
+            rig,
+            face_mesh,
+            head_bone=head_bone,
+            groups=groups,
+            **options,
+        )
+
 
 class UIAPI:
     """Public Character Settings UI helpers (zero-lag direct keyframeable sockets)."""
@@ -480,6 +730,12 @@ class UIAPI:
         from setup_wizard.ui.settings_engine.bindings import draw_animatable_sockets
 
         return draw_animatable_sockets(layout, node_tree, specs)
+
+    @staticmethod
+    def is_category_visible(category_id: str) -> bool:
+        from setup_wizard.ui.settings_engine.bindings import is_settings_category_visible
+
+        return is_settings_category_visible(category_id)
 
 
 class AddonsAPI:
@@ -565,6 +821,16 @@ class ExtensionScope:
 
         return sw_api.register_utility(utility, extension_id=self.extension_id, hub=self._target())
 
+    def register_face_rig_engine(self, spec: object) -> object:
+        from setup_wizard import api as sw_api
+
+        return sw_api.register_face_rig_engine(spec, extension_id=self.extension_id, hub=self._target())
+
+    def register_extension_updater(self, source: object) -> object:
+        from setup_wizard import api as sw_api
+
+        return sw_api.register_extension_updater(source, extension_id=self.extension_id, hub=self._target())
+
     def unregister_all(self) -> Dict[str, int]:
         from setup_wizard import api as sw_api
 
@@ -574,6 +840,8 @@ class ExtensionScope:
 motion = MotionAPI()
 rig = RigAPI()
 character = CharacterAPI()
+materials = MaterialsAPI()
+face_rig = FaceRigAPI()
 ui = UIAPI()
 addons = AddonsAPI()
 

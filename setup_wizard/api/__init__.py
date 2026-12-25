@@ -11,10 +11,13 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Dict
 
+from setup_wizard.api.engine import EngineAPI, engine
 from setup_wizard.api.helpers import (
     AddonsAPI,
     CharacterAPI,
     ExtensionScope,
+    FaceRigAPI,
+    MaterialsAPI,
     MotionAPI,
     RigAPI,
     UIAPI,
@@ -22,6 +25,8 @@ from setup_wizard.api.helpers import (
     VPDPoseData,
     addons,
     character,
+    face_rig,
+    materials,
     motion,
     parse_vpd_file,
     parse_vpd_text,
@@ -39,6 +44,7 @@ from setup_wizard.api.registries import (
 )
 from setup_wizard.api.types import (
     DEFAULT_VISIBLE_BONE_COLLECTIONS,
+    ExtensionUpdateSource,
     GameDefinition,
     GamePipelineHooks,
     GameSettingsSchema,
@@ -52,6 +58,14 @@ from setup_wizard.api.types import (
     TextureResolverSpec,
     UtilityActionSpec,
     WidgetPackSpec,
+)
+from setup_wizard.character_custom_setups.registry import (
+    CharacterSetupContext,
+    CharacterSetupProfile,
+)
+from setup_wizard.rigging.face.specs import (
+    FaceRigEngineSpec,
+    FaceRigShapeKeySpec,
 )
 
 
@@ -180,6 +194,30 @@ def register_utility(
     return target.utilities.register(utility.id, utility, extension_id=extension_id, builtin=utility.builtin)
 
 
+def register_face_rig_engine(
+    spec: FaceRigEngineSpec,
+    *,
+    extension_id: str = "external",
+    hub: RegistryHub | None = None,
+) -> FaceRigEngineSpec:
+    target = hub or get_registry_hub()
+    return target.face_rig_engines.register(
+        spec.id, spec, extension_id=extension_id, builtin=spec.builtin
+    )
+
+
+def register_extension_updater(
+    source: ExtensionUpdateSource,
+    *,
+    extension_id: str = "external",
+    hub: RegistryHub | None = None,
+) -> ExtensionUpdateSource:
+    target = hub or get_registry_hub()
+    return target.extension_updaters.register(
+        source.extension_id, source, extension_id=extension_id, builtin=False
+    )
+
+
 def unregister_extension(extension_id: str, *, hub: RegistryHub | None = None) -> Dict[str, int]:
     target = hub or get_registry_hub()
     return target.unregister_extension(extension_id)
@@ -189,14 +227,22 @@ __all__ = [
     "AddonsAPI",
     "BuiltInOverwriteError",
     "CharacterAPI",
+    "CharacterSetupContext",
+    "CharacterSetupProfile",
     "DEFAULT_VISIBLE_BONE_COLLECTIONS",
+    "EngineAPI",
     "ExtensionRegistry",
     "ExtensionScope",
+    "ExtensionUpdateSource",
+    "FaceRigAPI",
+    "FaceRigEngineSpec",
+    "FaceRigShapeKeySpec",
     "GameDefinition",
     "GamePipelineHooks",
     "GameSettingsSchema",
     "GeneralPreferences",
     "MaterialRule",
+    "MaterialsAPI",
     "MotionAPI",
     "RegistryHub",
     "RigAPI",
@@ -213,11 +259,16 @@ __all__ = [
     "WidgetPackSpec",
     "addons",
     "character",
+    "engine",
+    "face_rig",
     "get_registry_hub",
+    "materials",
     "motion",
     "parse_vpd_file",
     "parse_vpd_text",
     "register_character_profile",
+    "register_extension_updater",
+    "register_face_rig_engine",
     "register_game",
     "register_material_rule",
     "register_rig_profile",

@@ -45,6 +45,7 @@ class WW_PT_Rig_Character_Settings(Panel):
         from setup_wizard.ui.settings_engine.bindings import (
             draw_animate_mode_button,
             draw_hair_clothes_physics_section,
+            is_settings_category_visible,
             schedule_deferred_panel_pull,
         )
         from setup_wizard.ui.character_settings_utils import has_active_character_changed
@@ -67,64 +68,69 @@ class WW_PT_Rig_Character_Settings(Panel):
         )
 
         # 2. Lighting Mode (Own row with label on top)
-        col_light = layout.column(align=True)
-        col_light.label(text="Lighting Mode:")
-        col_light.prop(scene, "ww_light_mode", text="")
+        if is_settings_category_visible("lighting"):
+            col_light = layout.column(align=True)
+            col_light.label(text="Lighting Mode:")
+            col_light.prop(scene, "ww_light_mode", text="")
 
-        # Custom Colors when Lighting Mode is Custom ("6")
-        if getattr(scene, "ww_light_mode", "0") == "6":
-            box_col = col_light.box()
-            box_col.label(text="Custom Colors", icon="COLOR")
-            col_colors = box_col.column(align=True)
-            col_colors.prop(scene, "ww_amb_color", text="Ambient")
-            col_colors.prop(scene, "ww_light_color", text="Light")
-            col_colors.prop(scene, "ww_shadow_color", text="Shadow")
-            col_colors.prop(scene, "ww_rim_color", text="Rim")
+            # Custom Colors when Lighting Mode is Custom ("6")
+            if getattr(scene, "ww_light_mode", "0") == "6":
+                box_col = col_light.box()
+                box_col.label(text="Custom Colors", icon="COLOR")
+                col_colors = box_col.column(align=True)
+                col_colors.prop(scene, "ww_amb_color", text="Ambient")
+                col_colors.prop(scene, "ww_light_color", text="Light")
+                col_colors.prop(scene, "ww_shadow_color", text="Shadow")
+                col_colors.prop(scene, "ww_rim_color", text="Rim")
 
-        draw_lights_plus(layout, context)
+            draw_lights_plus(layout, context)
 
         # 3. Blush
-        layout.prop(scene, "ww_blush_value", text="Blush", slider=True)
+        if is_settings_category_visible("face"):
+            layout.prop(scene, "ww_blush_value", text="Blush", slider=True)
 
-        # 4. Toggle Resonator Star
-        layout.operator("wuthering_waves.toggle_star_motion", text="Toggle Resonator Star", icon="LIGHT_SUN")
+        if is_settings_category_visible("shader"):
+            # 4. Toggle Resonator Star
+            layout.operator("wuthering_waves.toggle_star_motion", text="Toggle Resonator Star", icon="LIGHT_SUN")
 
-        # 5. Use Fresnel
-        col_fresnel = layout.column(align=True)
-        col_fresnel.prop(scene, "ww_use_fresnel", text="Use Fresnel")
-        if getattr(scene, "ww_use_fresnel", False):
-            box_fr = col_fresnel.box()
-            box_fr.label(text="Fresnel Options", icon="SHADING_RENDERED")
-            col_fr_props = box_fr.column(align=True)
-            col_fr_props.prop(scene, "ww_fresnel_color", text="Fresnel Color")
-            col_fr_props.prop(scene, "ww_fresnel_scale", text="Fresnel Scale")
-            col_fr_props.prop(scene, "ww_fresnel_strength", text="Fresnel Strength")
+            # 5. Use Fresnel
+            col_fresnel = layout.column(align=True)
+            col_fresnel.prop(scene, "ww_use_fresnel", text="Use Fresnel")
+            if getattr(scene, "ww_use_fresnel", False):
+                box_fr = col_fresnel.box()
+                box_fr.label(text="Fresnel Options", icon="SHADING_RENDERED")
+                col_fr_props = box_fr.column(align=True)
+                col_fr_props.prop(scene, "ww_fresnel_color", text="Fresnel Color")
+                col_fr_props.prop(scene, "ww_fresnel_scale", text="Fresnel Scale")
+                col_fr_props.prop(scene, "ww_fresnel_strength", text="Fresnel Strength")
 
-        # 6. Alpha Transparency (Animatable checkbox)
-        layout.prop(scene, "ww_alpha_transparency", text="Alpha Transparency")
+            # 6. Alpha Transparency (Animatable checkbox)
+            layout.prop(scene, "ww_alpha_transparency", text="Alpha Transparency")
 
         # 7. Outlines Mode (Default / Custom)
-        col_ol = layout.column(align=True)
-        col_ol.label(text="Outlines:")
-        col_ol.prop(scene, "ww_outline_mode", text="")
+        if is_settings_category_visible("outlines"):
+            col_ol = layout.column(align=True)
+            col_ol.label(text="Outlines:")
+            col_ol.prop(scene, "ww_outline_mode", text="")
 
-        # Custom Outline Colors when Outlines Mode is Custom
-        if getattr(scene, "ww_outline_mode", "DEFAULT") == "CUSTOM":
-            box_ol = col_ol.box()
-            box_ol.label(text="Custom Outline Colors", icon="COLOR")
-            col_ol_colors = box_ol.column(align=True)
-            col_ol_colors.prop(scene, "ww_outline_color_1", text="Outline Color 1")
-            col_ol_colors.prop(scene, "ww_outline_color_2", text="Outline Color 2")
+            # Custom Outline Colors when Outlines Mode is Custom
+            if getattr(scene, "ww_outline_mode", "DEFAULT") == "CUSTOM":
+                box_ol = col_ol.box()
+                box_ol.label(text="Custom Outline Colors", icon="COLOR")
+                col_ol_colors = box_ol.column(align=True)
+                col_ol_colors.prop(scene, "ww_outline_color_1", text="Outline Color 1")
+                col_ol_colors.prop(scene, "ww_outline_color_2", text="Outline Color 2")
 
-        # 8. Outline Thickness Slider
-        layout.prop(scene, "ww_outline_thickness", text="Outline Thickness", slider=True)
+            # 8. Outline Thickness Slider
+            layout.prop(scene, "ww_outline_thickness", text="Outline Thickness", slider=True)
 
         # Character-specific custom profile settings (e.g. Denia Variant Switcher)
-        try:
-            from setup_wizard.character_custom_setups import draw_character_profile_ui
-            draw_character_profile_ui(layout, context, game_type=GameType.WUTHERING_WAVES.name)
-        except Exception:
-            pass
+        if is_settings_category_visible("extras"):
+            try:
+                from setup_wizard.character_custom_setups import draw_character_profile_ui
+                draw_character_profile_ui(layout, context, game_type=GameType.WUTHERING_WAVES.name)
+            except Exception:
+                pass
 
         # 9. Hair & Clothes Physics
         draw_hair_clothes_physics_section(layout, context)

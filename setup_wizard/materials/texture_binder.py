@@ -6,21 +6,43 @@ from pathlib import Path
 from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 from setup_wizard.api.registries import RegistryHub, get_registry_hub
+from setup_wizard.materials.contracts import (
+    STANDARD_SHADER_NODE_NAMES,
+    STANDARD_TEXTURE_SLOTS,
+    get_node_name_for_slot,
+)
 from setup_wizard.materials.json_parser import ParsedMaterialData
 
+SUPPORTED_IMAGE_EXTENSIONS: Tuple[str, ...] = (
+    ".png",
+    ".tga",
+    ".dds",
+    ".jpg",
+    ".jpeg",
+    ".exr",
+    ".bmp",
+    ".tif",
+    ".tiff",
+)
+
 DEFAULT_SLOT_TOKENS: Mapping[str, Tuple[str, ...]] = {
-    "diffuse": ("_maintex", "_basemap", "_diffuse", "_albedo", "_d", "basecolor", "diffuse"),
-    "lightmap": ("_lightmap", "_light_map", "_lm", "lightmap"),
-    "normal": ("_bumpmap", "_normalmap", "_normal", "_n", "_hn"),
-    "shadow_ramp": ("_ramp", "shadowramp", "shadow_ramp"),
-    "metalmap": ("_metalmap", "_matcap", "metalmap"),
-    "facemap": ("_facemap", "facemap"),
-    "stockings": ("_stockings", "stocking"),
-    "emissive": ("_emissive", "_emission", "_e"),
-    "alpha": ("_alpha", "_mask", "_opacity"),
-    "mra": ("_mra", "_orm", "_arm"),
-    "sdf": ("_sdf", "sdf"),
+    slot_id: spec.tokens for slot_id, spec in STANDARD_TEXTURE_SLOTS.items()
 }
+
+
+def index_texture_directory(directory: str | Path, *, recursive: bool = True) -> Dict[str, Path]:
+    """Index image files in ``directory`` keyed by lowercase filename stem."""
+    root = Path(directory)
+    if not root.is_dir():
+        return {}
+    ext_set = {e.lower() for e in SUPPORTED_IMAGE_EXTENSIONS}
+    iterator = root.rglob("*") if recursive else root.iterdir()
+    index: Dict[str, Path] = {}
+    for entry in iterator:
+        if entry.is_file() and entry.suffix.lower() in ext_set:
+            stem = entry.stem.lower()
+            index.setdefault(stem, entry)
+    return index
 
 
 class TextureResolverEngine:
@@ -121,31 +143,99 @@ def bind_textures_to_material(
     resolved_paths: Mapping[str, Path],
     *,
     node_map: Optional[Mapping[str, str]] = None,
-    alpha_mode: str = "CHANNEL_PACKED",
-    non_color_slots: Sequence[str] = ("lightmap", "normal", "metalmap", "mra", "sdf", "facemap"),
+    socket_map: Optional[Mapping[str, Tuple[str, ...]]] = None,
+    alpha_mode: Optional[str] = None,
+    non_color_slots: Optional[Sequence[str]] = None,
 ) -> int:
-    """Load and bind resolved texture paths strictly into ``mat``'s image nodes."""
-    if mat is None or not getattr(mat, "use_nodes", False) or not mat.node_tree:
+    """Load and bind resolved texture paths strictly into ``mat``'s image nodes or sockets.
+
+    Node resolution order for each slot:
+      1. Explicit ``node_map[slot]``
+      2. Standard contract name ``SW_<Slot>`` (``STANDARD_SHADER_NODE_NAMES``)
+      3. Raw ``slot`` name
+      4. Optional ``socket_map[slot] = (target_node_name, socket_name[, output_name])``
+         which creates/reuses a ``TEX_IMAGE`` node named ``SW_<Slot>`` and links it.
+    """
+    if mat is None or not getattr(mat, "use_nodes", False) or not getattr(mat, "node_tree", None):
         return 0
     import bpy
 
-    non_color_set = {s.lower() for s in non_color_slots}
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    non_color_override = {s.lower() for s in non_color_slots} if non_color_slots is not None else None
     bound = 0
+
     for slot, path in resolved_paths.items():
-        node_name = (node_map or {}).get(slot, slot)
-        node = mat.node_tree.nodes.get(node_name)
-        if node is None or node.type != "TEX_IMAGE":
+        slot_low = str(slot).lower()
+        slot_spec = STANDARD_TEXTURE_SLOTS.get(slot_low)
+
+        candidates = []
+        if node_map and slot in node_map:
+            candidates.append(str(node_map[slot]))
+        elif node_map and slot_low in node_map:
+            candidates.append(str(node_map[slot_low]))
+        std_name = STANDARD_SHADER_NODE_NAMES.get(slot_low)
+        if std_name and std_name not in candidates:
+            candidates.append(std_name)
+        if slot not in candidates:
+            candidates.append(slot)
+
+        node = None
+        for cand in candidates:
+            found = nodes.get(cand)
+            if found is not None and found.type == "TEX_IMAGE":
+                node = found
+                break
+
+        created_for_socket = None
+        if node is None and socket_map:
+            sock_spec = socket_map.get(slot) or socket_map.get(slot_low)
+            if sock_spec and len(sock_spec) >= 2:
+                target_node_name = sock_spec[0]
+                target_sock_name = sock_spec[1]
+                out_name = sock_spec[2] if len(sock_spec) >= 3 else "Color"
+                target_node = nodes.get(target_node_name)
+                if target_node is not None and target_node.inputs.get(target_sock_name) is not None:
+                    img_node_name = get_node_name_for_slot(slot, node_map)
+                    node = nodes.new("ShaderNodeTexImage")
+                    node.name = img_node_name
+                    node.label = img_node_name
+                    created_for_socket = (target_node.inputs.get(target_sock_name), out_name)
+
+        if node is None:
             continue
+
         img = bpy.data.images.load(str(path), check_existing=True)
+        eff_alpha = alpha_mode if alpha_mode is not None else (
+            slot_spec.default_alpha_mode if slot_spec is not None else "CHANNEL_PACKED"
+        )
         try:
-            img.alpha_mode = alpha_mode
+            img.alpha_mode = eff_alpha
         except Exception:
             pass
-        if slot.lower() in non_color_set:
+
+        is_non_color = (
+            (slot_low in non_color_override)
+            if non_color_override is not None
+            else (slot_spec.default_colorspace == "Non-Color" if slot_spec is not None else False)
+        )
+        if is_non_color:
             try:
                 img.colorspace_settings.name = "Non-Color"
             except Exception:
                 pass
+        elif slot_spec is not None and slot_spec.default_colorspace == "sRGB":
+            try:
+                img.colorspace_settings.name = "sRGB"
+            except Exception:
+                pass
+
         node.image = img
+        if created_for_socket is not None:
+            target_sock, out_name = created_for_socket
+            out_sock = node.outputs.get(out_name) or node.outputs.get("Color")
+            if out_sock is not None:
+                links.new(out_sock, target_sock)
         bound += 1
+
     return bound

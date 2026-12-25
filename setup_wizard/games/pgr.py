@@ -32,6 +32,8 @@ def register(hub=None) -> None:
             blend_path=str(_SHADERS / "pgr/Jared_PGR_Shader_4.4_compat.blend"),
             is_default=True,
             material_prefix="PGR - ",
+            required_slots=("diffuse",),
+            optional_slots=("normal", "metalmap", "face_shadow", "lut", "heao", "mra"),
             builtin=True,
         ),
         extension_id="builtin",

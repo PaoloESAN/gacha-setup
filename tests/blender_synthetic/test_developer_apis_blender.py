@@ -1,0 +1,140 @@
+"""Synthetic headless Blender tests for v4.1 developer APIs (no chars/ required)."""
+
+from __future__ import annotations
+
+import pytest
+
+
+@pytest.mark.blender_synthetic
+def test_materials_contract_and_engine_api_in_blender(blender_harness):
+    code = r"""
+import bpy
+import tempfile
+from pathlib import Path
+from setup_wizard import api as sw_api
+from setup_wizard.core.builtins import register_builtin_definitions
+
+hub = sw_api.reset_registry_hub()
+register_builtin_definitions(hub=hub)
+
+# 1. api.engine detection
+caps = sw_api.engine.get_capabilities()
+is_goo = sw_api.engine.is_goo_engine()
+assert isinstance(is_goo, bool)
+assert is_goo == (getattr(bpy.types, "ShaderNodeSetDepth", None) is not None)
+assert caps["blender_version"][0] == bpy.app.version[0]
+
+# 2. api.materials.validate_shader + bind_textures with SW_* and slot_to_socket
+mat = bpy.data.materials.new(name="SW_Contract_Test")
+mat.use_nodes = True
+nodes = mat.node_tree.nodes
+nodes.clear()
+tex_diff = nodes.new("ShaderNodeTexImage")
+tex_diff.name = "SW_Diffuse"
+bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+bsdf.name = "MainBSDF"
+out = nodes.new("ShaderNodeOutputMaterial")
+mat.node_tree.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+sdef = sw_api.ShaderDefinition(
+    id="synth_toon",
+    game_id="SYNTH_GAME",
+    display_name="Synth Toon",
+    required_slots=("diffuse",),
+    optional_slots=("normal",),
+    slot_to_socket={"normal": ("MainBSDF", "Normal")},
+)
+report = sw_api.materials.validate_shader(mat, sdef)
+assert report.valid is True, f"Expected valid contract report, got {report}"
+assert "diffuse" in report.matched_slots
+assert "normal" in report.matched_slots
+
+with tempfile.TemporaryDirectory() as tmp:
+    diff_path = Path(tmp) / "char_diffuse.png"
+    norm_path = Path(tmp) / "char_normal.png"
+    img_d = bpy.data.images.new("char_diffuse", width=4, height=4)
+    img_d.filepath_raw = str(diff_path)
+    img_d.file_format = "PNG"
+    img_d.save()
+    img_n = bpy.data.images.new("char_normal", width=4, height=4)
+    img_n.filepath_raw = str(norm_path)
+    img_n.file_format = "PNG"
+    img_n.save()
+
+    bound = sw_api.materials.bind_textures(
+        mat,
+        {"diffuse": diff_path, "normal": norm_path},
+        socket_map={"normal": ("MainBSDF", "Normal")},
+    )
+    assert bound == 2, f"Expected 2 bound textures, got {bound}"
+    assert tex_diff.image is not None
+    assert bsdf.inputs["Normal"].is_linked is True
+    assert mat.node_tree.nodes.get("SW_Normal") is not None
+
+print("OK: materials contract, socket auto-link, and engine API verified")
+"""
+    res = blender_harness.run_snippet(code)
+    assert res.returncode == 0, f"Blender failed:\n{res.stdout}\n{res.stderr}"
+    assert "OK: materials contract, socket auto-link, and engine API verified" in res.stdout
+
+
+@pytest.mark.blender_synthetic
+def test_face_rig_api_shapekey_panel_and_settings_tab_in_blender(blender_harness):
+    code = r"""
+import bpy
+import setup_wizard
+from setup_wizard import api as sw_api
+
+setup_wizard.register()
+try:
+    # Verify CHARACTER_SETTINGS tab exists on Global Settings
+    from setup_wizard.ui.global_settings import GACHA_OT_OpenGlobalSettings
+    tab_ids = [
+        item.identifier
+        for item in bpy.ops.gacha.open_global_settings.get_rna_type().properties["active_tab"].enum_items
+    ]
+    assert "CHARACTER_SETTINGS" in tab_ids, f"Missing CHARACTER_SETTINGS tab in {tab_ids}"
+
+    # Verify check_extension_updates exists on AddonPreferences
+    from setup_wizard.preferences import CharacterSetupWizardAddonPreferences
+    assert "check_extension_updates" in CharacterSetupWizardAddonPreferences.__annotations__
+
+    # Verify toggle_settings_category operator is registered
+    assert hasattr(bpy.ops.gacha, "toggle_settings_category")
+    assert hasattr(bpy.ops.gacha, "set_all_settings_categories_visibility")
+    assert hasattr(bpy.ops.gacha, "update_extensions")
+
+    # Verify api.face_rig.build_shapekey_panel works on a synthetic rig + mesh
+    arm_data = bpy.data.armatures.new("SynthArm")
+    arm_obj = bpy.data.objects.new("SynthArm", arm_data)
+    bpy.context.collection.objects.link(arm_obj)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    head = arm_data.edit_bones.new("head")
+    head.head = (0.0, 0.0, 1.5)
+    head.tail = (0.0, 0.0, 1.7)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    mesh = bpy.data.meshes.new("SynthFace")
+    mesh.from_pydata([(-0.1, -0.1, 1.5), (0.1, -0.1, 1.5), (0.0, -0.1, 1.7)], [], [(0, 1, 2)])
+    face_obj = bpy.data.objects.new("SynthFace", mesh)
+    bpy.context.collection.objects.link(face_obj)
+    mod = face_obj.modifiers.new("Armature", "ARMATURE")
+    mod.object = arm_obj
+    face_obj.shape_key_add(name="Basis")
+    sk = face_obj.shape_key_add(name="Eye_Blink_L")
+    sk.data[2].co.z -= 0.02
+
+    compat = sw_api.face_rig.check_mesh_compatibility(face_obj, "shape_keys_panel")
+    assert compat["supports_arbitrary_shapekeys"] is True
+    assert "Eye_Blink_L" in compat["matched"]
+
+    built = sw_api.face_rig.build_shapekey_panel(bpy.context, arm_obj, face_obj, head_bone="head")
+    assert built is True, "build_shapekey_panel returned False"
+    print("OK: face_rig panel, CHARACTER_SETTINGS tab, and check_extension_updates verified")
+finally:
+    setup_wizard.unregister()
+"""
+    res = blender_harness.run_snippet(code)
+    assert res.returncode == 0, f"Blender failed:\n{res.stdout}\n{res.stderr}"
+    assert "OK: face_rig panel, CHARACTER_SETTINGS tab, and check_extension_updates verified" in res.stdout

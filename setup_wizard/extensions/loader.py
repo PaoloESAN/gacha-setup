@@ -12,6 +12,7 @@ from typing import Dict, List, Optional, Sequence
 from setup_wizard import api as sw_api
 from setup_wizard.api.registries import RegistryHub, get_registry_hub
 from setup_wizard.extensions.schemas import (
+    parse_character_profiles_json,
     parse_games_json,
     parse_material_rules_json,
     parse_shader_defaults_json,
@@ -148,6 +149,30 @@ class ExtensionLoader:
                 for util_spec in parse_utilities_json(_read_json(utilities_file)):
                     sw_api.register_utility(util_spec, extension_id=ext_id, hub=self.hub)
                     self._bump(counts, "utilities")
+
+            profiles_file = pack_dir / "character_profiles.json"
+            if profiles_file.is_file():
+                for profile in parse_character_profiles_json(_read_json(profiles_file)):
+                    sw_api.register_character_profile(profile, extension_id=ext_id, hub=self.hub)
+                    self._bump(counts, "character_profiles")
+
+            update_url = manifest.get("update_url", "")
+            if update_url:
+                sw_api.register_extension_updater(
+                    sw_api.ExtensionUpdateSource(
+                        extension_id=ext_id,
+                        name=name,
+                        current_version=version,
+                        update_url=update_url,
+                        update_channel=manifest.get("update_channel", "auto"),
+                        homepage_url=manifest.get("homepage_url", ""),
+                        pack_dir=str(pack_dir),
+                        is_local_pack=True,
+                    ),
+                    extension_id=ext_id,
+                    hub=self.hub,
+                )
+                self._bump(counts, "updaters")
 
             entry_rel = manifest.get("entrypoint", "extension.py")
             entry_path = (pack_dir / entry_rel) if entry_rel else None

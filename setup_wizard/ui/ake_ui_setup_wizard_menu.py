@@ -755,6 +755,7 @@ class AKE_PT_Rig_Character_Settings(Panel):
         from setup_wizard.ui.settings_engine.bindings import (
             draw_animate_mode_button,
             draw_hair_clothes_physics_section,
+            is_settings_category_visible,
             schedule_deferred_panel_pull,
         )
         from setup_wizard.ui.character_settings_utils import has_active_character_changed
@@ -775,49 +776,52 @@ class AKE_PT_Rig_Character_Settings(Panel):
         draw_animate_mode_button(layout, context, arm)
 
         # 1. Lighting Mode / Presets
-        col_light = layout.column(align=True)
-        col_light.label(text="Lighting Mode:")
-        col_light.prop(scene, "ake_light_mode", text="")
+        if is_settings_category_visible("lighting"):
+            col_light = layout.column(align=True)
+            col_light.label(text="Lighting Mode:")
+            col_light.prop(scene, "ake_light_mode", text="")
 
-        # 2. Custom Colors (Shown ONLY when in Custom mode "6")
-        if getattr(scene, "ake_light_mode", "0") == "6":
-            box_col = col_light.box()
-            box_col.label(text="Custom Colors", icon="COLOR")
-            col_colors = box_col.column(align=True)
-            col_colors.prop(scene, "ake_amb_color", text="Ambient")
-            col_colors.prop(scene, "ake_dir_light_color", text="Light")
-            col_colors.prop(scene, "ake_specular_color", text="Specular")
-            col_colors.prop(scene, "ake_base_color", text="Base Color")
-            col_colors.prop(scene, "ake_fresnel_inside", text="Fresnel Inside")
-            col_colors.prop(scene, "ake_fresnel_outside", text="Fresnel Outside")
+            # 2. Custom Colors (Shown ONLY when in Custom mode "6")
+            if getattr(scene, "ake_light_mode", "0") == "6":
+                box_col = col_light.box()
+                box_col.label(text="Custom Colors", icon="COLOR")
+                col_colors = box_col.column(align=True)
+                col_colors.prop(scene, "ake_amb_color", text="Ambient")
+                col_colors.prop(scene, "ake_dir_light_color", text="Light")
+                col_colors.prop(scene, "ake_specular_color", text="Specular")
+                col_colors.prop(scene, "ake_base_color", text="Base Color")
+                col_colors.prop(scene, "ake_fresnel_inside", text="Fresnel Inside")
+                col_colors.prop(scene, "ake_fresnel_outside", text="Fresnel Outside")
 
-        draw_lights_plus(layout, context)
+            draw_lights_plus(layout, context)
 
-        # 3. General Shading (does not affect hair: hair has its own sliders)
-        box_shading = layout.box()
-        box_shading.label(text="General Shading", icon="SHADING_RENDERED")
-        col_shading = box_shading.column(align=True)
-        col_shading.prop(scene, "ake_smoothness_max", text="Smoothness Max", slider=True)
-        col_shading.prop(scene, "ake_normal_strength", text="Normal Strength", slider=True)
+        if is_settings_category_visible("shader"):
+            # 3. General Shading (does not affect hair: hair has its own sliders)
+            box_shading = layout.box()
+            box_shading.label(text="General Shading", icon="SHADING_RENDERED")
+            col_shading = box_shading.column(align=True)
+            col_shading.prop(scene, "ake_smoothness_max", text="Smoothness Max", slider=True)
+            col_shading.prop(scene, "ake_normal_strength", text="Normal Strength", slider=True)
 
-        # 3b. Hair Shading Settings (hair only)
-        box_hair = layout.box()
-        box_hair.label(text="Hair Shading", icon="SHADING_RENDERED")
-        col_hair = box_hair.column(align=True)
-        col_hair.prop(scene, "ake_hair_smoothness_max", text="Hair Smoothness Max", slider=True)
-        col_hair.prop(scene, "ake_hair_normal_strength", text="Hair Normal Strength", slider=True)
+            # 3b. Hair Shading Settings (hair only)
+            box_hair = layout.box()
+            box_hair.label(text="Hair Shading", icon="SHADING_RENDERED")
+            col_hair = box_hair.column(align=True)
+            col_hair.prop(scene, "ake_hair_smoothness_max", text="Hair Smoothness Max", slider=True)
+            col_hair.prop(scene, "ake_hair_normal_strength", text="Hair Normal Strength", slider=True)
 
-        # 3c. Eyes Brightness (multiplies the ~1.2 and 5 base brightness values)
-        box_eyes = layout.box()
-        box_eyes.label(text="Eyes", icon="SHADING_RENDERED")
-        col_eyes = box_eyes.column(align=True)
-        col_eyes.prop(scene, "ake_eyes_brightness", text="Eyes Brightness", slider=True)
+            # 3d. Rain (enables 'Rain On' and 'Skin Rain On' of the main shader)
+            box_rain = layout.box()
+            box_rain.label(text="Weather", icon="WORLD")
+            col_rain = box_rain.column(align=True)
+            col_rain.prop(scene, "ake_rain_on", text="Enable Rain")
 
-        # 3d. Rain (enables 'Rain On' and 'Skin Rain On' of the main shader)
-        box_rain = layout.box()
-        box_rain.label(text="Weather", icon="WORLD")
-        col_rain = box_rain.column(align=True)
-        col_rain.prop(scene, "ake_rain_on", text="Enable Rain")
+        if is_settings_category_visible("face"):
+            # 3c. Eyes Brightness (multiplies the ~1.2 and 5 base brightness values)
+            box_eyes = layout.box()
+            box_eyes.label(text="Eyes", icon="SHADING_RENDERED")
+            col_eyes = box_eyes.column(align=True)
+            col_eyes.prop(scene, "ake_eyes_brightness", text="Eyes Brightness", slider=True)
 
         # 4. Hair & Clothes Physics
         draw_hair_clothes_physics_section(layout, context)

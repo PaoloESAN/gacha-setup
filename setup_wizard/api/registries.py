@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Dict, Generic, List, Optional, Sequence, Set, TypeVar
 
 from setup_wizard.api.types import (
+    ExtensionUpdateSource,
     GameDefinition,
     GameSettingsSchema,
     MaterialRule,
@@ -145,6 +146,10 @@ class RegistryHub:
         self.settings_schemas: ExtensionRegistry[GameSettingsSchema] = ExtensionRegistry("settings_schemas", protect_builtin=True)
         self.settings_sections: ExtensionRegistry[SettingsSectionSpec] = ExtensionRegistry("settings_sections", protect_builtin=True)
         self.utilities: ExtensionRegistry[UtilityActionSpec] = ExtensionRegistry("utilities", protect_builtin=True)
+        self.face_rig_engines: ExtensionRegistry[object] = ExtensionRegistry("face_rig_engines", protect_builtin=True)
+        self.extension_updaters: ExtensionRegistry[ExtensionUpdateSource] = ExtensionRegistry(
+            "extension_updaters", protect_builtin=False
+        )
         self.shader_default_overrides: ExtensionRegistry[ShaderDefaultOverride] = ExtensionRegistry(
             "shader_default_overrides", protect_builtin=False
         )
@@ -161,6 +166,8 @@ class RegistryHub:
             "settings_schemas": self.settings_schemas,
             "settings_sections": self.settings_sections,
             "utilities": self.utilities,
+            "face_rig_engines": self.face_rig_engines,
+            "extension_updaters": self.extension_updaters,
             "shader_default_overrides": self.shader_default_overrides,
         }
 

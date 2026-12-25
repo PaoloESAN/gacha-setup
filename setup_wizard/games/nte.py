@@ -31,6 +31,8 @@ def register(hub=None) -> None:
             display_name="YH Shader",
             blend_path=str(_SHADERS / "nte/YH Shader.blend"),
             is_default=True,
+            required_slots=("diffuse",),
+            optional_slots=("normal", "mra", "materialmap", "sdf", "emissive", "alpha"),
             builtin=True,
         ),
         extension_id="builtin",

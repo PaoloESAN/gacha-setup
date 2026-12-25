@@ -32,6 +32,8 @@ def register(hub=None) -> None:
             blend_path=str(_SHADERS / "wuwa/Gustling Waters.blend"),
             is_default=True,
             material_prefix="WW - ",
+            required_slots=("diffuse",),
+            optional_slots=("lightmap", "normal", "mra", "sdf", "emissive", "alpha", "lut"),
             builtin=True,
         ),
         extension_id="builtin",

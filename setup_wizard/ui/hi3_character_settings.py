@@ -382,7 +382,10 @@ class HI3_PT_CharacterSettings(Panel):
         layout = self.layout
 
         # 0. Animate Mode (fast playback: lightweight materials, no outlines)
-        from setup_wizard.ui.settings_engine.bindings import draw_animate_mode_button
+        from setup_wizard.ui.settings_engine.bindings import (
+            draw_animate_mode_button,
+            is_settings_category_visible,
+        )
         draw_animate_mode_button(layout, context, arm)
 
         if not output:
@@ -393,32 +396,35 @@ class HI3_PT_CharacterSettings(Panel):
                 layout.label(text='Set up HI3 materials first', icon='INFO')
             _draw_physics(layout, context)
             return
-        mode = output.id_data.hi3_light_mode
-        lighting = layout.column(align=True)
-        lighting.label(text='Lighting Mode:', icon='LIGHT')
-        lighting.prop(output.id_data, 'hi3_light_mode', text='')
         from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket
-        if mode == '6':
-            custom = lighting.box()
-            custom.label(text='Custom Colors', icon='COLOR')
-            colors = custom.column(align=True)
-            for name, key in LIGHTING_SOCKETS:
-                if key == 'shadow_position':
-                    continue
-                socket = output.inputs.get(name)
-                draw_animatable_socket(colors, socket, name.replace(' Colour', ''))
-        draw_lights_plus(layout, context)
+        if is_settings_category_visible('lighting'):
+            mode = output.id_data.hi3_light_mode
+            lighting = layout.column(align=True)
+            lighting.label(text='Lighting Mode:', icon='LIGHT')
+            lighting.prop(output.id_data, 'hi3_light_mode', text='')
+            if mode == '6':
+                custom = lighting.box()
+                custom.label(text='Custom Colors', icon='COLOR')
+                colors = custom.column(align=True)
+                for name, key in LIGHTING_SOCKETS:
+                    if key == 'shadow_position':
+                        continue
+                    socket = output.inputs.get(name)
+                    draw_animatable_socket(colors, socket, name.replace(' Colour', ''))
+            draw_lights_plus(layout, context)
 
-        outlines = layout.box()
-        outlines.label(text='Outlines', icon='STROKE')
-        outline_controls = outlines.column(align=True)
-        for name in OUTLINE_SOCKETS:
-            socket = output.inputs.get(name)
-            draw_animatable_socket(outline_controls, socket, name)
-        shadow = layout.box()
-        shadow.label(text='Shadow Settings', icon='SHADING_SOLID')
-        shadow_position = output.inputs.get('Shadow Position')
-        draw_animatable_socket(shadow.column(align=True), shadow_position, 'Shadow Position', slider=True)
+        if is_settings_category_visible('outlines'):
+            outlines = layout.box()
+            outlines.label(text='Outlines', icon='STROKE')
+            outline_controls = outlines.column(align=True)
+            for name in OUTLINE_SOCKETS:
+                socket = output.inputs.get(name)
+                draw_animatable_socket(outline_controls, socket, name)
+        if is_settings_category_visible('shader'):
+            shadow = layout.box()
+            shadow.label(text='Shadow Settings', icon='SHADING_SOLID')
+            shadow_position = output.inputs.get('Shadow Position')
+            draw_animatable_socket(shadow.column(align=True), shadow_position, 'Shadow Position', slider=True)
         _draw_physics(layout, context)
 
 
@@ -449,6 +455,9 @@ def has_face_settings(arm):
 
 
 def draw_face_settings(layout, arm, context=None):
+    from setup_wizard.ui.settings_engine.bindings import is_settings_category_visible
+    if not is_settings_category_visible('face'):
+        return
     materials = list(_iter_armature_materials(arm))
     output = _ready_output(arm, materials)
     if not output:

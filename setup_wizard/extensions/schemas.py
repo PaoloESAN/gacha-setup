@@ -68,6 +68,9 @@ def validate_manifest(data: Any) -> Dict[str, Any]:
         "author": str(data.get("author", "")),
         "min_addon_version": str(data.get("min_addon_version", "")),
         "entrypoint": str(data.get("entrypoint", "extension.py")),
+        "update_url": str(data.get("update_url", "")).strip(),
+        "update_channel": str(data.get("update_channel", "auto")).strip() or "auto",
+        "homepage_url": str(data.get("homepage_url", "")).strip(),
     }
 
 
@@ -133,6 +136,14 @@ def parse_shaders_json(data: Any, pack_dir: Path) -> List[ShaderDefinition]:
                 defaults=dict(entry.get("defaults", {}) or {}),
                 supports_lights_plus=bool(entry.get("supports_lights_plus", True)),
                 light_dir_attribute=str(entry.get("light_dir_attribute", "lightDir")),
+                required_slots=_as_str_tuple(entry.get("required_slots")),
+                optional_slots=_as_str_tuple(entry.get("optional_slots")),
+                slot_to_node={str(k): str(v) for k, v in (entry.get("slot_to_node", {}) or {}).items()},
+                slot_to_socket={
+                    str(k): _as_str_tuple(v)
+                    for k, v in (entry.get("slot_to_socket", {}) or {}).items()
+                },
+                role_templates={str(k): str(v) for k, v in (entry.get("role_templates", {}) or {}).items()},
                 builtin=False,
                 metadata=dict(entry.get("metadata", {}) or {}),
             )
@@ -254,6 +265,38 @@ def parse_utilities_json(data: Any) -> List[UtilityActionSpec]:
                 order=int(entry.get("order", 100)),
                 min_blender_version=_as_version_tuple(entry.get("min_blender_version"), (4, 1, 0)),
                 builtin=False,
+            )
+        )
+    return result
+
+
+def parse_character_profiles_json(data: Any) -> List[object]:
+    """Validate and parse a declarative ``character_profiles.json`` file."""
+    from setup_wizard.character_custom_setups.registry import CharacterSetupProfile
+
+    result: List[object] = []
+    for entry in _extract_items(data, "character_profiles"):
+        profile_id = str(entry.get("id", "")).strip()
+        if not profile_id:
+            raise ManifestValidationError("Character profile entry missing required 'id'.")
+        aliases = _as_str_tuple(entry.get("aliases"), (profile_id,))
+        raw_overrides = entry.get("shader_overrides", {}) or {}
+        if not isinstance(raw_overrides, Mapping):
+            raise ManifestValidationError(
+                f"Character profile '{profile_id}' shader_overrides must be an object."
+            )
+        shader_overrides = {
+            str(part): dict(vals) for part, vals in raw_overrides.items() if isinstance(vals, Mapping)
+        }
+        result.append(
+            CharacterSetupProfile(
+                id=profile_id,
+                display_name=str(entry.get("display_name", profile_id)).strip() or profile_id,
+                aliases=aliases,
+                game_types=_as_str_tuple(entry.get("game_types"), ()),
+                import_all_uemodels=bool(entry.get("import_all_uemodels", False)),
+                uemodel_exclude_substrings=_as_str_tuple(entry.get("uemodel_exclude_substrings"), ()),
+                shader_overrides=shader_overrides,
             )
         )
     return result

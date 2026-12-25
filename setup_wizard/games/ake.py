@@ -31,6 +31,8 @@ def register(hub=None) -> None:
             display_name="AKE PBRToon",
             blend_path=str(_SHADERS / "ake/AKE.blend"),
             is_default=True,
+            required_slots=("diffuse",),
+            optional_slots=("normal", "mra", "materialmap", "emissive", "alpha", "sdf"),
             builtin=True,
         ),
         extension_id="builtin",

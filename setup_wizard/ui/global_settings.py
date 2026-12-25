@@ -211,6 +211,7 @@ if bpy is not None:
             items=[
                 ("GENERAL", "General", "Default game, visible games, and visible utilities"),
                 ("SHADERS", "Shaders", "Default shader selection for Genshin Impact & ZZZ"),
+                ("CHARACTER_SETTINGS", "Character Settings", "Show or hide Character Settings categories"),
                 ("RIG", "Rig", "Bone shapes, IK/FK, pole vectors, limb parents, and physics"),
                 ("RIG_LAYERS", "Rig Layers", "Default visible bone collections when rigging a character"),
                 ("EXTENSIONS", "Extensions", "Manage external addons and local extension packs"),
@@ -425,12 +426,42 @@ if bpy is not None:
                 self._draw_general_tab()
             elif self.active_tab == "SHADERS":
                 self._draw_shaders_tab()
+            elif self.active_tab == "CHARACTER_SETTINGS":
+                self._draw_character_settings_tab()
             elif self.active_tab == "RIG":
                 self._draw_rig_tab()
             elif self.active_tab == "RIG_LAYERS":
                 self._draw_rig_layers_tab()
             else:
                 self._draw_extensions_tab()
+
+        def _draw_character_settings_tab(self):
+            from setup_wizard.ui.settings_engine.bindings import list_all_settings_categories
+
+            layout = self.layout
+            prefs = UserConfigStore().load_general_prefs()
+            hidden_cats = {str(c).strip().lower() for c in (prefs.hidden_settings_categories or ())}
+
+            box_cats = layout.box()
+            header = box_cats.row(align=True)
+            header.label(text="Character Settings Categories", icon="PREFERENCES")
+            op_all = header.operator("gacha.set_all_settings_categories_visibility", text="Show All")
+            op_all.hidden = False
+            op_none = header.operator("gacha.set_all_settings_categories_visibility", text="Hide All")
+            op_none.hidden = True
+
+            grid = box_cats.grid_flow(columns=2, align=True)
+            for cat_id, cat_label, cat_icon in list_all_settings_categories():
+                is_visible = cat_id not in hidden_cats
+                op = grid.operator(
+                    "gacha.toggle_settings_category",
+                    text=cat_label,
+                    icon="HIDE_OFF" if is_visible else "HIDE_ON",
+                    depress=is_visible,
+                )
+                op.category_id = cat_id
+
+            box_cats.label(text="Applies immediately to all Character Settings panels.", icon="INFO")
 
         def _draw_general_tab(self):
             layout = self.layout
@@ -600,6 +631,21 @@ if bpy is not None:
             row_btn.operator("gacha.open_extensions_folder", text="Open Folder", icon="FILE_FOLDER")
             row_btn.operator("gacha.reload_extensions", text="Reload Extensions", icon="FILE_REFRESH")
 
+            from setup_wizard.extensions.updater import get_extension_update_manager
+
+            upd_mgr = get_extension_update_manager()
+            upd_results = upd_mgr.get_results()
+            available = upd_mgr.get_available_updates()
+            if available:
+                alert_row = box_ext.row(align=True)
+                alert_row.alert = True
+                op_all = alert_row.operator(
+                    "gacha.update_extensions",
+                    text=f"Update Extensions ({len(available)})",
+                    icon="IMPORT",
+                )
+                op_all.extension_id = ""
+
             exts = hub.list_extensions()
             if exts:
                 for eid in exts:
@@ -609,14 +655,25 @@ if bpy is not None:
                         if hub.utilities.get_extension_id(uid) == eid
                     )
                     label = f"{eid} ({util_count} utilities)" if util_count else eid
-                    box_ext.label(text=label, icon="CHECKMARK")
+                    res = upd_results.get(eid)
+                    row_ext = box_ext.row(align=True)
+                    if res is not None and res.update_available:
+                        row_ext.label(text=f"{label}  •  {res.latest_version} available", icon="IMPORT")
+                        if res.is_local_pack:
+                            upd_btn = row_ext.operator("gacha.update_extensions", text="Update", icon="IMPORT")
+                            upd_btn.extension_id = eid
+                        elif res.homepage_url or res.download_url:
+                            link_btn = row_ext.operator("wm.url_open", text="Open", icon="URL")
+                            link_btn.url = res.homepage_url or res.download_url
+                    else:
+                        row_ext.label(text=label, icon="CHECKMARK")
             else:
                 box_ext.label(text="No external extensions loaded.")
 
             box_api = layout.box()
             box_api.label(text="Supported Extension Points (setup_wizard.api)", icon="INFO")
-            box_api.label(text="Games • Shaders • Utilities • Character Settings")
-            box_api.label(text="Bone Shapes • Material/Texture Rules • Profiles • Formats")
+            box_api.label(text="Games • Shaders • Materials • Face Rigs • Engine")
+            box_api.label(text="Utilities • Settings Categories • Profiles • Updater")
 
     class GACHA_OT_SelectDefaultGame(Operator):
         """Select the startup default game for Gacha Setup"""
@@ -824,6 +881,107 @@ if bpy is not None:
             self.report({"INFO"}, f"Saved locked default for '{self.target_socket}'.")
             return {"FINISHED"}
 
+    class GACHA_OT_ToggleSettingsCategory(Operator):
+        """Show or hide a category in Character Settings"""
+
+        bl_idname = "gacha.toggle_settings_category"
+        bl_label = "Toggle Character Settings Category"
+        bl_options = {"INTERNAL"}
+
+        category_id: StringProperty()
+
+        def execute(self, context):
+            from setup_wizard.ui.settings_engine.bindings import refresh_settings_categories_cache
+
+            store = UserConfigStore()
+            prefs = store.load_general_prefs()
+            hidden = {str(c).strip().lower() for c in (prefs.hidden_settings_categories or ())}
+            cid = str(self.category_id or "").strip().lower()
+            if cid in hidden:
+                hidden.remove(cid)
+            elif cid:
+                hidden.add(cid)
+            prefs.hidden_settings_categories = tuple(sorted(hidden))
+            store.save_general_prefs(prefs)
+            refresh_settings_categories_cache(prefs.hidden_settings_categories)
+            return {"FINISHED"}
+
+    class GACHA_OT_SetAllSettingsCategoriesVisibility(Operator):
+        """Show or hide all categories in Character Settings"""
+
+        bl_idname = "gacha.set_all_settings_categories_visibility"
+        bl_label = "Set All Settings Categories Visibility"
+        bl_options = {"INTERNAL"}
+
+        hidden: BoolProperty(default=False)
+
+        def execute(self, context):
+            from setup_wizard.ui.settings_engine.bindings import (
+                list_all_settings_categories,
+                refresh_settings_categories_cache,
+            )
+
+            store = UserConfigStore()
+            prefs = store.load_general_prefs()
+            if self.hidden:
+                prefs.hidden_settings_categories = tuple(
+                    sorted(cid for cid, _label, _icon in list_all_settings_categories())
+                )
+            else:
+                prefs.hidden_settings_categories = ()
+            store.save_general_prefs(prefs)
+            refresh_settings_categories_cache(prefs.hidden_settings_categories)
+            return {"FINISHED"}
+
+    class GACHA_OT_UpdateExtensions(Operator):
+        """Update local extension packs with available updates (or open external addon links)"""
+
+        bl_idname = "gacha.update_extensions"
+        bl_label = "Update Extensions"
+
+        extension_id: StringProperty(default="")
+
+        def execute(self, context):
+            from setup_wizard.extensions.updater import get_extension_update_manager
+
+            mgr = get_extension_update_manager()
+            loader = ExtensionLoader()
+            if self.extension_id:
+                targets = [r for r in mgr.get_available_updates() if r.extension_id == self.extension_id]
+            else:
+                targets = mgr.get_available_updates()
+            if not targets:
+                self.report({"INFO"}, "No extension updates available.")
+                return {"FINISHED"}
+
+            updated = 0
+            external = 0
+            errors = []
+            for res in targets:
+                if res.is_local_pack:
+                    ok, msg = mgr.update_local_pack(res.extension_id, loader)
+                    if ok:
+                        updated += 1
+                    else:
+                        errors.append(msg)
+                else:
+                    external += 1
+                    url = res.homepage_url or res.download_url
+                    if url:
+                        try:
+                            bpy.ops.wm.url_open(url=url)
+                        except Exception:
+                            pass
+
+            summary = f"Extensions: {updated} updated"
+            if external:
+                summary += f", {external} external link(s) opened"
+            if errors:
+                self.report({"WARNING"}, f"{summary}, {len(errors)} failed: {errors[0]}")
+            else:
+                self.report({"INFO"}, summary)
+            return {"FINISHED"}
+
     CLASSES = (
         GACHA_OT_OpenGlobalSettings,
         GACHA_OT_SelectDefaultGame,
@@ -832,6 +990,9 @@ if bpy is not None:
         GACHA_OT_ToggleHiddenGame,
         GACHA_OT_ToggleHiddenUtility,
         GACHA_OT_SetAllUtilitiesVisibility,
+        GACHA_OT_ToggleSettingsCategory,
+        GACHA_OT_SetAllSettingsCategoriesVisibility,
+        GACHA_OT_UpdateExtensions,
         GACHA_OT_ResetRigDefaults,
         GACHA_OT_OpenExtensionsFolder,
         GACHA_OT_ReloadExtensions,
@@ -841,6 +1002,8 @@ if bpy is not None:
     def register():
         for cls in CLASSES:
             bpy.utils.register_class(cls)
+        from setup_wizard.ui.settings_engine.bindings import refresh_settings_categories_cache
+        refresh_settings_categories_cache()
 
     def unregister():
         for cls in reversed(CLASSES):

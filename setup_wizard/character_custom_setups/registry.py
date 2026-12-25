@@ -120,12 +120,30 @@ def _ensure_profiles_loaded() -> None:
 
 def get_all_profiles() -> List[CharacterSetupProfile]:
     _ensure_profiles_loaded()
-    return list(_PROFILES.values())
+    merged: Dict[str, CharacterSetupProfile] = dict(_PROFILES)
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+
+        for prof in get_registry_hub().character_profiles.values():
+            pid = getattr(prof, "id", "")
+            if pid and pid not in merged:
+                merged[pid] = prof  # type: ignore[assignment]
+    except Exception:
+        pass
+    return list(merged.values())
 
 
 def get_profile_by_id(profile_id: str) -> Optional[CharacterSetupProfile]:
     _ensure_profiles_loaded()
-    return _PROFILES.get(profile_id)
+    hit = _PROFILES.get(profile_id)
+    if hit is not None:
+        return hit
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+
+        return get_registry_hub().character_profiles.get(profile_id)  # type: ignore[return-value]
+    except Exception:
+        return None
 
 
 def _normalize_game_type(game_type: Optional[str]) -> str:

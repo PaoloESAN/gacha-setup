@@ -213,6 +213,7 @@ class PGR_PT_CharacterSettings(Panel):
         from setup_wizard.ui.settings_engine.bindings import (
             draw_animate_mode_button,
             draw_hair_clothes_physics_section,
+            is_settings_category_visible,
         )
         draw_animate_mode_button(layout, context, arm)
 
@@ -226,32 +227,35 @@ class PGR_PT_CharacterSettings(Panel):
             tree = nodes[0].node_tree
             output = tree.nodes.get('Global Properties')
             palette = _palette(tree)
-            if palette and 'Value' in palette.inputs:
-                mode = max(0, min(6, int(palette.inputs['Value'].default_value)))
-                col = layout.column(align=True)
-                col.label(text='Lighting Mode:')
-                col.operator_menu_enum('pgr.character_lighting_preset', 'preset', text=PRESETS[mode])
-                if mode == 6:
-                    box = col.box()
-                    box.label(text='Custom Colors', icon='COLOR')
-                    _draw_sockets(box.column(align=True), palette,
-                                  ('Custom Ambient', 'Custom Light', 'Custom Shadow', 'Custom Rim Tint'))
-            draw_lights_plus(layout, context)
-            _draw_sockets(layout.column(align=True), output, ('Shadow Position',))
-            fresnel = layout.box()
-            fresnel.label(text='Fresnel', icon='SHADING_RENDERED')
-            fresnel.prop(tree, 'pgr_use_fresnel', text='Use Fresnel')
-            if tree.pgr_use_fresnel:
-                options = fresnel.column(align=True)
-                _draw_sockets(options, output, ('Fresnel Color',))
-                options.prop(tree, 'pgr_fresnel_power', text='Fresnel Power', slider=True)
-                options.prop(tree, 'pgr_fresnel_scaler', text='Fresnel Scaler', slider=True)
-            outlines = layout.box()
-            outlines.label(text='Outlines', icon='STROKE')
-            _draw_sockets(outlines.column(align=True), output,
-                          ('Outline Tint', 'Outline Saturation', 'Outline Intensity'))
-            if next(_outline_inputs(arm), None) is not None:
-                outlines.prop(arm, 'pgr_outline_thickness', text='Outline Thickness', slider=True)
+            if is_settings_category_visible('lighting'):
+                if palette and 'Value' in palette.inputs:
+                    mode = max(0, min(6, int(palette.inputs['Value'].default_value)))
+                    col = layout.column(align=True)
+                    col.label(text='Lighting Mode:')
+                    col.operator_menu_enum('pgr.character_lighting_preset', 'preset', text=PRESETS[mode])
+                    if mode == 6:
+                        box = col.box()
+                        box.label(text='Custom Colors', icon='COLOR')
+                        _draw_sockets(box.column(align=True), palette,
+                                      ('Custom Ambient', 'Custom Light', 'Custom Shadow', 'Custom Rim Tint'))
+                draw_lights_plus(layout, context)
+                _draw_sockets(layout.column(align=True), output, ('Shadow Position',))
+            if is_settings_category_visible('shader'):
+                fresnel = layout.box()
+                fresnel.label(text='Fresnel', icon='SHADING_RENDERED')
+                fresnel.prop(tree, 'pgr_use_fresnel', text='Use Fresnel')
+                if tree.pgr_use_fresnel:
+                    options = fresnel.column(align=True)
+                    _draw_sockets(options, output, ('Fresnel Color',))
+                    options.prop(tree, 'pgr_fresnel_power', text='Fresnel Power', slider=True)
+                    options.prop(tree, 'pgr_fresnel_scaler', text='Fresnel Scaler', slider=True)
+            if is_settings_category_visible('outlines'):
+                outlines = layout.box()
+                outlines.label(text='Outlines', icon='STROKE')
+                _draw_sockets(outlines.column(align=True), output,
+                              ('Outline Tint', 'Outline Saturation', 'Outline Intensity'))
+                if next(_outline_inputs(arm), None) is not None:
+                    outlines.prop(arm, 'pgr_outline_thickness', text='Outline Thickness', slider=True)
         else:
             layout.label(text='Set up PGR materials first', icon='INFO')
         # Reuse the same physics controls as WuWa and HI3.

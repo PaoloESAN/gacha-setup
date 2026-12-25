@@ -97,5 +97,10 @@ def register_builtin_definitions(hub: Optional[RegistryHub] = None) -> RegistryH
     for util_spec in builtin_utilities:
         sw_api.register_utility(util_spec, extension_id="builtin", hub=target)
 
+    from setup_wizard.rigging.face.specs import BUILTIN_FACE_RIG_SPECS
+
+    for face_spec in BUILTIN_FACE_RIG_SPECS:
+        sw_api.register_face_rig_engine(face_spec, extension_id="builtin", hub=target)
+
     register_all_builtin_games(hub=target)
     return target

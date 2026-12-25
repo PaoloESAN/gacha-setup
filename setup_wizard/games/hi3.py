@@ -32,6 +32,8 @@ def register(hub=None) -> None:
             blend_path=str(_SHADERS / "hi3/betterhi3rdshader.blend"),
             is_default=True,
             material_prefix="ImpactToon - ",
+            required_slots=("diffuse", "lightmap"),
+            optional_slots=("normal", "facemap", "emissive", "alpha"),
             builtin=True,
         ),
         extension_id="builtin",

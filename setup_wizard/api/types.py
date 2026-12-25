@@ -71,6 +71,11 @@ class ShaderDefinition:
     defaults: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
     supports_lights_plus: bool = True
     light_dir_attribute: str = "lightDir"
+    required_slots: Tuple[str, ...] = ()
+    optional_slots: Tuple[str, ...] = ()
+    slot_to_node: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    slot_to_socket: Mapping[str, Tuple[str, ...]] = field(default_factory=lambda: MappingProxyType({}))
+    role_templates: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     builtin: bool = False
     metadata: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
@@ -79,6 +84,12 @@ class ShaderDefinition:
         if self.max_blender_version is not None:
             object.__setattr__(self, "max_blender_version", tuple(self.max_blender_version))
         object.__setattr__(self, "defaults", _freeze_mapping(self.defaults))
+        object.__setattr__(self, "required_slots", tuple(self.required_slots))
+        object.__setattr__(self, "optional_slots", tuple(self.optional_slots))
+        object.__setattr__(self, "slot_to_node", _freeze_mapping(self.slot_to_node))
+        frozen_sock_map = {k: tuple(v) for k, v in (self.slot_to_socket or {}).items()}
+        object.__setattr__(self, "slot_to_socket", MappingProxyType(frozen_sock_map))
+        object.__setattr__(self, "role_templates", _freeze_mapping(self.role_templates))
         object.__setattr__(self, "metadata", _freeze_mapping(self.metadata))
 
 
@@ -295,6 +306,7 @@ class SettingsSectionSpec:
     id: str
     game_id: str
     title: str
+    category: str = "extras"
     icon: str = "PREFERENCES"
     order: int = 100
     controls: Tuple[Mapping[str, Any], ...] = ()
@@ -339,6 +351,20 @@ class UtilityActionSpec:
         object.__setattr__(self, "min_blender_version", tuple(self.min_blender_version))
 
 
+@dataclass(frozen=True)
+class ExtensionUpdateSource:
+    """Optional update source descriptor for a local extension pack or external addon."""
+
+    extension_id: str
+    name: str
+    current_version: str
+    update_url: str
+    update_channel: str = "auto"  # "auto" | "github_release" | "manifest_json"
+    homepage_url: str = ""
+    pack_dir: str = ""
+    is_local_pack: bool = True
+
+
 @dataclass
 class GeneralPreferences:
     """User-customizable General UI preferences stored outside the addon directory."""
@@ -347,6 +373,8 @@ class GeneralPreferences:
     hidden_games: Tuple[str, ...] = ()
     hidden_utilities: Tuple[str, ...] = ()
     utilities_order: Tuple[str, ...] = ()
+    hidden_settings_categories: Tuple[str, ...] = ()
+    check_extension_updates: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -354,6 +382,8 @@ class GeneralPreferences:
             "hidden_games": list(self.hidden_games),
             "hidden_utilities": list(self.hidden_utilities),
             "utilities_order": list(self.utilities_order),
+            "hidden_settings_categories": list(self.hidden_settings_categories),
+            "check_extension_updates": bool(self.check_extension_updates),
         }
 
     @classmethod
@@ -364,9 +394,13 @@ class GeneralPreferences:
         hidden_games = tuple(str(x) for x in data.get("hidden_games", ())) if isinstance(data.get("hidden_games"), (list, tuple)) else ()
         hidden_utils = tuple(str(x) for x in data.get("hidden_utilities", ())) if isinstance(data.get("hidden_utilities"), (list, tuple)) else ()
         util_order = tuple(str(x) for x in data.get("utilities_order", ())) if isinstance(data.get("utilities_order"), (list, tuple)) else ()
+        hidden_cats = tuple(str(x) for x in data.get("hidden_settings_categories", ())) if isinstance(data.get("hidden_settings_categories"), (list, tuple)) else ()
+        check_ext_upd = bool(data.get("check_extension_updates", False))
         return cls(
             default_game_id=default_game,
             hidden_games=hidden_games,
             hidden_utilities=hidden_utils,
             utilities_order=util_order,
+            hidden_settings_categories=hidden_cats,
+            check_extension_updates=check_ext_upd,
         )

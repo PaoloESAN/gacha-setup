@@ -69,6 +69,57 @@ def schedule_deferred_panel_pull(
     return True
 
 
+STANDARD_SETTINGS_CATEGORIES: Sequence[tuple] = (
+    ("animate_mode", "Animate Mode", "RESTRICT_RENDER_OFF"),
+    ("lighting", "Lighting", "LIGHT"),
+    ("face", "Face & Expressions", "USER"),
+    ("shader", "Body & Shader", "SHADING_RENDERED"),
+    ("outlines", "Outlines", "MOD_SOLIDIFY"),
+    ("physics", "Hair & Clothes Physics", "PHYSICS"),
+    ("extras", "Extras & Extensions", "PREFERENCES"),
+)
+
+_HIDDEN_SETTINGS_CATEGORIES: Optional[set] = None
+
+
+def refresh_settings_categories_cache(hidden: Optional[Sequence[str]] = None) -> set:
+    """Refresh the in-memory hidden-categories cache (never called with disk I/O inside draw)."""
+    global _HIDDEN_SETTINGS_CATEGORIES
+    if hidden is None:
+        try:
+            from setup_wizard.core.user_store import UserConfigStore
+
+            prefs = UserConfigStore().load_general_prefs()
+            _HIDDEN_SETTINGS_CATEGORIES = {str(c).strip().lower() for c in (prefs.hidden_settings_categories or ())}
+        except Exception:
+            _HIDDEN_SETTINGS_CATEGORIES = set()
+    else:
+        _HIDDEN_SETTINGS_CATEGORIES = {str(c).strip().lower() for c in hidden if c}
+    return set(_HIDDEN_SETTINGS_CATEGORIES)
+
+
+def is_settings_category_visible(category_id: str) -> bool:
+    """Return True if ``category_id`` is visible in Character Settings (pure in-memory lookup)."""
+    global _HIDDEN_SETTINGS_CATEGORIES
+    if _HIDDEN_SETTINGS_CATEGORIES is None:
+        refresh_settings_categories_cache()
+    norm = str(category_id or "extras").strip().lower()
+    return norm not in (_HIDDEN_SETTINGS_CATEGORIES or set())
+
+
+def list_all_settings_categories(hub: Optional[RegistryHub] = None) -> list:
+    """Return all standard categories plus any custom categories declared by registered sections."""
+    cats = list(STANDARD_SETTINGS_CATEGORIES)
+    seen = {cid for cid, _label, _icon in cats}
+    target_hub = hub or get_registry_hub()
+    for sec in target_hub.settings_sections.values():
+        cid = str(getattr(sec, "category", "extras") or "extras").strip().lower()
+        if cid and cid not in seen:
+            seen.add(cid)
+            cats.append((cid, cid.replace("_", " ").title(), "PREFERENCES"))
+    return cats
+
+
 def draw_animate_mode_button(
     layout: Any,
     context: Any,
@@ -78,6 +129,8 @@ def draw_animate_mode_button(
     is_active: Optional[bool] = None,
 ) -> bool:
     """Draw the unified Enable/Disable Animate Mode operator button."""
+    if not is_settings_category_visible("animate_mode"):
+        return False
     if is_active is None:
         try:
             from setup_wizard.operators.genshin_animate_mode import is_genshin_animate_mode
@@ -97,6 +150,8 @@ def draw_animate_mode_button(
 
 def draw_hair_clothes_physics_section(layout: Any, context: Any) -> bool:
     """Draw the unified Hair & Clothes Physics box."""
+    if not is_settings_category_visible("physics"):
+        return False
     box_physics = layout.box()
     box_physics.label(text="Hair & Clothes Physics", icon="PHYSICS")
     col_physics = box_physics.column(align=True)
@@ -209,6 +264,9 @@ def draw_registered_extension_sections(
     sections = target_hub.settings_sections_for_game(game_id)
     drawn = 0
     for sec in sections:
+        cat_id = str(getattr(sec, "category", "extras") or "extras").strip().lower()
+        if not is_settings_category_visible(cat_id):
+            continue
         box = layout.box()
         box.label(text=sec.title, icon=sec.icon or "PREFERENCES")
         if callable(sec.draw_callback):
@@ -218,7 +276,7 @@ def draw_registered_extension_sections(
                 box.label(text=f"Error: {exc}", icon="ERROR")
         drawn += 1
 
-    if include_profile_ui:
+    if include_profile_ui and is_settings_category_visible("extras"):
         try:
             from setup_wizard.character_custom_setups.registry import draw_character_profile_ui
             draw_character_profile_ui(layout, context, game_type=game_id)

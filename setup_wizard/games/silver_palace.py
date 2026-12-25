@@ -33,6 +33,8 @@ def register(hub=None) -> None:
             is_default=True,
             material_prefix="SP - ",
             light_dir_attribute="SP_LightDir",
+            required_slots=("diffuse",),
+            optional_slots=("normal", "mra", "sdf", "emissive", "alpha"),
             builtin=True,
         ),
         extension_id="builtin",

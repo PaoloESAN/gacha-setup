@@ -32,6 +32,8 @@ def register(hub=None) -> None:
             blend_path=str(_SHADERS / "hna/HSR_Shader_1.07.blend"),
             is_default=True,
             material_prefix="HSR - ",
+            required_slots=("diffuse", "lightmap"),
+            optional_slots=("normal", "shadow_ramp_warm", "shadow_ramp_cool", "stockings", "facemap", "face_expression"),
             builtin=True,
         ),
         extension_id="builtin",
