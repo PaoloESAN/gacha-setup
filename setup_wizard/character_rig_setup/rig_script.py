@@ -12,6 +12,7 @@ from mathutils import Color, Vector
 from setup_wizard.materials.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
 from setup_wizard.character_rig_setup.rig_ui_utils import (
     extract_clean_character_name,
+    resolve_rig_character_name,
     setup_standard_bone_collections,
     modify_and_run_rig_ui_script,
     safe_expykit_extract_metarig,
@@ -1221,6 +1222,8 @@ def rig_character(
         bpy.ops.object.mode_set(mode="POSE")
 
     # Generates rigify rig and renames it to 'rigify'
+    from setup_wizard.rigging.modifiers import fire_metarig_modifiers
+    fire_metarig_modifiers(bpy.context.active_object, bpy.context)
     bpy.ops.pose.rigify_generate()
 
     # FBX rigs need the same protection as PMX rigs with current Rigify.
@@ -1408,7 +1411,7 @@ def rig_character(
     except:
         pass
 
-    char_name = extract_clean_character_name(original_name)
+    char_name = resolve_rig_character_name(original_name, arm_obj=rigifyr)
     try:
         if "rigify" in bpy.data.objects and bpy.data.objects["rigify"].users_collection:
             bpy.data.objects["rigify"].users_collection[0].name = char_name

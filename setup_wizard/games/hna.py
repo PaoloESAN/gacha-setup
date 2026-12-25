@@ -12,6 +12,7 @@ def register(hub=None) -> None:
         GameDefinition(
             id="HONKAI_NEXUS_ANIMA",
             display_name="Honkai: Nexus Anima",
+            short_name="hna",
             category="Hoyoverse",
             wizard_operator="honkai_nexus_anima.setup_wizard_ui",
             model_formats=("fbx", "pmx"),

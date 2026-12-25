@@ -380,6 +380,97 @@ def test_game_definition_optional_change_logo_fallback():
 
 
 @pytest.mark.unit
+def test_ui_slots_registry_filtering_and_panel_order():
+    import ast
+    from pathlib import Path
+    from setup_wizard import api as sw_api
+    from setup_wizard.api.registries import RegistryHub
+
+    # Invalid placement must fail fast
+    with pytest.raises(ValueError):
+        sw_api.UISlotSpec(id="bad_slot", placement="nowhere")
+
+    hub = RegistryHub()
+    sc1 = sw_api.scoped("ext_a", hub=hub)
+    sc2 = sw_api.scoped("ext_b", hub=hub)
+
+    sc1.register_ui_slot(
+        sw_api.UISlotSpec(
+            id="slot_global_late",
+            display_name="Global Late",
+            placement="setup_settings",
+            order=50,
+            draw_callback=lambda l, c: None,
+        )
+    )
+    sc1.register_ui_slot(
+        sw_api.UISlotSpec(
+            id="slot_gi_early",
+            display_name="GI Early",
+            placement="setup_settings",
+            game_ids=("genshin_impact",),
+            order=10,
+            draw_callback=lambda l, c, g, op: None,
+        )
+    )
+    sc2.register_ui_slot(
+        sw_api.UISlotSpec(
+            id="slot_between",
+            display_name="Between",
+            placement="between_utilities_and_manual",
+            game_ids=("JOJO_ASBR",),
+            draw_callback=lambda l, c, g: None,
+        )
+    )
+    sc2.register_ui_slot(
+        sw_api.UISlotSpec(
+            id="slot_below",
+            display_name="Below",
+            placement="below_game_selector",
+            draw_callback=lambda l, c: None,
+        )
+    )
+
+    # Filtering & sorting
+    gi_setup = hub.ui_slots_for("setup_settings", "GENSHIN_IMPACT")
+    assert [s.id for s in gi_setup] == ["slot_gi_early", "slot_global_late"]
+
+    hsr_setup = hub.ui_slots_for("setup_settings", "HONKAI_STAR_RAIL")
+    assert [s.id for s in hsr_setup] == ["slot_global_late"]
+
+    assert [s.id for s in hub.ui_slots_for("between_utilities_and_manual", "JOJO_ASBR")] == ["slot_between"]
+    assert hub.ui_slots_for("between_utilities_and_manual", "GENSHIN_IMPACT") == []
+    assert [s.id for s in hub.ui_slots_for("below_game_selector", "ANY")] == ["slot_below"]
+
+    # Unregister cleans up atomically
+    removed = sc1.unregister_all()
+    assert removed.get("ui_slots") == 2
+    assert [s.id for s in hub.ui_slots_for("setup_settings", "GENSHIN_IMPACT")] == []
+
+    # Verify sidebar bl_order: Utilities (2) < Extensions (3) < Manual (4)
+    repo_root = Path(__file__).resolve().parents[2]
+    ui_path = repo_root / "setup_wizard" / "ui" / "unified_ui_setup_wizard_menu.py"
+    tree = ast.parse(ui_path.read_text(encoding="utf-8"), filename=str(ui_path))
+    orders = {}
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name in (
+            "CSW_PT_Extension_Tools_UI_Layout",
+            "CSW_PT_Old_Setup_UI_Layout",
+        ):
+            for stmt in node.body:
+                if (
+                    isinstance(stmt, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == "bl_order" for t in stmt.targets)
+                    and isinstance(stmt.value, ast.Constant)
+                ):
+                    orders[node.name] = stmt.value.value
+    assert orders == {
+        "CSW_PT_Extension_Tools_UI_Layout": 3,
+        "CSW_PT_Old_Setup_UI_Layout": 4,
+    }
+
+
+@pytest.mark.unit
 def test_lights_plus_extension_api_registry_and_cleanup():
     hub = RegistryHub()
     scope = sw_api.scoped("ext_lp", hub=hub)

@@ -47,6 +47,9 @@ assert hasattr(bpy.ops.gacha, "save_shader_default_lock")
 # 1b. General tab operators work end-to-end & Utilities panel obeys visibility + extensions
 _tab_prop = bpy.ops.gacha.open_global_settings.get_rna_type().properties["active_tab"]
 assert _tab_prop.default == "GENERAL" and _tab_prop.is_skip_save is True
+_gs_props = bpy.ops.gacha.open_global_settings.get_rna_type().properties
+assert "setup_start_directory" in _gs_props and _gs_props["setup_start_directory"].subtype == "DIR_PATH"
+assert "saved_blends_directory" in _gs_props and _gs_props["saved_blends_directory"].subtype == "DIR_PATH"
 
 assert bpy.ops.gacha.select_default_game(game_id="HONKAI_STAR_RAIL") == {{"FINISHED"}}
 assert UserConfigStore().load_general_prefs().default_game_id == "HONKAI_STAR_RAIL"

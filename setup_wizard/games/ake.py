@@ -12,6 +12,7 @@ def register(hub=None) -> None:
         GameDefinition(
             id="ARKNIGHTS_ENDFIELD",
             display_name="Arknights: Endfield",
+            short_name="ake",
             category="Others",
             wizard_operator="arknights_endfield.setup_wizard_ui",
             model_formats=("fbx",),

@@ -594,6 +594,8 @@ def rig_character(
         bpy.ops.object.mode_set(mode='POSE')
         from setup_wizard.character_rig_setup.finger_ik import enable_finger_ik_controls
         enable_finger_ik_controls(metarig_obj)
+        from setup_wizard.rigging.modifiers import fire_metarig_modifiers
+        fire_metarig_modifiers(metarig_obj, bpy.context)
         bpy.ops.pose.rigify_generate()
 
     # Find generated Rigify rig

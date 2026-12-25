@@ -12,6 +12,7 @@ def register(hub=None) -> None:
         GameDefinition(
             id="HONKAI_IMPACT_3RD",
             display_name="Honkai Impact 3rd",
+            short_name="hi3",
             category="Hoyoverse",
             wizard_operator="honkai_impact_3rd.setup_wizard_ui",
             model_formats=("fbx", "pmx"),

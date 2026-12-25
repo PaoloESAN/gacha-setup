@@ -270,6 +270,18 @@ if bpy is not None:
             description="Game selected automatically when opening Blender",
             items=_all_game_items,
         )
+        setup_start_directory: StringProperty(
+            name="Open Folder",
+            description="Default folder opened when starting Setup Character (uses <short_name>/ subfolder if present)",
+            subtype="DIR_PATH",
+            default="",
+        )
+        saved_blends_directory: StringProperty(
+            name="Saved .blend Folder",
+            description="Parent folder where finished setup .blend files are saved into <short_name>/<Character>.blend and added to Select Character",
+            subtype="DIR_PATH",
+            default="",
+        )
 
         # Shaders tab
         gi_default_shader: EnumProperty(
@@ -401,6 +413,11 @@ if bpy is not None:
                 self.default_game_id = prefs.default_game_id
             except Exception:
                 pass
+            try:
+                self.setup_start_directory = prefs.setup_start_directory or ""
+                self.saved_blends_directory = prefs.saved_blends_directory or ""
+            except Exception:
+                pass
 
             cfg = store.load_rig_config()
             for key, val in rig_config_to_dialog_fields(cfg).items():
@@ -439,6 +456,14 @@ if bpy is not None:
 
             # 1. Save General preferences (default_game_id/hidden updated live by menu & toggle ops)
             cur_prefs = store.load_general_prefs()
+            setup_dir = (self.setup_start_directory or "").strip()
+            saved_dir = (self.saved_blends_directory or "").strip()
+            if setup_dir:
+                setup_dir = bpy.path.abspath(setup_dir)
+            if saved_dir:
+                saved_dir = bpy.path.abspath(saved_dir)
+            cur_prefs.setup_start_directory = setup_dir
+            cur_prefs.saved_blends_directory = saved_dir
             store.save_general_prefs(cur_prefs)
 
             # 2. Save RigConfig defaults
@@ -532,6 +557,14 @@ if bpy is not None:
             def_row.label(text="Default Game:")
             icon_kw = resolve_game_icon_kwargs(gdef_def, default_icon="NONE")
             def_row.menu("CSW_MT_default_game_selector_menu", text=f"Game:  {cur_def_label}", **icon_kw)
+
+            box_dirs = layout.box()
+            box_dirs.label(text="Directories", icon="FILE_FOLDER")
+            col_dirs = box_dirs.column(align=True)
+            col_dirs.use_property_split = True
+            col_dirs.use_property_decorate = False
+            col_dirs.prop(self, "setup_start_directory", text="Open Folder")
+            col_dirs.prop(self, "saved_blends_directory", text="Saved .blend Folder")
 
             box_games = layout.box()
             games_header = box_games.row(align=True)

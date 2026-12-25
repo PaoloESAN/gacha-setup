@@ -315,6 +315,32 @@ try:
 finally:
     _lp_sc.unregister_all()
 
+# 9. Verify RigModifierSpec Pre / Metarig / Post hooks execute cleanly on a Blender armature
+from setup_wizard.rigging.modifiers import fire_metarig_modifiers, run_rig_modifiers
+_rm_sc = sw_api.scoped("ext_rm_synth")
+_rm_sc.register_rig_modifier(
+    sw_api.RigModifierSpec(
+        id="synth_rm",
+        display_name="Synth Rig Modifier",
+        game_ids=("GENSHIN_IMPACT",),
+        on_before_rig=lambda a, c: a.__setitem__("_rm_pre", True),
+        on_metarig=lambda a, c: a.__setitem__("_rm_metarig", True),
+        on_after_rig=lambda a, c: a.__setitem__("_rm_post", True),
+    )
+)
+try:
+    bpy.context.scene["_gacha_rigging_game_id"] = "GENSHIN_IMPACT"
+    assert run_rig_modifiers("before_rig", "GENSHIN_IMPACT", arm, bpy.context) == 1
+    assert fire_metarig_modifiers(arm, bpy.context) == 1
+    assert run_rig_modifiers("after_rig", "GENSHIN_IMPACT", arm, bpy.context) == 1
+    assert arm.get("_rm_pre") is True
+    assert arm.get("_rm_metarig") is True
+    assert arm.get("_rm_post") is True
+finally:
+    if "_gacha_rigging_game_id" in bpy.context.scene:
+        del bpy.context.scene["_gacha_rigging_game_id"]
+    _rm_sc.unregister_all()
+
 with open(RESULT_JSON_PATH, "w", encoding="utf-8") as fh:
     json.dump({"status": "PASS", "loaded_collections": [c.name for c in loaded_colls]}, fh)
 """

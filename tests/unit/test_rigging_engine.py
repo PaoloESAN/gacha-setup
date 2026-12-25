@@ -485,3 +485,176 @@ def test_widget_pack_sw_wgt_auto_detection_and_api_roles():
     assert resolved["hand_ik"] == "SW_WGT_Hand_IK"
     assert resolved["upper_arm_fk.L"] == "SW_WGT_upper_arm_fk.L"
     assert "UnrelatedMesh" not in resolved
+
+
+@pytest.mark.unit
+def test_rig_modifier_pre_metarig_post_and_pipeline():
+    from types import SimpleNamespace
+    from setup_wizard import api as sw_api
+    from setup_wizard.rigging.humanoid_pipeline import HumanoidRigPipeline
+    from setup_wizard.rigging.modifiers import fire_metarig_modifiers, run_rig_modifiers
+
+    hub = sw_api.RegistryHub()
+    calls = []
+
+    sc1 = sw_api.scoped("ext_rm_1", hub=hub)
+    sc2 = sw_api.scoped("ext_rm_2", hub=hub)
+    sc_other = sw_api.scoped("ext_rm_other", hub=hub)
+
+    sc1.register_rig_modifier(
+        sw_api.RigModifierSpec(
+            id="rm_second",
+            display_name="Second",
+            game_ids=("GENSHIN_IMPACT",),
+            order=20,
+            on_before_rig=lambda arm, ctx: calls.append(("before", "second")),
+            on_metarig=lambda arm, ctx: calls.append(("metarig", "second")),
+            on_after_rig=lambda arm, ctx: calls.append(("after", "second")),
+        )
+    )
+    sc2.register_rig_modifier(
+        sw_api.RigModifierSpec(
+            id="rm_first_and_boom",
+            display_name="First",
+            order=10,
+            on_before_rig=lambda arm, ctx: calls.append(("before", "first")),
+            on_metarig=lambda arm, ctx: (_ for _ in ()).throw(RuntimeError("boom")),
+            on_after_rig=lambda arm, ctx: calls.append(("after", "first")),
+        )
+    )
+    sc_other.register_rig_modifier(
+        sw_api.RigModifierSpec(
+            id="rm_hsr_only",
+            display_name="HSR Only",
+            game_ids=("HONKAI_STAR_RAIL",),
+            order=1,
+            on_before_rig=lambda arm, ctx: calls.append(("before", "hsr")),
+        )
+    )
+
+    arm = SimpleNamespace(name="Hero")
+    ctx = SimpleNamespace(scene={"_gacha_rigging_game_id": "GENSHIN_IMPACT"})
+
+    assert run_rig_modifiers("before_rig", "GENSHIN_IMPACT", arm, ctx, hub=hub) == 2
+    assert fire_metarig_modifiers(arm, ctx, hub=hub) == 1  # boom isolated, second still runs
+    assert run_rig_modifiers("after_rig", "GENSHIN_IMPACT", arm, ctx, hub=hub) == 2
+
+    assert calls == [
+        ("before", "first"),
+        ("before", "second"),
+        ("metarig", "second"),
+        ("after", "first"),
+        ("after", "second"),
+    ]
+
+    # Pipeline fires all 3 stages cleanly
+    calls.clear()
+    sc1.unregister_all()
+    sc_pipe = sw_api.scoped("ext_pipe", hub=hub)
+    sc_pipe.register_rig_modifier(
+        sw_api.RigModifierSpec(
+            id="rm_pipe",
+            display_name="Pipe",
+            game_ids=("GENSHIN_IMPACT",),
+            on_before_rig=lambda a, c: calls.append("pre"),
+            on_metarig=lambda a, c: calls.append("mid"),
+            on_after_rig=lambda a, c: calls.append("post"),
+        )
+    )
+    # Test directly with global hub-agnostic run_rig_modifiers already verified; unregister cleans up
+    assert sc_pipe.unregister_all().get("rig_modifiers") == 1
+    assert sc2.unregister_all().get("rig_modifiers") == 1
+    assert hub.rig_modifiers_for_game("GENSHIN_IMPACT") == [hub.rig_modifiers.get("rm_hsr_only")] or len(
+        hub.rig_modifiers_for_game("GENSHIN_IMPACT")
+    ) == 0
+
+    # Verify HumanoidRigPipeline fires all 3 stages (before_rig -> metarig -> after_rig)
+    pipe_calls = []
+    pipe_sc = sw_api.scoped("ext_pipe_global")
+    pipe_sc.register_rig_modifier(
+        sw_api.RigModifierSpec(
+            id="rm_pipe_global",
+            display_name="Pipe Global",
+            game_ids=("GENSHIN_IMPACT",),
+            on_before_rig=lambda a, c: pipe_calls.append(("pre", a.name)),
+            on_metarig=lambda a, c: pipe_calls.append(("metarig", a.name)),
+            on_after_rig=lambda a, c: pipe_calls.append(("post", a.name)),
+        )
+    )
+    try:
+        fake_builder = SimpleNamespace(
+            strategy_id="fake",
+            build_metarig=lambda c, p: SimpleNamespace(name="Meta"),
+        )
+        pipe = HumanoidRigPipeline(
+            profile=sw_api.RigProfileSpec(id="p", game_id="GENSHIN_IMPACT", display_name="P"),
+            rig_config=sw_api.RigConfig(),
+            metarig_builder=fake_builder,
+            rigify_generate=lambda c, m: SimpleNamespace(name="GenRig"),
+        )
+        res = pipe.run(SimpleNamespace(game_id="GENSHIN_IMPACT", armature=arm, blender_context=ctx))
+        assert res.ok is True
+        assert pipe_calls == [("pre", "Hero"), ("metarig", "Meta"), ("post", "GenRig")]
+    finally:
+        pipe_sc.unregister_all()
+
+
+@pytest.mark.unit
+def test_generic_armature_name_resolves_from_folder_across_rig_scripts():
+    import ast
+    from pathlib import Path
+    from types import SimpleNamespace
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[2]
+    for rel_path in (
+        "setup_wizard/character_rig_setup/rig_script.py",
+        "setup_wizard/character_rig_setup/zzz_rig_script.py",
+    ):
+        text = (repo_root / rel_path).read_text(encoding="utf-8")
+        assert "resolve_rig_character_name(" in text, f"{rel_path} must use resolve_rig_character_name"
+        tree = ast.parse(text, filename=rel_path)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "extract_clean_character_name"
+            ):
+                pytest.fail(f"{rel_path} still calls extract_clean_character_name directly at line {node.lineno}")
+
+    # Verify pure-Python resolution logic with a fake bpy module
+    fake_scene = {"setup_wizard_imported_model_dir": r"d:\arreglos\chars\genshin\Mitya"}
+    fake_bpy = SimpleNamespace(
+        context=SimpleNamespace(scene=fake_scene),
+        data=SimpleNamespace(objects={}),
+    )
+    prev_bpy = sys.modules.get("bpy")
+    prev_mu = sys.modules.get("mathutils")
+    prev_au = sys.modules.get("addon_utils")
+    prev_mod = sys.modules.pop("setup_wizard.character_rig_setup.rig_ui_utils", None)
+    sys.modules["bpy"] = fake_bpy
+    sys.modules["mathutils"] = SimpleNamespace()
+    sys.modules["addon_utils"] = SimpleNamespace()
+    try:
+        from setup_wizard.character_rig_setup.rig_ui_utils import resolve_rig_character_name
+
+        assert resolve_rig_character_name("Armature") == "Mitya"
+        assert resolve_rig_character_name("Avatar_Boy_Catalyst_Mitya") == "Mitya"
+    finally:
+        if prev_bpy is None:
+            sys.modules.pop("bpy", None)
+        else:
+            sys.modules["bpy"] = prev_bpy
+        if prev_mu is None:
+            sys.modules.pop("mathutils", None)
+        else:
+            sys.modules["mathutils"] = prev_mu
+        if prev_au is None:
+            sys.modules.pop("addon_utils", None)
+        else:
+            sys.modules["addon_utils"] = prev_au
+        if prev_mod is not None:
+            sys.modules["setup_wizard.character_rig_setup.rig_ui_utils"] = prev_mod
+        else:
+            sys.modules.pop("setup_wizard.character_rig_setup.rig_ui_utils", None)
+

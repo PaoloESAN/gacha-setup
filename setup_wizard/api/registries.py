@@ -16,6 +16,7 @@ from setup_wizard.api.types import (
     ShaderDefaultOverride,
     ShaderDefinition,
     TextureResolverSpec,
+    UISlotSpec,
     UtilityActionSpec,
     WidgetPackSpec,
 )
@@ -141,11 +142,13 @@ class RegistryHub:
         self.material_rules: ExtensionRegistry[MaterialRule] = ExtensionRegistry("material_rules", protect_builtin=True)
         self.texture_resolvers: ExtensionRegistry[TextureResolverSpec] = ExtensionRegistry("texture_resolvers", protect_builtin=True)
         self.rig_profiles: ExtensionRegistry[RigProfileSpec] = ExtensionRegistry("rig_profiles", protect_builtin=True)
+        self.rig_modifiers: ExtensionRegistry[object] = ExtensionRegistry("rig_modifiers", protect_builtin=True)
         self.widget_packs: ExtensionRegistry[WidgetPackSpec] = ExtensionRegistry("widget_packs", protect_builtin=True)
         self.character_profiles: ExtensionRegistry[object] = ExtensionRegistry("character_profiles", protect_builtin=True)
         self.settings_schemas: ExtensionRegistry[GameSettingsSchema] = ExtensionRegistry("settings_schemas", protect_builtin=True)
         self.settings_sections: ExtensionRegistry[SettingsSectionSpec] = ExtensionRegistry("settings_sections", protect_builtin=True)
         self.utilities: ExtensionRegistry[UtilityActionSpec] = ExtensionRegistry("utilities", protect_builtin=True)
+        self.ui_slots: ExtensionRegistry[UISlotSpec] = ExtensionRegistry("ui_slots", protect_builtin=True)
         self.face_rig_engines: ExtensionRegistry[object] = ExtensionRegistry("face_rig_engines", protect_builtin=True)
         self.lights_plus: ExtensionRegistry[object] = ExtensionRegistry("lights_plus", protect_builtin=True)
         self.extension_updaters: ExtensionRegistry[ExtensionUpdateSource] = ExtensionRegistry(
@@ -162,11 +165,13 @@ class RegistryHub:
             "material_rules": self.material_rules,
             "texture_resolvers": self.texture_resolvers,
             "rig_profiles": self.rig_profiles,
+            "rig_modifiers": self.rig_modifiers,
             "widget_packs": self.widget_packs,
             "character_profiles": self.character_profiles,
             "settings_schemas": self.settings_schemas,
             "settings_sections": self.settings_sections,
             "utilities": self.utilities,
+            "ui_slots": self.ui_slots,
             "face_rig_engines": self.face_rig_engines,
             "lights_plus": self.lights_plus,
             "extension_updaters": self.extension_updaters,
@@ -217,6 +222,14 @@ class RegistryHub:
         sections = [s for s in self.settings_sections.values() if s.game_id.strip().upper() == norm]
         return sorted(sections, key=lambda s: (s.order, s.id))
 
+    def rig_modifiers_for_game(self, game_id: str = "") -> List[object]:
+        norm = str(game_id or "").strip().upper()
+        items = [
+            spec for spec in self.rig_modifiers.values()
+            if not getattr(spec, "game_ids", ()) or (norm and norm in spec.game_ids)
+        ]
+        return sorted(items, key=lambda s: (getattr(s, "order", 100), getattr(s, "id", "")))
+
     def lights_plus_for_game(self, game_id: str = "") -> List[object]:
         norm = str(game_id or "").strip().upper()
         items = [
@@ -224,6 +237,16 @@ class RegistryHub:
             if not getattr(spec, "game_ids", ()) or (norm and norm in spec.game_ids)
         ]
         return sorted(items, key=lambda s: (getattr(s, "order", 100), getattr(s, "id", "")))
+
+    def ui_slots_for(self, placement: str, game_id: str = "") -> List[UISlotSpec]:
+        norm_placement = str(placement or "").strip().lower()
+        norm_game = str(game_id or "").strip().upper()
+        items = [
+            spec for spec in self.ui_slots.values()
+            if spec.placement == norm_placement
+            and (not spec.game_ids or (norm_game and norm_game in spec.game_ids))
+        ]
+        return sorted(items, key=lambda s: (s.order, s.id))
 
     def ordered_utilities(
         self,

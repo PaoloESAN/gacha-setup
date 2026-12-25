@@ -87,14 +87,25 @@ class HumanoidRigPipeline:
         self.apply_config = apply_config
 
     def run(self, ctx: Any) -> RigPipelineResult:
+        from setup_wizard.rigging.modifiers import run_rig_modifiers
+
         stages: List[str] = []
+        game_id = str(getattr(ctx, "game_id", "") or getattr(self.profile, "game_id", "") or "")
+        in_armature = getattr(ctx, "armature", None)
+        blender_ctx = getattr(ctx, "blender_context", ctx)
 
         if self.pre_sanitize:
             self.pre_sanitize(ctx)
         stages.append("pre_sanitize")
 
+        if in_armature is not None:
+            run_rig_modifiers("before_rig", game_id, in_armature, blender_ctx)
+
         metarig = self.metarig_builder.build_metarig(ctx, self.profile)
         stages.append(f"build_metarig:{self.metarig_builder.strategy_id}")
+
+        if metarig is not None:
+            run_rig_modifiers("metarig", game_id, metarig, blender_ctx)
 
         rig = self.rigify_generate(ctx, metarig) if self.rigify_generate else metarig
         stages.append("rigify_generate")
@@ -119,5 +130,8 @@ class HumanoidRigPipeline:
         if self.apply_config:
             cfg_counts = self.apply_config(rig, self.rig_config) or {}
         stages.append("collections_and_rig_config")
+
+        if rig is not None:
+            run_rig_modifiers("after_rig", game_id, rig, blender_ctx)
 
         return RigPipelineResult(ok=True, stages_run=stages, rig=rig, config_counts=cfg_counts)

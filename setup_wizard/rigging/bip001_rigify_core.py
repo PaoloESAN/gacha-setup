@@ -944,6 +944,8 @@ def run_bip001_rigify_core(
         metarig_obj.data.rigify_target_rig = None
     from setup_wizard.character_rig_setup.finger_ik import enable_finger_ik_controls
     enable_finger_ik_controls(metarig_obj)
+    from setup_wizard.rigging.modifiers import fire_metarig_modifiers
+    fire_metarig_modifiers(metarig_obj, bpy.context)
     bpy.ops.pose.rigify_generate()
 
     imported_physics_bones = set()

@@ -801,6 +801,11 @@ class ExtensionScope:
 
         return sw_api.register_rig_profile(profile, extension_id=self.extension_id, hub=self._target())
 
+    def register_rig_modifier(self, modifier: object) -> object:
+        from setup_wizard import api as sw_api
+
+        return sw_api.register_rig_modifier(modifier, extension_id=self.extension_id, hub=self._target())
+
     def register_widget_pack(self, pack: WidgetPackSpec) -> WidgetPackSpec:
         from setup_wizard import api as sw_api
 
@@ -845,6 +850,11 @@ class ExtensionScope:
         from setup_wizard import api as sw_api
 
         return sw_api.register_lights_plus_extension(spec, extension_id=self.extension_id, hub=self._target())
+
+    def register_ui_slot(self, spec: object) -> object:
+        from setup_wizard import api as sw_api
+
+        return sw_api.register_ui_slot(spec, extension_id=self.extension_id, hub=self._target())
 
     def unregister_all(self) -> Dict[str, int]:
         from setup_wizard import api as sw_api

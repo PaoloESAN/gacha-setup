@@ -12,6 +12,7 @@ def register(hub=None) -> None:
         GameDefinition(
             id="ZENLESS_ZONE_ZERO",
             display_name="Zenless Zone Zero",
+            short_name="zzz",
             category="Hoyoverse",
             wizard_operator="zenless_zone_zero.setup_wizard_ui",
             model_formats=("fbx", "pmx"),

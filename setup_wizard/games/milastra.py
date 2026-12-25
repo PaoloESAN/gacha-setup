@@ -9,6 +9,7 @@ def register(hub=None) -> None:
         GameDefinition(
             id="MILASTRA_WONDERLAND",
             display_name="Milastra Wonderland",
+            short_name="milastra",
             category="Hoyoverse",
             wizard_operator="milastra_wonderland.setup_wizard_ui",
             model_formats=("modular_fbx",),

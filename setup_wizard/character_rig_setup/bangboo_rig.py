@@ -766,6 +766,8 @@ def build_metarig(name, P):
 def generate(meta):
     activate(meta)
     meta.data.rigify_target_rig = None
+    from setup_wizard.rigging.modifiers import fire_metarig_modifiers
+    fire_metarig_modifiers(meta, bpy.context)
     bpy.ops.pose.rigify_generate()
     rig = meta.data.rigify_target_rig
     if rig is None:

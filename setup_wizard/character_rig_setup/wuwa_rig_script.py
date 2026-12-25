@@ -18,6 +18,7 @@ from setup_wizard.character_rig_setup.rig_ui_utils import (
     bone_to_layer_or_collection,
     modify_and_run_rig_ui_script,
     extract_clean_character_name,
+    resolve_rig_character_name,
     ensure_root_trio,
     strip_rigify_torso_follow_ui,
 )
@@ -478,7 +479,7 @@ def _apply_zzz_parity_wuwa(rig_obj, context, orig_arm_name):
     from mathutils import Vector as _Vec
     ctx = context or bpy.context
     try:
-        char_name = extract_clean_character_name(orig_arm_name or rig_obj.name)
+        char_name = _resolve_wuwa_char_name(orig_arm_name or rig_obj.name, arm_obj=rig_obj)
     except Exception:
         char_name = "Character"
 
@@ -872,6 +873,17 @@ def extract_clean_character_name(name: str, title_case: bool = True) -> str:
     # General cleanup
     clean = name.split(".")[0].replace("Skeleton", "").replace("Rig", "").strip("_ ")
     return clean.title() if title_case and clean else (clean or name)
+
+
+_WUWA_GENERIC_CHAR_NAMES = {"armature", "character", "char", "root", "rig", "skeleton", "skel"}
+
+
+def _resolve_wuwa_char_name(raw_name, arm_obj=None) -> str:
+    """Resolve WuWa character name, falling back to folder/file stem for generic armatures."""
+    extracted = extract_clean_character_name(raw_name or "")
+    if extracted and extracted.strip().lower() not in _WUWA_GENERIC_CHAR_NAMES:
+        return extracted
+    return resolve_rig_character_name(raw_name, arm_obj=arm_obj)
 
 
 def get_model_prefix(name: str):
@@ -1424,7 +1436,7 @@ def rig_wuthering_waves_character(context=None):
     # 3. Setup Target Names & Mesh
     selected_object = context.active_object
     OrigArmature = selected_object.name
-    char_base_name = extract_clean_character_name(OrigArmature)
+    char_base_name = _resolve_wuwa_char_name(OrigArmature, arm_obj=selected_object)
     RigArmature = "RIG-" + char_base_name
     CharacterMesh = None
 
@@ -1699,6 +1711,8 @@ def rig_wuthering_waves_character(context=None):
         from setup_wizard.rigging.finger_rig import align_metarig_fingers_uniform
         align_metarig_fingers_uniform(armature, enable_finger_ik=True)
 
+        from setup_wizard.rigging.modifiers import fire_metarig_modifiers
+        fire_metarig_modifiers(armature, context)
         orig_obj_names = set(bpy.data.objects.keys())
         generation_success = False
         try:
@@ -2526,7 +2540,7 @@ def rig_wuthering_waves_character(context=None):
         setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(RigArmatureObj)
 
         # First organize Rigify collections and UI
-        clean_name = extract_clean_character_name(OrigArmature)
+        clean_name = _resolve_wuwa_char_name(OrigArmature, arm_obj=RigArmatureObj)
         organize_rigify_bone_collections(RigArmatureObj, orig_arm_name=OrigArmature, char_name=clean_name)
 
         # Then build Face Rig controls, drivers and widgets

@@ -12,6 +12,7 @@ def register(hub=None) -> None:
         GameDefinition(
             id="NEVERNESS_TO_EVERNESS",
             display_name="Neverness to Everness",
+            short_name="nte",
             category="Others",
             wizard_operator="neverness_to_everness.setup_wizard_ui",
             model_formats=("uemodel",),

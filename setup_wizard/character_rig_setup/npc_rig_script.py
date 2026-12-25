@@ -775,6 +775,8 @@ def rig_character(
 
     bpy.ops.armature.separate()
     # Generates rigify rig and renames it to 'rigify'
+    from setup_wizard.rigging.modifiers import fire_metarig_modifiers
+    fire_metarig_modifiers(bpy.context.active_object, bpy.context)
     bpy.ops.pose.rigify_generate()
     bpy.data.objects[obj.name].name = "rigify"
 

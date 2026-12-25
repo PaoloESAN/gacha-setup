@@ -490,6 +490,8 @@ def rig_character(
         context.view_layer.objects.active = metarig_obj
         bpy.ops.object.mode_set(mode="POSE")
 
+    from setup_wizard.rigging.modifiers import fire_metarig_modifiers
+    fire_metarig_modifiers(metarig_obj, context)
     bpy.ops.pose.rigify_generate()
 
     bpy.data.objects[obj.name].name = "rigify"

@@ -327,6 +327,13 @@ class CSW_PT_Unified_Character_Setup_Wizard_UI_Layout(Panel):
         icon_kw = resolve_game_icon_kwargs(gdef, default_icon="NONE")
         selector_row.menu("CSW_MT_game_selector_menu", text=f"Game:  {curr_label}", **icon_kw)
 
+        draw_extension_ui_slots(
+            main_box,
+            context,
+            "below_game_selector",
+            game_id=selected_game,
+        )
+
         game_op_map = {
             GameType.GENSHIN_IMPACT.name: ('genshin.setup_wizard_ui', GameType.GENSHIN_IMPACT.name, 'EXEC_DEFAULT'),
             GameType.HONKAI_STAR_RAIL.name: ('honkai_star_rail.setup_wizard_ui', GameType.HONKAI_STAR_RAIL.name, 'EXEC_DEFAULT'),
@@ -431,6 +438,46 @@ def draw_file_browser_setup_settings(layout, context, game_type=None, operator=N
             info_col.label(text="You can adjust these values later", icon="INFO")
             info_col.label(text="in the Items section under")
             info_col.label(text="Character Settings.")
+
+    draw_extension_ui_slots(
+        settings_col,
+        context,
+        "setup_settings",
+        game_id=selected_game,
+        operator=operator,
+    )
+
+
+def draw_extension_ui_slots(layout, context, placement, game_id="", operator=None):
+    """Draw registered extension ``UISlotSpec`` callbacks for ``placement`` and ``game_id``."""
+    import inspect
+    from setup_wizard.api.registries import get_registry_hub
+
+    slots = get_registry_hub().ui_slots_for(placement, game_id)
+    for spec in slots:
+        cb = spec.draw_callback
+        if not callable(cb):
+            continue
+        try:
+            target = layout.box() if spec.use_box else layout
+            if spec.use_box and spec.display_name:
+                target.label(text=spec.display_name, icon=spec.icon or "NONE")
+            sig = inspect.signature(cb)
+            params = list(sig.parameters.values())
+            accepts_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params)
+            pos_count = sum(
+                1
+                for p in params
+                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            )
+            if accepts_varargs or pos_count >= 4:
+                cb(target, context, game_id, operator)
+            elif pos_count == 3:
+                cb(target, context, game_id)
+            else:
+                cb(target, context)
+        except Exception as exc:
+            print(f"[GACHA SETUP] UI slot '{spec.id}' ({placement}) draw error: {exc}")
 
 
 _RIG_STEP = "__RIG_CHARACTER__"
@@ -675,13 +722,37 @@ def _draw_manual_step(layout, step, game_id: str):
                 setattr(op_item, key, value)
 
 
+class CSW_PT_Extension_Tools_UI_Layout(Panel):
+    bl_label = "Extensions"
+    bl_idname = 'CSW_PT_Extension_Tools_UI_Layout'
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Gacha Setup"
+    bl_order = 3
+
+    @classmethod
+    def poll(cls, context):
+        from setup_wizard.api.registries import get_registry_hub
+        selected_game = getattr(context.scene, 'game_type_dropdown', GameType.GENSHIN_IMPACT.name)
+        return bool(get_registry_hub().ui_slots_for("between_utilities_and_manual", selected_game))
+
+    def draw(self, context):
+        selected_game = getattr(context.scene, 'game_type_dropdown', GameType.GENSHIN_IMPACT.name)
+        draw_extension_ui_slots(
+            self.layout,
+            context,
+            "between_utilities_and_manual",
+            game_id=selected_game,
+        )
+
+
 class CSW_PT_Old_Setup_UI_Layout(Panel):
     bl_label = "Manual"
     bl_idname = 'CSW_PT_Old_Setup_UI_Layout'
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Gacha Setup"
-    bl_order = 3
+    bl_order = 4
     bl_options = {'DEFAULT_CLOSED'}
 
     def draw(self, context):

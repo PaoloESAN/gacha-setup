@@ -12,6 +12,7 @@ def register(hub=None) -> None:
         GameDefinition(
             id="WUTHERING_WAVES",
             display_name="Wuthering Waves",
+            short_name="wuwa",
             category="Others",
             wizard_operator="wuthering_waves.setup_wizard_ui",
             model_formats=("uemodel", "fbx"),

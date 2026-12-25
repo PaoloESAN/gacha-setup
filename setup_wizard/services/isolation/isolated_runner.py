@@ -370,6 +370,23 @@ def save_and_quit():
                 loose_objects=loose_objects,
             )
 
+        # Stamp game tag inside the saved .blend so Select Character / character_library
+        # can detect the character even when loading the file directly from disk.
+        try:
+            game_tag = str(JOB.get("game_type", "") or "").strip()
+            if game_tag:
+                from setup_wizard.ui.character_settings_utils import stamp_rig_game
+                arms = [obj for obj in scene.objects if obj.type == "ARMATURE"]
+                if arms:
+                    for arm in arms:
+                        stamp_rig_game(arm, game_tag)
+                elif rigging_disabled:
+                    for obj in scene.objects:
+                        if obj.type == "MESH" and not obj.find_armature() and not obj.parent:
+                            obj["gacha_game"] = game_tag
+        except Exception as e_stamp:
+            print(f"[GACHA SETUP WORKER] Game tag stamp notice: {e_stamp}")
+
         bpy.ops.wm.save_as_mainfile(filepath=str(RESULT_PATH), relative_remap=False)
 
         write_status(

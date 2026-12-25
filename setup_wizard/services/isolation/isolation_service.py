@@ -180,6 +180,18 @@ def cancel_job():
     return True
 
 
+def _get_current_addon_version():
+    """Return the current setup_wizard version string (e.g. '4.0.0')."""
+    try:
+        import setup_wizard
+        ver = tuple(getattr(setup_wizard, "bl_info", {}).get("version", ()))
+        if ver:
+            return ".".join(str(x) for x in ver)
+    except Exception:
+        pass
+    return ""
+
+
 def launch_job(
     context,
     operator,
@@ -203,6 +215,50 @@ def launch_job(
         archive_file = selected_model_file
     elif character_dir and is_archive_file(character_dir):
         archive_file = character_dir
+
+    # Compute the raw source path BEFORE archive extraction for cache lookup.
+    raw_source_path = archive_file or selected_model_file or character_dir or ""
+    if raw_source_path:
+        raw_source_path = os.path.abspath(bpy.path.abspath(raw_source_path))
+
+    settings_snapshot = snapshot_settings(context.scene, game_type=game_type)
+    effective_game = game_type or settings_snapshot.get("game_type", "")
+    current_version = _get_current_addon_version()
+
+    try:
+        from setup_wizard.core.paths import (
+            build_setup_cache_signature,
+            find_cached_library_entry,
+        )
+        from setup_wizard.services import character_library
+
+        cache_signature = build_setup_cache_signature(effective_game, settings_snapshot)
+        if raw_source_path and current_version:
+            cached_entry = find_cached_library_entry(
+                character_library.read_catalog(),
+                source_path=raw_source_path,
+                game_type=effective_game,
+                addon_version=current_version,
+                setup_signature=cache_signature,
+                blender_version=tuple(bpy.app.version),
+            )
+            if cached_entry is not None:
+                try:
+                    character_library.append_character(cached_entry, context, link=False)
+                    label = cached_entry.get("label") or cached_entry.get("name", "Character")
+                    if hasattr(bpy.types.Scene, "gacha_setup_status"):
+                        context.scene.gacha_setup_status = f"Loaded cached character: {label}"
+                    if operator:
+                        operator.report(
+                            {"INFO"},
+                            f"Loaded cached character '{label}' (v{current_version}) from library.",
+                        )
+                    return {"FINISHED"}
+                except Exception as cache_exc:
+                    print(f"[GACHA SETUP] Cache load notice (re-running setup): {cache_exc}")
+    except Exception as lookup_exc:
+        cache_signature = None
+        print(f"[GACHA SETUP] Cache lookup notice: {lookup_exc}")
 
     job_dir = Path(tempfile.mkdtemp(prefix="GachaSetup_"))
 
@@ -258,7 +314,7 @@ def launch_job(
     result_path = job_dir / "character_result.blend"
     log_path = job_dir / "isolated_blender.log"
 
-    job = snapshot_settings(context.scene, game_type=game_type)
+    job = dict(settings_snapshot)
     from setup_wizard.services.isolation.job_payload import (
         collect_extension_context,
         resolve_wizard_operator,
@@ -337,9 +393,12 @@ def launch_job(
         "log_path": str(log_path),
         "log_handle": log_handle,
         "originating_scene_name": context.scene.name,
-        "game_type": game_type or job.get("game_type", ""),
+        "game_type": effective_game,
         "is_archive": bool(archive_file) or bool(job.get("is_archive", False)),
         "character_directory": character_dir,
+        "source_path": raw_source_path,
+        "addon_version": current_version,
+        "setup_signature": cache_signature,
     }
 
     scene = context.scene
@@ -433,6 +492,38 @@ def _poll_job():
             if rig_stats.get('rig_ui_errors'):
                 print(f"[GACHA SETUP] Rig UI notices: {rig_stats.get('rig_ui_errors')}")
             scene.gacha_setup_status = "Setup completed successfully."
+
+            # Optionally save a copy of the finished .blend under <saved_blends_directory>/<short_name>/
+            # and register it in the Select Character library automatically.
+            try:
+                from setup_wizard.core.paths import (
+                    build_saved_blend_destination,
+                    normalize_source_path,
+                )
+                from setup_wizard.core.user_store import UserConfigStore
+                from setup_wizard.services import character_library
+
+                prefs = UserConfigStore().load_general_prefs()
+                saved_parent = (prefs.saved_blends_directory or "").strip()
+                if saved_parent:
+                    char_label = (
+                        (manifest_collections[0] if manifest_collections else "")
+                        or Path(_ACTIVE_JOB.get("character_directory", "")).name
+                        or "Character"
+                    )
+                    dest = build_saved_blend_destination(saved_parent, effective_game_type, char_label)
+                    if dest is not None:
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(result_path, dest)
+                        metadata = {
+                            "source_path": normalize_source_path(_ACTIVE_JOB.get("source_path", "")),
+                            "addon_version": _ACTIVE_JOB.get("addon_version") or _get_current_addon_version(),
+                            "setup_signature": _ACTIVE_JOB.get("setup_signature"),
+                        }
+                        character_library.add_blend(str(dest), effective_game_type, metadata=metadata)
+                        print(f"[GACHA SETUP] Saved character .blend to '{dest}' and added to Select Character library.")
+            except Exception as save_err:
+                print(f"[GACHA SETUP] Saved .blend library notice: {save_err}")
 
             # Pack textures if imported from an archive (.zip/.7z) OR if any image still
             # references a file inside job_dir before we delete job_dir.

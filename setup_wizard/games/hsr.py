@@ -12,6 +12,7 @@ def register(hub=None) -> None:
         GameDefinition(
             id="HONKAI_STAR_RAIL",
             display_name="Honkai: Star Rail",
+            short_name="hsr",
             category="Hoyoverse",
             wizard_operator="honkai_star_rail.setup_wizard_ui",
             model_formats=("fbx", "pmx"),

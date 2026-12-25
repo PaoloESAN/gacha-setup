@@ -1019,17 +1019,29 @@ def _package_nte_import_into_collection(context, uemodel_path, folder, existing_
 
 def _invoke_fileselect_clear_filename(operator, context):
     """Open the File Browser with an empty filename field (never pre-filling a saved .blend name)."""
-    raw = (getattr(operator, "filepath", "") or "").strip()
-    if raw and os.path.isdir(raw):
-        base_dir = raw
-    elif raw:
-        base_dir = os.path.dirname(raw)
-    else:
-        base_dir = (getattr(operator, "file_directory", "") or "").strip()
-        if not base_dir and bpy.data.filepath:
-            base_dir = os.path.dirname(bpy.data.filepath)
-        if not base_dir:
-            base_dir = os.path.expanduser("~")
+    base_dir = ""
+    try:
+        from setup_wizard.core.paths import resolve_setup_start_directory
+        from setup_wizard.core.user_store import UserConfigStore
+
+        game_id = getattr(operator, "game_type", "") or getattr(context.scene, "game_type_dropdown", "")
+        configured = UserConfigStore().load_general_prefs().setup_start_directory
+        base_dir = resolve_setup_start_directory(game_id, configured)
+    except Exception:
+        base_dir = ""
+
+    if not base_dir:
+        raw = (getattr(operator, "filepath", "") or "").strip()
+        if raw and os.path.isdir(raw):
+            base_dir = raw
+        elif raw:
+            base_dir = os.path.dirname(raw)
+        else:
+            base_dir = (getattr(operator, "file_directory", "") or "").strip()
+            if not base_dir and bpy.data.filepath:
+                base_dir = os.path.dirname(bpy.data.filepath)
+            if not base_dir:
+                base_dir = os.path.expanduser("~")
     if base_dir and not base_dir.endswith(("/", "\\")):
         base_dir += os.sep
     operator.filepath = base_dir

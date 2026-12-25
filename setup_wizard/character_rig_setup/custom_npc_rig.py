@@ -392,6 +392,8 @@ def rig_custom_npc(
     bpy.context.view_layer.objects.active = meta_obj
     bpy.ops.object.select_all(action='DESELECT')
     meta_obj.select_set(True)
+    from setup_wizard.rigging.modifiers import fire_metarig_modifiers
+    fire_metarig_modifiers(meta_obj, bpy.context)
     bpy.ops.pose.rigify_generate()
 
     # Reconstruct original Bone_* bones on the generated rig and attach mapped ones to Rigify DEF-* bones.

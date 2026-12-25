@@ -37,6 +37,7 @@ class GameDefinition:
 
     id: str
     display_name: str
+    short_name: str = ""
     category: str = "Extensions"
     wizard_operator: str = ""
     model_formats: Tuple[str, ...] = ("fbx",)
@@ -378,6 +379,8 @@ class GeneralPreferences:
     utilities_order: Tuple[str, ...] = ()
     hidden_settings_categories: Tuple[str, ...] = ()
     check_extension_updates: bool = False
+    setup_start_directory: str = ""
+    saved_blends_directory: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -387,6 +390,8 @@ class GeneralPreferences:
             "utilities_order": list(self.utilities_order),
             "hidden_settings_categories": list(self.hidden_settings_categories),
             "check_extension_updates": bool(self.check_extension_updates),
+            "setup_start_directory": str(self.setup_start_directory or ""),
+            "saved_blends_directory": str(self.saved_blends_directory or ""),
         }
 
     @classmethod
@@ -399,6 +404,8 @@ class GeneralPreferences:
         util_order = tuple(str(x) for x in data.get("utilities_order", ())) if isinstance(data.get("utilities_order"), (list, tuple)) else ()
         hidden_cats = tuple(str(x) for x in data.get("hidden_settings_categories", ())) if isinstance(data.get("hidden_settings_categories"), (list, tuple)) else ()
         check_ext_upd = bool(data.get("check_extension_updates", False))
+        setup_dir = str(data.get("setup_start_directory", "") or "")
+        saved_dir = str(data.get("saved_blends_directory", "") or "")
         return cls(
             default_game_id=default_game,
             hidden_games=hidden_games,
@@ -406,6 +413,8 @@ class GeneralPreferences:
             utilities_order=util_order,
             hidden_settings_categories=hidden_cats,
             check_extension_updates=check_ext_upd,
+            setup_start_directory=setup_dir,
+            saved_blends_directory=saved_dir,
         )
 
 
@@ -429,3 +438,56 @@ class LightsPlusExtensionSpec:
     def __post_init__(self) -> None:
         object.__setattr__(self, "game_ids", tuple(str(g).strip().upper() for g in (self.game_ids or ()) if g))
         object.__setattr__(self, "version", str(self.version).strip() if self.version is not None else "")
+
+
+@dataclass(frozen=True)
+class RigModifierSpec:
+    """Additive Pre / Metarig / Post rig modifier for built-in or extension games."""
+
+    id: str
+    display_name: str
+    game_ids: Tuple[str, ...] = ()
+    order: int = 100
+    on_before_rig: Optional[Callable[[Any, Any], Any]] = None
+    on_metarig: Optional[Callable[[Any, Any], Any]] = None
+    on_after_rig: Optional[Callable[[Any, Any], Any]] = None
+    builtin: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "game_ids", tuple(str(g).strip().upper() for g in (self.game_ids or ()) if g))
+
+
+VALID_UI_SLOT_PLACEMENTS: Tuple[str, ...] = (
+    "setup_settings",
+    "below_game_selector",
+    "between_utilities_and_manual",
+)
+
+
+@dataclass(frozen=True)
+class UISlotSpec:
+    """Declarative custom UI slot rendered by extensions in Gacha Setup panels."""
+
+    id: str
+    display_name: str = ""
+    placement: str = "below_game_selector"
+    draw_callback: Optional[Callable[..., Any]] = None
+    game_ids: Tuple[str, ...] = ()
+    icon: str = "NONE"
+    order: int = 100
+    use_box: bool = True
+    builtin: bool = False
+
+    def __post_init__(self) -> None:
+        norm_placement = str(self.placement or "").strip().lower()
+        if norm_placement not in VALID_UI_SLOT_PLACEMENTS:
+            raise ValueError(
+                f"Invalid UISlotSpec placement {self.placement!r}. "
+                f"Expected one of {VALID_UI_SLOT_PLACEMENTS}."
+            )
+        object.__setattr__(self, "placement", norm_placement)
+        object.__setattr__(
+            self,
+            "game_ids",
+            tuple(str(g).strip().upper() for g in (self.game_ids or ()) if g),
+        )

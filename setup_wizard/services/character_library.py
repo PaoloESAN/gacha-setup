@@ -39,12 +39,24 @@ def _dependencies(roots, dependencies):
     return found
 
 
+def _valid_game_ids():
+    valid = set(GameType.__members__)
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+
+        valid.update(get_registry_hub().games.ids())
+    except Exception:
+        pass
+    return valid
+
+
 def _characters(scene, include_linked=False):
+    valid_games = _valid_game_ids()
     candidates = [obj for obj in scene.objects
                   if obj.type == 'ARMATURE' and (include_linked or not obj.library)
                   and not any(word in obj.name.lower() for word in
                               ('metarig', 'eyerig', 'facerig', 'lighting', 'wgt'))
-                  and detect_armature_game(obj) in GameType.__members__]
+                  and detect_armature_game(obj) in valid_games]
     roots = [obj for obj in candidates
              if not any(parent in candidates for parent in _parents(obj))]
     # Mesh-only setups can carry the same game tag as an armature.
@@ -150,11 +162,15 @@ def _merge_file_entries(filepath, fresh):
     entries = read_catalog()
     previous = {entry['key']: entry for entry in entries}
     for entry in fresh:
-        if entry['key'] in previous and 'label' in previous[entry['key']]:
-            entry['label'] = previous[entry['key']]['label']
-        if ('library_game' not in entry and entry['key'] in previous
-                and 'library_game' in previous[entry['key']]):
-            entry['library_game'] = previous[entry['key']]['library_game']
+        prev = previous.get(entry['key'])
+        if prev:
+            if 'label' in prev:
+                entry['label'] = prev['label']
+            if 'library_game' not in entry and 'library_game' in prev:
+                entry['library_game'] = prev['library_game']
+            for meta_key in ('source_path', 'addon_version', 'setup_signature'):
+                if meta_key not in entry and meta_key in prev:
+                    entry[meta_key] = prev[meta_key]
     # A removed file stays removed on future saves until explicitly added again.
     removed = catalog_path().with_name('removed_characters.json')
     excluded = json.loads(removed.read_text(encoding='utf-8')) if removed.exists() else []
@@ -164,9 +180,9 @@ def _merge_file_entries(filepath, fresh):
                    if os.path.normcase(entry['filepath']) != os.path.normcase(filepath)] + fresh)
 
 
-def add_blend(filepath, game=None):
+def add_blend(filepath, game=None, metadata=None):
     """Inspect linked scenes without opening or modifying the current project."""
-    if game is not None and game not in GameType.__members__:
+    if game is not None and game not in _valid_game_ids():
         raise ValueError('Select a valid game')
     filepath = str(Path(filepath).resolve())
     if not Path(filepath).is_file() or Path(filepath).suffix.lower() != '.blend':
@@ -187,6 +203,12 @@ def add_blend(filepath, game=None):
     if game is not None:
         for entry in fresh:
             entry['library_game'] = game
+    if isinstance(metadata, dict):
+        for meta_key in ('source_path', 'addon_version', 'setup_signature'):
+            val = metadata.get(meta_key)
+            if val is not None and val != "":
+                for entry in fresh:
+                    entry[meta_key] = val
     removed = catalog_path().with_name('removed_characters.json')
     if removed.exists():
         excluded = json.loads(removed.read_text(encoding='utf-8'))

@@ -12,6 +12,7 @@ def register(hub=None) -> None:
         GameDefinition(
             id="PUNISHING_GRAY_RAVEN",
             display_name="Punishing: Gray Raven",
+            short_name="pgr",
             category="Others",
             wizard_operator="punishing_gray_raven.setup_wizard_ui",
             model_formats=("fbx", "pmx"),

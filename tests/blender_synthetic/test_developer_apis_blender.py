@@ -138,3 +138,84 @@ finally:
     res = blender_harness.run_snippet(code)
     assert res.returncode == 0, f"Blender failed:\n{res.stdout}\n{res.stderr}"
     assert "OK: face_rig panel, CHARACTER_SETTINGS tab, and check_extension_updates verified" in res.stdout
+
+
+@pytest.mark.blender_synthetic
+def test_lighting_panel_api_validate_connect_disconnect_in_blender(blender_harness):
+    code = r"""
+import bpy
+import setup_wizard
+from setup_wizard import api as sw_api
+
+setup_wizard.register()
+try:
+    # Build synthetic Lighting Panel attr group matching canonical attr_output names
+    attr_ng = bpy.data.node_groups.new("ZZZLightPanelAttr", "ShaderNodeTree")
+    for out_name, stype in (
+        ("Ambient", "NodeSocketColor"),
+        ("Lit", "NodeSocketColor"),
+        ("Shadow", "NodeSocketColor"),
+        ("RimLit", "NodeSocketColor"),
+    ):
+        attr_ng.interface.new_socket(name=out_name, in_out="OUTPUT", socket_type=stype)
+
+    # Build synthetic Global Material Properties node group using SW_LP_* sockets
+    gmp = bpy.data.node_groups.new("Global Material Properties", "ShaderNodeTree")
+    for sock_name, stype in (
+        ("SW_LP_Ambient", "NodeSocketColor"),
+        ("SW_LP_Lit", "NodeSocketColor"),
+        ("SW_LP_Shadow", "NodeSocketColor"),
+        ("Rim Lit", "NodeSocketColor"),
+    ):
+        gmp.interface.new_socket(name=sock_name, in_out="OUTPUT", socket_type=stype)
+    out = gmp.nodes.new("NodeGroupOutput")
+    out.name = "Global Properties"
+
+    mat = bpy.data.materials.new("ExtLPTestMat")
+    mat.use_nodes = True
+    grp = mat.node_tree.nodes.new("ShaderNodeGroup")
+    grp.node_tree = gmp
+
+    report = sw_api.lighting_panel.validate_shader(mat)
+    assert report.valid is True, f"Expected valid report, got {report}"
+    assert report.matched_sockets["ambient"] == "SW_LP_Ambient"
+    assert report.matched_sockets["lit"] == "SW_LP_Lit"
+    assert report.matched_sockets["shadow"] == "SW_LP_Shadow"
+    assert report.matched_sockets["rim_lit"] == "Rim Lit"
+
+    assert sw_api.lighting_panel.is_connected([mat]) is False
+    links_made = sw_api.lighting_panel.connect([mat])
+    assert links_made == 4, f"Expected 4 links made, got {links_made}"
+    assert sw_api.lighting_panel.is_connected([mat]) is True
+
+    removed = sw_api.lighting_panel.disconnect([mat])
+    assert removed == 4, f"Expected 4 links removed, got {removed}"
+    assert sw_api.lighting_panel.is_connected([mat]) is False
+
+    # Armature panel detection & visibility toggle
+    arm_data = bpy.data.armatures.new("LPArmData")
+    arm = bpy.data.objects.new("LPArm", arm_data)
+    bpy.context.collection.objects.link(arm)
+    assert sw_api.lighting_panel.has_panel(arm) is False
+
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    b = arm_data.edit_bones.new("Lighting Panel")
+    b.head = (0, 0, 1)
+    b.tail = (0, 0, 1.2)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    coll = arm_data.collections.new("Lighting")
+    coll.assign(arm_data.bones["Lighting Panel"])
+
+    assert sw_api.lighting_panel.has_panel(arm) is True
+    sw_api.lighting_panel.set_visible(arm, False)
+    assert sw_api.lighting_panel.is_visible(arm) is False
+    sw_api.lighting_panel.set_visible(arm, True)
+    assert sw_api.lighting_panel.is_visible(arm) is True
+    print("OK: lighting_panel API validate/connect/disconnect/visibility verified")
+finally:
+    setup_wizard.unregister()
+"""
+    res = blender_harness.run_snippet(code)
+    assert res.returncode == 0, f"Blender failed:\n{res.stdout}\n{res.stderr}"
+    assert "OK: lighting_panel API validate/connect/disconnect/visibility verified" in res.stdout

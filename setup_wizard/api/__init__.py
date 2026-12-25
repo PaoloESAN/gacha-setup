@@ -12,6 +12,16 @@ from dataclasses import replace
 from typing import Dict
 
 from setup_wizard.api.engine import EngineAPI, engine
+from setup_wizard.api.lighting_panel import (
+    LightingPanelAPI,
+    LightingPanelSocketSpec,
+    LightingPanelValidationReport,
+    STANDARD_LIGHTING_PANEL_PREFIX,
+    STANDARD_LIGHTING_PANEL_SOCKETS,
+    lighting_panel,
+    resolve_lighting_panel_sockets,
+    validate_lighting_panel_sockets,
+)
 from setup_wizard.api.helpers import (
     AddonsAPI,
     CharacterAPI,
@@ -52,12 +62,15 @@ from setup_wizard.api.types import (
     LightsPlusExtensionSpec,
     MaterialRule,
     RigConfig,
+    RigModifierSpec,
     RigProfileSpec,
     SettingsSectionSpec,
     ShaderDefaultOverride,
     ShaderDefinition,
     TextureResolverSpec,
+    UISlotSpec,
     UtilityActionSpec,
+    VALID_UI_SLOT_PLACEMENTS,
     WidgetPackSpec,
 )
 from setup_wizard.character_custom_setups.registry import (
@@ -108,6 +121,16 @@ def register_texture_resolver(
 ) -> TextureResolverSpec:
     target = hub or get_registry_hub()
     return target.texture_resolvers.register(spec.id, spec, extension_id=extension_id, builtin=spec.builtin)
+
+
+def register_rig_modifier(
+    modifier: RigModifierSpec,
+    *,
+    extension_id: str = "external",
+    hub: RegistryHub | None = None,
+) -> RigModifierSpec:
+    target = hub or get_registry_hub()
+    return target.rig_modifiers.register(modifier.id, modifier, extension_id=extension_id, builtin=modifier.builtin)
 
 
 def register_rig_profile(
@@ -229,6 +252,16 @@ def register_lights_plus_extension(
     return target.lights_plus.register(spec.id, spec, extension_id=extension_id, builtin=spec.builtin)
 
 
+def register_ui_slot(
+    spec: UISlotSpec,
+    *,
+    extension_id: str = "external",
+    hub: RegistryHub | None = None,
+) -> UISlotSpec:
+    target = hub or get_registry_hub()
+    return target.ui_slots.register(spec.id, spec, extension_id=extension_id, builtin=spec.builtin)
+
+
 def unregister_extension(extension_id: str, *, hub: RegistryHub | None = None) -> Dict[str, int]:
     target = hub or get_registry_hub()
     return target.unregister_extension(extension_id)
@@ -252,6 +285,9 @@ __all__ = [
     "GamePipelineHooks",
     "GameSettingsSchema",
     "GeneralPreferences",
+    "LightingPanelAPI",
+    "LightingPanelSocketSpec",
+    "LightingPanelValidationReport",
     "LightsPlusExtensionSpec",
     "MaterialRule",
     "MaterialsAPI",
@@ -259,13 +295,18 @@ __all__ = [
     "RegistryHub",
     "RigAPI",
     "RigConfig",
+    "RigModifierSpec",
     "RigProfileSpec",
+    "STANDARD_LIGHTING_PANEL_PREFIX",
+    "STANDARD_LIGHTING_PANEL_SOCKETS",
     "SettingsSectionSpec",
     "ShaderDefaultOverride",
     "ShaderDefinition",
     "TextureResolverSpec",
     "UIAPI",
+    "UISlotSpec",
     "UtilityActionSpec",
+    "VALID_UI_SLOT_PLACEMENTS",
     "VPDBonePose",
     "VPDPoseData",
     "WidgetPackSpec",
@@ -274,6 +315,7 @@ __all__ = [
     "engine",
     "face_rig",
     "get_registry_hub",
+    "lighting_panel",
     "materials",
     "motion",
     "parse_vpd_file",
@@ -284,17 +326,21 @@ __all__ = [
     "register_game",
     "register_lights_plus_extension",
     "register_material_rule",
+    "register_rig_modifier",
     "register_rig_profile",
     "register_settings_schema",
     "register_settings_section",
     "register_shader",
     "register_shader_default_override",
     "register_texture_resolver",
+    "register_ui_slot",
     "register_utility",
     "register_widget_pack",
     "reset_registry_hub",
+    "resolve_lighting_panel_sockets",
     "rig",
     "scoped",
     "ui",
     "unregister_extension",
+    "validate_lighting_panel_sockets",
 ]

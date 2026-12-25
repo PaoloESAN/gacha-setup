@@ -313,6 +313,12 @@ def resolve_rig_character_name(original_name, arm_obj=None, mesh_names=None, act
     # 3. Model folder basename.
     try:
         model_dir = (scene.get("setup_wizard_imported_model_dir") if scene else "") or ""
+        if not model_dir:
+            try:
+                from setup_wizard.import_order import get_active_character_directory
+                model_dir = get_active_character_directory() or ""
+            except Exception:
+                model_dir = ""
         folder_hit = _parse_folder_name(model_dir)
         if folder_hit and not _is_generic_rig_name(folder_hit):
             return folder_hit

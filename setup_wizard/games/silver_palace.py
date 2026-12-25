@@ -12,6 +12,7 @@ def register(hub=None) -> None:
         GameDefinition(
             id="SILVER_PALACE",
             display_name="Silver Palace",
+            short_name="sp",
             category="Others",
             wizard_operator="silver_palace.setup_wizard_ui",
             model_formats=("uemodel",),

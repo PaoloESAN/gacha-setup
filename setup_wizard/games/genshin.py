@@ -12,6 +12,7 @@ def register(hub=None) -> None:
         GameDefinition(
             id="GENSHIN_IMPACT",
             display_name="Genshin Impact",
+            short_name="genshin",
             category="Hoyoverse",
             wizard_operator="genshin.setup_wizard_ui",
             model_formats=("fbx", "pmx"),

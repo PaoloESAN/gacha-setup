@@ -49,6 +49,10 @@ from setup_wizard.rigging.hygiene import (
     prune_invalid_rig_drivers,
     run_rig_hygiene,
 )
+from setup_wizard.rigging.modifiers import (
+    fire_metarig_modifiers,
+    run_rig_modifiers,
+)
 from setup_wizard.rigging.perf_helpers import (
     batch_load_rootshape_collections,
     build_shapekey_slider_bones_batch,
@@ -119,6 +123,7 @@ __all__ = [
     "drive_lighting_colorwheels",
     "ensure_root_trio_edit",
     "extract_direct_rigify_metarig",
+    "fire_metarig_modifiers",
     "is_already_rigged",
     "merge_vertex_groups_fast",
     "prune_dangling_bone_constraints",
@@ -128,6 +133,7 @@ __all__ = [
     "resolve_bip001_map",
     "run_bip001_rigify_core",
     "run_rig_hygiene",
+    "run_rig_modifiers",
     "setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips",
     "setup_head_controller",
 ]

@@ -253,7 +253,14 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                     pre_arm_mods[o] = mods
 
         try:
+            hook_game_id = (self.stamp_game_type or "").strip() or self.game_type
             try:
+                context.scene["_gacha_rigging_game_id"] = hook_game_id
+            except Exception:
+                pass
+            try:
+                from setup_wizard.rigging.modifiers import run_rig_modifiers
+                run_rig_modifiers("before_rig", hook_game_id, selected_armatures[0], context)
                 rigify_character_service = RigifyCharacterService(self.game_type, self, context)
                 rigify_character_service.rig_character()
                 target_stamp = (self.stamp_game_type or "").strip()
@@ -276,6 +283,7 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                                     blender_context=context,
                                 )
                             )
+                        run_rig_modifiers("after_rig", hook_game_id, final_rig, context)
                 except Exception as hook_ex:
                     print(f"[SETUP WIZARD] Post-rig extension hook notice: {hook_ex}")
             except Exception as ex:
@@ -315,6 +323,11 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                         print(f"[SETUP WIZARD] Notice disconnecting Lighting Panel after failed rig: {light_ex}")
             self.invoke_next_step()
         finally:
+            try:
+                if "_gacha_rigging_game_id" in context.scene:
+                    del context.scene["_gacha_rigging_game_id"]
+            except Exception:
+                pass
             super().clear_custom_properties()
         return {'FINISHED'}
 

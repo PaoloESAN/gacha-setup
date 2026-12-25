@@ -508,6 +508,10 @@ class SP_OT_SetUpCharacter(Operator, ImportHelper, CustomOperatorProperties):
 
     filter_glob: StringProperty(default="*.*", options={"HIDDEN"}, maxlen=255)
 
+    def invoke(self, context, event):
+        from setup_wizard.operators.genshin_import_character_model import _invoke_fileselect_clear_filename
+        return _invoke_fileselect_clear_filename(self, context)
+
     def draw(self, context):
         from setup_wizard.ui.unified_ui_setup_wizard_menu import draw_file_browser_setup_settings
         draw_file_browser_setup_settings(self.layout, context, game_type=GameType.SILVER_PALACE.name, operator=self)
