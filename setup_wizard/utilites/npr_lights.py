@@ -1805,6 +1805,13 @@ def sync_npr_world_light(scene=None, is_render=False):
 @persistent
 def _on_depsgraph_update_npr_world(scene, depsgraph=None):
     try:
+        if depsgraph is not None and hasattr(depsgraph, "id_type_updated"):
+            if not (
+                depsgraph.id_type_updated('LIGHT')
+                or depsgraph.id_type_updated('WORLD')
+                or depsgraph.id_type_updated('SCENE')
+            ):
+                return
         sync_npr_world_light(scene, is_render=False)
     except Exception:
         pass
