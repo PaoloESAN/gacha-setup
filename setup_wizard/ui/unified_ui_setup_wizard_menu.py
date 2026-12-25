@@ -375,13 +375,7 @@ def draw_file_browser_setup_settings(layout, context, game_type=None, operator=N
     settings_col = settings_box.column()
     props = getattr(context.scene, "character_rigger_props", None)
 
-    # 1. Base Model (Milastra Wonderland)
-    if selected_game == GameType.MILASTRA_WONDERLAND.name and operator is not None and hasattr(operator, "gender"):
-        settings_col.label(text="Base Model", icon="ARMATURE_DATA")
-        settings_col.row(align=True).prop(operator, "gender", expand=True)
-        settings_col.separator(factor=0.6)
-
-    # 2. Shader settings
+    # 1. Shader settings
     has_shader = False
     if selected_game in (GameType.GENSHIN_IMPACT.name, GameType.MILASTRA_WONDERLAND.name):
         settings_col.prop(context.scene, "gi_shader_type", text="Shader")
@@ -394,6 +388,9 @@ def draw_file_browser_setup_settings(layout, context, game_type=None, operator=N
             row_by = settings_col.row(align=True)
             row_by.alignment = 'RIGHT'
             row_by.label(text="Made by Kythera")
+    if selected_game == GameType.SILVER_PALACE.name:
+        from setup_wizard.ui.sp_character_settings import draw_sp_shader_choice
+        has_shader = draw_sp_shader_choice(settings_col, context.scene)
     if has_shader:
         settings_col.separator(factor=0.6)
 

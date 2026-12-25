@@ -170,7 +170,7 @@ def _assign_bone_to_visible_collection(rig_obj, bone):
     colls = rig_obj.data.collections
     target = colls.get("Root") or colls.get("Other")
     if target is None:
-        target = next((c for c in colls if not c.is_hidden), None)
+        target = next((c for c in colls if c.is_visible), None)
     if target is None:
         target = colls.new("Root")
     target.is_visible = True

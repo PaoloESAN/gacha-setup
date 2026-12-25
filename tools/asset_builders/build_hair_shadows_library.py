@@ -22,7 +22,7 @@ def build():
         ('hair_mask', 'NodeSocketFloat', 0),
         ('Offset X', 'NodeSocketFloat', 1.5),
         ('Offset Y', 'NodeSocketFloat', -16.6),
-        ('Threshold', 'NodeSocketFloat', .006),
+        ('Threshold', 'NodeSocketFloat', -.02),
         ('Fadeout', 'NodeSocketFloat', .2),
         ('Strength', 'NodeSocketFloat', 1),
         ('Shadow Tint', 'NodeSocketColor', (.95, .69, .65, 1)),

@@ -66,7 +66,7 @@ def character_masks(obj):
 
     Hair weights seed connected islands so rigid scalp vertices weighted only
     to the head are included, while separate clothing/tail islands stay out.
-    Facial eye/mouth weights protect those islands even in a Face material.
+    Facial eye/teeth/tongue weights protect those islands even in a Face material.
     """
     mesh = obj.data
     face = [0.0] * len(mesh.polygons)
@@ -79,7 +79,10 @@ def character_masks(obj):
         name = group.name.lower()
         if any(k in name for k in ('hair', 'hari', 'bang', 'pelo')) and 'shadow' not in name:
             hair_groups.add(group.index)
-        if (any(k in name for k in ('pupil', 'iris', 'highlight', 'teeth', 'tongue', 'mouth', 'brow'))
+        # Do not exclude 'brow' or 'mouth' groups: rigs weight forehead and lip
+        # skin to those bones, which punches black holes out of face_mask right
+        # where bangs cast shadows.
+        if (any(k in name for k in ('pupil', 'iris', 'highlight', 'teeth', 'tongue'))
                 or re.search(r'(?:^|[_. -])eye(?:[_. -]?[lr]|lf|rt)?(?:joint)?$', name)):
             protected_groups.add(group.index)
     seeds, protected = set(), set()
@@ -129,7 +132,10 @@ def _group(scope, scene):
     group = template.copy()
     group.name = 'Hair Shadows'
     del group['csw_hair_shadow_template']
-    group['csw_effect'], group['csw_scope'], group['csw_version'] = 'hair', scope, 5
+    group['csw_effect'], group['csw_scope'], group['csw_version'] = 'hair', scope, 6
+    for item in group.interface.items_tree:
+        if item.item_type == 'SOCKET' and item.in_out == 'INPUT' and item.name == 'Threshold':
+            item.default_value = -0.02
     if group.animation_data:
         for curve in group.animation_data.drivers:
             for variable in curve.driver.variables:
@@ -300,6 +306,9 @@ def _detect_goo_face_shadow_tint(meshes, masks):
                         max(0.0, min(1.0, col[2])) ** 2.2,
                         1.0,
                     )
+                lum = 0.2126 * col[0] + 0.7152 * col[1] + 0.0722 * col[2]
+                if lum > 0.78:
+                    continue
                 return (col[0], col[1], col[2], 1.0)
     return None
 
@@ -413,6 +422,16 @@ def _ensure_hair_shadow_render_layer(scene, main_view_layer, aovs, renamed, mesh
     hs_vl = scene.view_layers.get(HAIR_SHADOW_LAYER_NAME)
     if hs_vl is None:
         hs_vl = scene.view_layers.new(HAIR_SHADOW_LAYER_NAME)
+
+        def _mirror_excludes(src_lc, dst_lc):
+            dst_lc.exclude = src_lc.exclude
+            dst_children = {c.collection.name: c for c in dst_lc.children}
+            for sc in src_lc.children:
+                dc = dst_children.get(sc.collection.name)
+                if dc is not None:
+                    _mirror_excludes(sc, dc)
+
+        _mirror_excludes(main_view_layer.layer_collection, hs_vl.layer_collection)
     hs_vl.use_pass_z = True
 
     for before, after in renamed.items():
@@ -544,8 +563,11 @@ def _execute_hair_shadows_impl(context, owner, meshes):
         goo_tint = _detect_goo_face_shadow_tint(meshes, masks)
         if goo_tint is not None and 'Shadow Tint' in node.inputs:
             node.inputs['Shadow Tint'].default_value = goo_tint
-    elif node.node_tree.get('csw_version', 0) < 5:
+    elif node.node_tree.get('csw_version', 0) < 6:
         _replace_group(node, _group(scope, context.scene))
+        if 'Threshold' in node.inputs and not node.inputs['Threshold'].is_linked:
+            if abs(node.inputs['Threshold'].default_value - 0.006) < 1e-4:
+                node.inputs['Threshold'].default_value = -0.02
     for pass_name, input_name in zip(aovs, ('face_mask', 'hair_mask', 'Depth')):
         output = rl_hs.outputs.get(pass_name)
         if output is None:
@@ -554,7 +576,7 @@ def _execute_hair_shadows_impl(context, owner, meshes):
     tree.links.new(rl_hs.outputs['Depth'], node.inputs['Camera Distance'])
     insert_effect(tree, context.scene, rl, node)
     for s in node.inputs:
-        s.hide = s.name not in ('Offset X', 'Offset Y', 'Shadow Tint', 'Strength', 'Distance Scale')
+        s.hide = s.name not in ('Offset X', 'Offset Y', 'Shadow Tint', 'Strength', 'Threshold', 'Fadeout', 'Distance Scale')
     node.outputs['Shadow Mask'].hide = True
     set_viewport_compositor_always(context)
     return True, f'Hair Shadows applied to {owner.name} (using Render Layer "{hs_vl.name}"). Adjust Offset X, Offset Y, Shadow Tint and Strength in the compositor group.'

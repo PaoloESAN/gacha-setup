@@ -109,8 +109,22 @@ def driver_controls(driver, allowed_owners):
             control = Control(target.id, bone.path_from_id(prop), 'XYZ'.index(axis))
         elif variable.type == 'SINGLE_PROP' and target.data_path:
             match = re.fullmatch(r'(.+)\[(\d+)\]', target.data_path)
-            control = (Control(target.id, match[1], int(match[2])) if match
-                       else Control(target.id, target.data_path))
+            axis_match = re.fullmatch(
+                r'(.+\.(?:location|rotation_euler|scale|delta_location|delta_rotation_euler|delta_scale))\.([xyz])',
+                target.data_path,
+            )
+            quat_match = re.fullmatch(
+                r'(.+\.(?:rotation_quaternion|rotation_axis_angle))\.([wxyz])',
+                target.data_path,
+            )
+            if match:
+                control = Control(target.id, match[1], int(match[2]))
+            elif axis_match:
+                control = Control(target.id, axis_match[1], 'xyz'.index(axis_match[2]))
+            elif quat_match:
+                control = Control(target.id, quat_match[1], 'wxyz'.index(quat_match[2]))
+            else:
+                control = Control(target.id, target.data_path)
         else:
             continue
         try:

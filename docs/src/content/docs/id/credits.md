@@ -78,6 +78,7 @@ description: Ucapan terima kasih, kontributor, dan kredit aset.
 ### Silver Palace (SP)
 
 - **Zutomi** — Shader
+- **[Dimi-Sama (ShikiKaizer_)](https://github.com/Dimi-Sama)** — Shader (New)
 - **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)** — Detail shader · [X](https://x.com/Gladius_Tyrfing)
 - **[Llama](https://github.com/OctavoPE)** — Rig · [GitHub](https://github.com/OctavoPE) · [X](https://x.com/Llama3D)
 

@@ -183,8 +183,9 @@ def _build_hsr_panel_spec(all_keys, face_size):
         ("Smil2", _pair("Eye_Smily02"),    +2, +1),
         ("Ang2",  _pair("Eye_Angry02"),    -2, -1),
         ("Swt2",  _pair("Eye_Sweat02"),    -1, -1),
-        ("PplS",  "Pupil_Scale_Small" if "Pupil_Scale_Small" in keyset else ("Pupil_None" if "Pupil_None" in keyset else None), 0, -1),
-        ("PplB",  "Pupil_Scale_Big" if "Pupil_Scale_Big" in keyset else ("Eye_None" if "Eye_None" in keyset else None), +1, -1),
+        # Pupil_None and Eye_None remove the pupils or eyes, so they can't stand in for the size keys.
+        ("PplS",  "Pupil_Scale_Small" if "Pupil_Scale_Small" in keyset else None, 0, -1),
+        ("PplB",  "Pupil_Scale_Big" if "Pupil_Scale_Big" in keyset else None, +1, -1),
         ("Sqz",   _pair("Brow_Squeeze"),   +2, -1),
     ]
     eye_targets = [{"label": lbl, "key": k, "gx": gx, "gz": gz} for lbl, k, gx, gz in eye_specs if k]
@@ -217,7 +218,7 @@ def _build_hsr_panel_spec(all_keys, face_size):
                 "color": COL_EYELID,
                 "group": "Face Eyelid",
                 "range": "neg",
-                "drivers": [{"key": "Eye_Close01_R", "axis": "Z", "dir": -1}],
+                "drivers": [{"key": "Eye_Close01_R", "axis": "Z", "dir": -1, "mirror": False}],
             }
         if "Eye_Close01_L" in keyset:
             right_v = {
@@ -226,7 +227,7 @@ def _build_hsr_panel_spec(all_keys, face_size):
                 "color": COL_EYELID,
                 "group": "Face Eyelid",
                 "range": "neg",
-                "drivers": [{"key": "Eye_Close01_L", "axis": "Z", "dir": -1}],
+                "drivers": [{"key": "Eye_Close01_L", "axis": "Z", "dir": -1, "mirror": False}],
             }
         for idx, cname in enumerate(("Close01", "Close02", "Close03")):
             k_cl = _pair(f"Eye_{cname}")
@@ -624,7 +625,9 @@ def create_sp_face_rig(armature=None):
                         })
             else:
                 pk = d["key"]
-                for target_k in [pk] + mirror_keys.get(pk, []):
+                # The Eye L / Eye R sliders close one eye each.
+                mirrored = mirror_keys.get(pk, []) if d.get("mirror", True) else []
+                for target_k in [pk] + mirrored:
                     agg.setdefault(target_k, []).append({
                         "type": "axis",
                         "bone": c["name"],

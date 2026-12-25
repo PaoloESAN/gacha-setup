@@ -47,19 +47,45 @@ def _resolve_selected_folder(filepath: str, directory: str, file_directory: str)
 
 
 def _detect_exclusive_outfit_gender(extract_dir: str, requested_gender: str) -> str:
-    """If the archive contains an exclusive Boy or Girl Outfit FBX, use its gender."""
+    """Auto-detect BOY or GIRL from FBX filenames and Beyd_Avatar_* core assets."""
     all_fbxs = [
         os.path.basename(f).lower()
         for f in glob.glob(os.path.join(extract_dir, "**", "*.fbx"), recursive=True)
         if not os.path.basename(f).startswith("._")
     ]
-    has_boy_outfit = any("boy" in name and ("outfit" in name or "basebody" in name) for name in all_fbxs)
-    has_girl_outfit = any("girl" in name and ("outfit" in name or "basebody" in name) for name in all_fbxs)
-    if has_boy_outfit and not has_girl_outfit:
+    girl_re = re.compile(r"(?:^|[^a-z])(girl|female|woman|manekina)(?:[^a-z]|$)")
+    boy_re = re.compile(r"(?:^|[^a-z])(boy|male|man|manekin)(?:[^a-z]|$)")
+    has_boy_fbx = any(boy_re.search(name) for name in all_fbxs)
+    has_girl_fbx = any(girl_re.search(name) for name in all_fbxs)
+    if has_boy_fbx and not has_girl_fbx:
         return "BOY"
-    if has_girl_outfit and not has_boy_outfit:
+    if has_girl_fbx and not has_boy_fbx:
         return "GIRL"
-    return requested_gender
+
+    core_parts = ("basebody", "top", "bottom", "hair", "shoe", "face", "glove", "dress", "coat")
+    boy_core = 0
+    girl_core = 0
+    for _, _, files in os.walk(extract_dir):
+        for fname in files:
+            if fname.startswith("._"):
+                continue
+            f_low = fname.lower()
+            if not f_low.startswith("beyd_avatar_"):
+                continue
+            if not any(f"_{p}_" in f_low for p in core_parts):
+                continue
+            if f_low.startswith("beyd_avatar_boy_"):
+                boy_core += 1
+            elif f_low.startswith("beyd_avatar_girl_"):
+                girl_core += 1
+    if boy_core > 0 and girl_core == 0:
+        return "BOY"
+    if girl_core > 0 and boy_core == 0:
+        return "GIRL"
+
+    if requested_gender in ("GIRL", "BOY"):
+        return requested_gender
+    return "BOY" if boy_core > girl_core else "GIRL"
 
 
 def _copy_basebody_assets(extract_dir: str, gender: str):
@@ -637,21 +663,36 @@ def _sample_image_center_linear(img):
         return None
 
 
+def _find_milastra_skintone_body_texture(extract_dir: str):
+    if not extract_dir or not os.path.isdir(extract_dir):
+        return None
+    skintone_candidates = [
+        f for f in sorted(glob.glob(os.path.join(extract_dir, "**", "*BaseBody*Diffuse*skintone*.png"), recursive=True))
+        if not os.path.basename(f).startswith("._")
+    ]
+    for fpath in skintone_candidates:
+        img = bpy.data.images.load(fpath, check_existing=True)
+        if not _is_orange_mask_image(img):
+            return img
+    return None
+
+
 def _fix_milastra_basebody_real_skin_diffuse(extract_dir):
     """Use the real baked BaseBody_*_Tex_Diffuse.png (e.g. dark skin) instead of hardcoded peach Milastra_Skin_RGB."""
     if not extract_dir or not os.path.isdir(extract_dir):
         return
-    candidates = [
-        f for f in sorted(glob.glob(os.path.join(extract_dir, "**", "*BaseBody*Diffuse*.png"), recursive=True))
-        if "_diffuse_base" not in os.path.basename(f).lower()
-        and not os.path.basename(f).startswith("._")
-    ]
-    real_skin_img = None
-    for fpath in candidates:
-        img = bpy.data.images.load(fpath, check_existing=True)
-        if not _is_orange_mask_image(img):
-            real_skin_img = img
-            break
+    real_skin_img = _find_milastra_skintone_body_texture(extract_dir)
+    if real_skin_img is None:
+        candidates = [
+            f for f in sorted(glob.glob(os.path.join(extract_dir, "**", "*BaseBody*Diffuse*.png"), recursive=True))
+            if "_diffuse_base" not in os.path.basename(f).lower()
+            and not os.path.basename(f).startswith("._")
+        ]
+        for fpath in candidates:
+            img = bpy.data.images.load(fpath, check_existing=True)
+            if not _is_orange_mask_image(img):
+                real_skin_img = img
+                break
     if real_skin_img is None:
         return
     try:
@@ -685,6 +726,10 @@ def _fix_milastra_basebody_real_skin_diffuse(extract_dir):
                     for l in list(diff_in.links):
                         nt.links.remove(l)
                     nt.links.new(n_diff.outputs["Color"], diff_in)
+                for old_name in ("Milastra_Skin_RGB", "Milastra_Body_Skin_Color", "Milastra_Body_Skin_Mult"):
+                    old_node = nt.nodes.get(old_name)
+                    if old_node:
+                        nt.nodes.remove(old_node)
         elif "basebody body" in m_low and "outlines" in m_low:
             n_diff = nt.nodes.get("Main_Diffuse")
             if n_diff:
@@ -714,6 +759,315 @@ def _fix_milastra_basebody_real_skin_diffuse(extract_dir):
                         pass
 
 
+def _srgb_to_linear_rgba(col):
+    def _s2l(c):
+        c = float(c)
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r = _s2l(col[0])
+    g = _s2l(col[1])
+    b = _s2l(col[2])
+    a = float(col[3]) if len(col) > 3 else 1.0
+    return (r, g, b, a)
+
+
+def _find_texture_by_stem(extract_dir: str, stem: str):
+    if not extract_dir or not stem or not os.path.isdir(extract_dir):
+        return None
+    target_low = f"{stem.lower()}.png"
+    for root, _, files in os.walk(extract_dir):
+        for fn in files:
+            if fn.lower() == target_low and not fn.startswith("._"):
+                return os.path.join(root, fn)
+    return None
+
+
+def _apply_milastra_override_jsons(extract_dir: str) -> bool:
+    """Apply skin tone and facial makeup override JSONs (e.g. Cream White.json, Citrus Juice.json)."""
+    if not extract_dir or not os.path.isdir(extract_dir):
+        return False
+    import json
+
+    override_jsons = []
+    for jp in sorted(glob.glob(os.path.join(extract_dir, "**", "*.json"), recursive=True)):
+        bn = os.path.basename(jp)
+        if bn.startswith("._") or bn.lower().endswith("_mat.json"):
+            continue
+        try:
+            with open(jp, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and isinstance(data.get("materials"), list):
+                override_jsons.append((jp, data))
+        except Exception:
+            continue
+
+    if not override_jsons:
+        return False
+
+    applied_skin_tone = False
+
+    def _find_target_mats(target_name: str):
+        t_low = target_name.lower()
+        return [
+            m for m in bpy.data.materials
+            if getattr(m, "use_nodes", False)
+            and m.node_tree
+            and "outlines" not in m.name.lower()
+            and m.name.lower().endswith(f" {t_low}")
+            and m.node_tree.nodes.get("PrimoToon")
+        ]
+
+    # Pass 1: Skin Tone overrides
+    skintone_body_img = _find_milastra_skintone_body_texture(extract_dir)
+    if skintone_body_img is not None:
+        try:
+            skintone_body_img.colorspace_settings.name = "sRGB"
+            skintone_body_img.alpha_mode = "CHANNEL_PACKED"
+        except Exception:
+            pass
+
+    for _, data in override_jsons:
+        for entry in data.get("materials", []):
+            colours = entry.get("colours") or {}
+            if "_SkinTintColor" not in colours:
+                continue
+            targets = [str(t).lower() for t in entry.get("targets", [])]
+            skin_lin = _srgb_to_linear_rgba(colours["_SkinTintColor"])
+            warm_lin = _srgb_to_linear_rgba(colours["_FirstShadowMultColor"]) if "_FirstShadowMultColor" in colours else None
+            cold_lin = _srgb_to_linear_rgba(colours["_CoolShadowMultColor"]) if "_CoolShadowMultColor" in colours else None
+
+            for t in targets:
+                if t not in ("body", "face"):
+                    continue
+                for mat in _find_target_mats(t):
+                    nt = mat.node_tree
+                    pt = nt.nodes.get("PrimoToon")
+                    diff_in = pt.inputs.get("Diffuse Color")
+                    if not diff_in:
+                        continue
+                    if warm_lin and "Warm Shadow Color" in pt.inputs and not pt.inputs["Warm Shadow Color"].links:
+                        pt.inputs["Warm Shadow Color"].default_value = warm_lin
+                    if cold_lin and "Cold Shadow Color" in pt.inputs and not pt.inputs["Cold Shadow Color"].links:
+                        pt.inputs["Cold Shadow Color"].default_value = cold_lin
+
+                    tex_node = nt.nodes.get("Face_Diffuse" if t == "face" else "Main_Diffuse")
+                    if not tex_node or not getattr(tex_node, "image", None):
+                        continue
+                    if t == "body" and skintone_body_img is not None:
+                        tex_node.image = skintone_body_img
+                        for l in list(diff_in.links):
+                            nt.links.remove(l)
+                        nt.links.new(tex_node.outputs["Color"], diff_in)
+                        for old_name in ("Milastra_Skin_RGB", "Milastra_Body_Skin_Color", "Milastra_Body_Skin_Mult"):
+                            old_node = nt.nodes.get(old_name)
+                            if old_node:
+                                nt.nodes.remove(old_node)
+                        applied_skin_tone = True
+                        continue
+                    mult_name = "Milastra_Face_Skin_Mult" if t == "face" else "Milastra_Body_Skin_Mult"
+                    mult = nt.nodes.get(mult_name) or nt.nodes.new("ShaderNodeMix")
+                    mult.name = mult_name
+                    mult.label = f"Milastra {t.title()} Skin Tint"
+                    mult.data_type = "RGBA"
+                    mult.blend_type = "MULTIPLY"
+                    mult.location = (tex_node.location.x + 260, tex_node.location.y)
+                    mult.inputs[0].default_value = 1.0
+                    mult.inputs[7].default_value = skin_lin
+                    for l in list(diff_in.links):
+                        nt.links.remove(l)
+                    nt.links.new(tex_node.outputs["Color"], mult.inputs[6])
+                    nt.links.new(mult.outputs[2], diff_in)
+                    if t == "body":
+                        for old_name in ("Milastra_Skin_RGB", "Milastra_Body_Skin_Color"):
+                            old_node = nt.nodes.get(old_name)
+                            if old_node:
+                                nt.nodes.remove(old_node)
+                    applied_skin_tone = True
+
+    # Pass 2: Eye Makeup & Face Decal overlays (blended on top of Face diffuse)
+    for _, data in override_jsons:
+        for entry in data.get("materials", []):
+            targets = [str(t).lower() for t in entry.get("targets", [])]
+            if "face" not in targets:
+                continue
+            numbers = entry.get("numbers") or {}
+            colours = entry.get("colours") or {}
+            textures = entry.get("textures") or {}
+
+            for mat in _find_target_mats("face"):
+                nt = mat.node_tree
+                pt = nt.nodes.get("PrimoToon")
+                diff_in = pt.inputs.get("Diffuse Color")
+                if not diff_in or not diff_in.links:
+                    continue
+
+                if textures.get("_EyeMakeupTex") and numbers.get("_UseEyeMakeup", 1):
+                    tex_path = _find_texture_by_stem(extract_dir, textures["_EyeMakeupTex"])
+                    if tex_path:
+                        img = bpy.data.images.load(tex_path, check_existing=True)
+                        try:
+                            img.colorspace_settings.name = "sRGB"
+                            img.alpha_mode = "STRAIGHT"
+                        except Exception:
+                            pass
+                        uv1 = nt.nodes.get("Milastra_UV1") or nt.nodes.new("ShaderNodeUVMap")
+                        uv1.name = "Milastra_UV1"
+                        uv1.uv_map = "UV1"
+                        uv1.location = (-1350, -150)
+
+                        # Mirror UV1 around u=0.5 so single-eye 256x256 EyeShadow maps cleanly to both eyes
+                        sep = nt.nodes.get("Milastra_EM_Sep") or nt.nodes.new("ShaderNodeSeparateXYZ")
+                        sep.name = "Milastra_EM_Sep"
+                        sep.location = (-1160, -150)
+                        nt.links.new(uv1.outputs["UV"], sep.inputs["Vector"])
+
+                        sub_half = nt.nodes.get("Milastra_EM_SubHalf") or nt.nodes.new("ShaderNodeMath")
+                        sub_half.name = "Milastra_EM_SubHalf"
+                        sub_half.operation = "SUBTRACT"
+                        sub_half.location = (-1000, -80)
+                        sub_half.inputs[1].default_value = 0.5
+                        nt.links.new(sep.outputs["X"], sub_half.inputs[0])
+
+                        abs_u = nt.nodes.get("Milastra_EM_AbsU") or nt.nodes.new("ShaderNodeMath")
+                        abs_u.name = "Milastra_EM_AbsU"
+                        abs_u.operation = "ABSOLUTE"
+                        abs_u.location = (-840, -80)
+                        nt.links.new(sub_half.outputs["Value"], abs_u.inputs[0])
+
+                        comb = nt.nodes.get("Milastra_EM_Comb") or nt.nodes.new("ShaderNodeCombineXYZ")
+                        comb.name = "Milastra_EM_Comb"
+                        comb.location = (-680, -150)
+                        nt.links.new(abs_u.outputs["Value"], comb.inputs["X"])
+                        nt.links.new(sep.outputs["Y"], comb.inputs["Y"])
+
+                        # Map symmetric UV1 eye region (|u1-0.5|~0.235, v1~0.53) -> EyeShadow 256x256
+                        em_map = nt.nodes.get("Milastra_Eye_Makeup_Map") or nt.nodes.new("ShaderNodeMapping")
+                        em_map.name = "Milastra_Eye_Makeup_Map"
+                        em_map.vector_type = "POINT"
+                        em_map.location = (-520, -150)
+                        em_map.inputs["Scale"].default_value = (2.6, 2.2, 1.0)
+                        em_map.inputs["Location"].default_value = (-0.216, -0.706, 0.0)
+                        nt.links.new(comb.outputs["Vector"], em_map.inputs["Vector"])
+
+                        tex_n = nt.nodes.get("Milastra_Eye_Makeup") or nt.nodes.new("ShaderNodeTexImage")
+                        tex_n.name = "Milastra_Eye_Makeup"
+                        tex_n.image = img
+                        tex_n.extension = "CLIP"
+                        tex_n.location = (-340, -150)
+                        nt.links.new(em_map.outputs["Vector"], tex_n.inputs["Vector"])
+
+                        cur_src = diff_in.links[0].from_socket
+                        if cur_src.node.name != "Milastra_Eye_Makeup_Mix":
+                            mix = nt.nodes.get("Milastra_Eye_Makeup_Mix") or nt.nodes.new("ShaderNodeMix")
+                            mix.name = "Milastra_Eye_Makeup_Mix"
+                            mix.data_type = "RGBA"
+                            mix.blend_type = "MIX"
+                            mix.location = (-120, -150)
+                            for l in list(diff_in.links):
+                                nt.links.remove(l)
+                            nt.links.new(tex_n.outputs["Alpha"], mix.inputs[0])
+                            nt.links.new(cur_src, mix.inputs[6])
+                            nt.links.new(tex_n.outputs["Color"], mix.inputs[7])
+                            nt.links.new(mix.outputs[2], diff_in)
+
+                if textures.get("_FaceDecalTex") and numbers.get("_UseFaceDecal", 1):
+                    tex_path = _find_texture_by_stem(extract_dir, textures["_FaceDecalTex"])
+                    if tex_path:
+                        img = bpy.data.images.load(tex_path, check_existing=True)
+                        try:
+                            img.colorspace_settings.name = "sRGB"
+                            img.alpha_mode = "STRAIGHT"
+                        except Exception:
+                            pass
+                        uv1 = nt.nodes.get("Milastra_UV1") or nt.nodes.new("ShaderNodeUVMap")
+                        uv1.name = "Milastra_UV1"
+                        uv1.uv_map = "UV1"
+                        uv1.location = (-1000, -450)
+
+                        sx_fd = float(numbers.get("_FaceDecalPatternScaleX", 1.0) or 1.0)
+                        sy_fd = float(numbers.get("_FaceDecalPatternScaleY", 1.0) or 1.0)
+                        cx_fd = float(numbers.get("_FaceDecalPatternCenterX", 0.0) or 0.0)
+                        cy_fd = float(numbers.get("_FaceDecalPatternCenterY", 0.0) or 0.0)
+                        fd_map = nt.nodes.get("Milastra_Face_Decal_Map") or nt.nodes.new("ShaderNodeMapping")
+                        fd_map.name = "Milastra_Face_Decal_Map"
+                        fd_map.vector_type = "POINT"
+                        fd_map.location = (-780, -450)
+                        fd_map.inputs["Scale"].default_value = (sx_fd, sy_fd, 1.0)
+                        fd_map.inputs["Location"].default_value = (
+                            0.5 - 0.5 * sx_fd - cx_fd,
+                            0.5 - 0.5 * sy_fd + cy_fd,
+                            0.0,
+                        )
+                        nt.links.new(uv1.outputs["UV"], fd_map.inputs["Vector"])
+
+                        tex_n = nt.nodes.get("Milastra_Face_Decal") or nt.nodes.new("ShaderNodeTexImage")
+                        tex_n.name = "Milastra_Face_Decal"
+                        tex_n.image = img
+                        tex_n.extension = "CLIP"
+                        tex_n.location = (-550, -450)
+                        nt.links.new(fd_map.outputs["Vector"], tex_n.inputs["Vector"])
+
+                        cur_src = diff_in.links[0].from_socket
+                        if cur_src.node.name != "Milastra_Face_Decal_Mix":
+                            mix = nt.nodes.get("Milastra_Face_Decal_Mix") or nt.nodes.new("ShaderNodeMix")
+                            mix.name = "Milastra_Face_Decal_Mix"
+                            mix.data_type = "RGBA"
+                            mix.blend_type = "MIX"
+                            mix.location = (-220, -450)
+                            for l in list(diff_in.links):
+                                nt.links.remove(l)
+                            nt.links.new(tex_n.outputs["Alpha"], mix.inputs[0])
+                            nt.links.new(cur_src, mix.inputs[6])
+                            nt.links.new(tex_n.outputs["Color"], mix.inputs[7])
+                            nt.links.new(mix.outputs[2], diff_in)
+
+                if textures.get("_LipMakeupTex") and numbers.get("_UseLipMakeup", 1):
+                    tex_path = _find_texture_by_stem(extract_dir, textures["_LipMakeupTex"])
+                    if tex_path:
+                        img = bpy.data.images.load(tex_path, check_existing=True)
+                        try:
+                            img.colorspace_settings.name = "sRGB"
+                            img.alpha_mode = "STRAIGHT"
+                        except Exception:
+                            pass
+                        uv1 = nt.nodes.get("Milastra_UV1") or nt.nodes.new("ShaderNodeUVMap")
+                        uv1.name = "Milastra_UV1"
+                        uv1.uv_map = "UV1"
+                        uv1.location = (-1000, -720)
+
+                        # Map UV1 mouth region (u~0.41..0.59, lip_crease_v~0.29) -> Lipstick 256x256 (center u=0.5, v=0.58)
+                        lm_map = nt.nodes.get("Milastra_Lip_Makeup_Map") or nt.nodes.new("ShaderNodeMapping")
+                        lm_map.name = "Milastra_Lip_Makeup_Map"
+                        lm_map.vector_type = "POINT"
+                        lm_map.location = (-780, -720)
+                        sx_lm, sy_lm = 4.0, 4.0
+                        lm_map.inputs["Scale"].default_value = (sx_lm, sy_lm, 1.0)
+                        lm_map.inputs["Location"].default_value = (0.5 - 0.5 * sx_lm, 0.58 - 0.29 * sy_lm, 0.0)
+                        nt.links.new(uv1.outputs["UV"], lm_map.inputs["Vector"])
+
+                        tex_n = nt.nodes.get("Milastra_Lip_Makeup") or nt.nodes.new("ShaderNodeTexImage")
+                        tex_n.name = "Milastra_Lip_Makeup"
+                        tex_n.image = img
+                        tex_n.extension = "CLIP"
+                        tex_n.location = (-550, -720)
+                        nt.links.new(lm_map.outputs["Vector"], tex_n.inputs["Vector"])
+
+                        cur_src = diff_in.links[0].from_socket
+                        if cur_src.node.name != "Milastra_Lip_Makeup_Mix":
+                            mix = nt.nodes.get("Milastra_Lip_Makeup_Mix") or nt.nodes.new("ShaderNodeMix")
+                            mix.name = "Milastra_Lip_Makeup_Mix"
+                            mix.data_type = "RGBA"
+                            mix.blend_type = "MIX"
+                            mix.location = (-220, -720)
+                            for l in list(diff_in.links):
+                                nt.links.remove(l)
+                            nt.links.new(tex_n.outputs["Alpha"], mix.inputs[0])
+                            nt.links.new(cur_src, mix.inputs[6])
+                            nt.links.new(tex_n.outputs["Color"], mix.inputs[7])
+                            nt.links.new(mix.outputs[2], diff_in)
+
+    return applied_skin_tone
+
+
 def apply_milastra_face_skin_tint():
     """Apply Milastra post-setup material fixes (SubXX split, BaseBody skin, Face tint, Outlines)."""
     if not _is_milastra_scene():
@@ -722,7 +1076,9 @@ def apply_milastra_face_skin_tint():
     extract_dir = _find_extract_dir_for_milastra()
     _fix_milastra_sub_materials(extract_dir)
     _fix_milastra_missing_mat_json_defaults()
-    _fix_milastra_basebody_real_skin_diffuse(extract_dir)
+    applied_override_skin = _apply_milastra_override_jsons(extract_dir)
+    if not applied_override_skin:
+        _fix_milastra_basebody_real_skin_diffuse(extract_dir)
     _restore_milastra_face_shadow()
     try:
         from setup_wizard.ui.character_settings_tabs import hide_registered_rig_layers
@@ -797,12 +1153,13 @@ class MILASTRA_OT_SetupWizardUI(Operator, ImportHelper, CustomOperatorProperties
 
     gender: EnumProperty(
         name="Base Model",
-        description="Select Girl or Boy BaseBody",
+        description="Auto-detect Girl or Boy BaseBody",
         items=[
+            ("AUTO", "Auto", "Automatically detect Girl or Boy BaseBody"),
             ("GIRL", "Girl", "Use Girl BaseBody (Beyd_Avatar_Girl)"),
             ("BOY", "Boy", "Use Boy BaseBody (Beyd_Avatar_Boy)"),
         ],
-        default="GIRL",
+        default="AUTO",
     )
 
     def draw(self, context):

@@ -19,3 +19,19 @@ def parse_milastra_part_name(name: str):
     if part == "BaseBody":
         return "Body"
     return part
+
+
+def extract_milastra_variant_id(name: str):
+    """Extract the variant ID token (e.g. 'p0111', 's0195', 'common_01', 'default001') from a Beyd_Avatar_* name."""
+    if not name or not name.startswith("Beyd_Avatar_"):
+        return None
+    stem = os.path.splitext(name)[0]
+    parts = stem.split("_")
+    if len(parts) < 5:
+        return None
+    token = parts[4].lower()
+    if token == "common" and len(parts) >= 6:
+        return f"common_{parts[5].lower()}"
+    if token == "tex":
+        return None
+    return token

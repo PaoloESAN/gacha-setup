@@ -248,6 +248,9 @@ def _is_color_wheel(obj_or_mat) -> bool:
 
 
 def _ensure_channel_packed(image):
+    if image is not None and image.get("_sp_source"):
+        # SP diffuse and data textures have distinct channel conventions.
+        return
     if image is not None and getattr(image, "alpha_mode", None) != 'CHANNEL_PACKED':
         try:
             image.alpha_mode = 'CHANNEL_PACKED'

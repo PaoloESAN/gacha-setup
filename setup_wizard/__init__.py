@@ -53,6 +53,10 @@ else:
     )
     from setup_wizard.ui.sp_character_settings import (
         SP_OT_ResetCharacterSettings,
+        SP_OT_TimePreset,
+        SP_OT_UpdateShadows,
+        SP_OT_AddBlush,
+        SP_OT_UpdateEyes,
         SP_PT_CharacterSettings,
         register as register_sp_properties,
         unregister as unregister_sp_properties,
@@ -394,6 +398,10 @@ else:
         SP_OT_FinishSetup,
         SP_OT_CreateShapekeyPanel,
         SP_OT_ResetCharacterSettings,
+        SP_OT_TimePreset,
+        SP_OT_UpdateShadows,
+        SP_OT_AddBlush,
+        SP_OT_UpdateEyes,
         SP_PT_CharacterSettings,
     ]
 
