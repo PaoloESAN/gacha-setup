@@ -653,7 +653,7 @@ def setup_face_expressions(arm):
         if _expression_engine_links(tree, selector, output):
             from setup_wizard.utils.genshin_engine_nodes import configure_genshin_engine_nodes
             configure_genshin_engine_nodes([material])
-        if is_goo_engine():
+        if is_goo_engine() or bpy.app.version < (4, 2, 0):
             cover_faces = polygons if expression_mesh == face else range(len(expression_mesh.data.polygons))
             _native_cover_visibility(expression_mesh, cover_faces, center)
             if expression_mesh != face:

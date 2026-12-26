@@ -136,6 +136,7 @@ Thanks to all those who collaborated on the original project:
 * **[Michael](https://www.youtube.com/watch?v=EN79SfbcvIE)** — [Instagram](https://www.instagram.com/raphaelgonemad/)
 * **[omokazu](https://www.tiktok.com/@omodotkazu)** — Durin & Mitya reviewer · [TikTok](https://www.tiktok.com/@omodotkazu) | [X](https://x.com/omodotkazu)
 * **[Dimi sama](https://github.com/Dimi-Sama)** — [GitHub](https://github.com/Dimi-Sama)
+* **[@seraphyaa](https://www.instagram.com/seraphyaa/)** — Milastra details · [Instagram](https://www.instagram.com/seraphyaa/)
 
 ---
 

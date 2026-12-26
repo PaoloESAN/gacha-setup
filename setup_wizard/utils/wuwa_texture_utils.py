@@ -464,6 +464,7 @@ def load_wuwa_json_material_parameters(folder: str) -> Dict[str, Dict[str, Any]]
                 "use_xinghen": bool(switches.get("UseXingHen", False)),
                 "fur_tex": fur_tex_stem,
                 "star_tex": star_tex_stem,
+                "opacity_mask_clip_value": float(base_props.get("OpacityMaskClipValue", 0.3333)),
                 "switches": switches,
                 "scalars": scalars,
                 "colors": colors,

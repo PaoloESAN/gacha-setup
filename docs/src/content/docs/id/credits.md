@@ -82,6 +82,13 @@ description: Ucapan terima kasih, kontributor, dan kredit aset.
 - **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)** — Detail shader · [X](https://x.com/Gladius_Tyrfing)
 - **[Llama](https://github.com/OctavoPE)** — Rig · [GitHub](https://github.com/OctavoPE) · [X](https://x.com/Llama3D)
 
+### Milastra Wonderland
+
+- **[@Festivity](https://github.com/festivities)** — Shader Genshin & Milastra · [GitHub](https://github.com/festivities) · [YouTube](https://www.youtube.com/channel/UCXCTHNBA8TVs0s5aQuNtWwg) · [X](https://x.com/festivizing)
+- **starriia** — Shader untuk Goo Engine
+- **[Llama](https://github.com/OctavoPE)** — Rig · [GitHub](https://github.com/OctavoPE) · [X](https://x.com/Llama3D)
+- **[@seraphyaa](https://www.instagram.com/seraphyaa/)** — Detail Milastra · [Instagram](https://www.instagram.com/seraphyaa/)
+
 ### Lainnya
 
 - **[Llama](https://github.com/OctavoPE)** · [GitHub](https://github.com/OctavoPE) · [X](https://x.com/Llama3D)
@@ -114,6 +121,7 @@ description: Ucapan terima kasih, kontributor, dan kredit aset.
 - **[Michael](https://www.youtube.com/watch?v=EN79SfbcvIE)** — [Instagram](https://www.instagram.com/raphaelgonemad/)
 - **Yolu**
 - **[Dimi sama](https://github.com/Dimi-Sama)** — [GitHub](https://github.com/Dimi-Sama)
+- **[@seraphyaa](https://www.instagram.com/seraphyaa/)** — Detail Milastra · [Instagram](https://www.instagram.com/seraphyaa/)
 
 <div class="disclaimer-text">
   <strong>Pernyataan:</strong> Alat ini merupakan proyek sumber terbuka independen dan tidak berafiliasi dengan, didukung, atau disponsori oleh HoYoverse, Kuro Games, Hotta Studio, Perfect World Games, maupun Hypergryph. Seluruh aset gim, merek dagang, dan nama karakter merupakan milik pemiliknya masing-masing. Add-on ini tidak menyertakan aset atau model berhak cipta.

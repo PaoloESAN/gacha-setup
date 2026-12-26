@@ -97,6 +97,10 @@ def fix_mitya_face_uvs(meshes: List[object]) -> int:
         finally:
             bm.free()
 
+        uv1 = me.uv_layers.get("UV1")
+        if uv1 is None:
+            uv1 = me.uv_layers.new(name="UV1")
+
         for comp in components:
             loop_indices = [li for pi in comp for li in me.polygons[pi].loop_indices]
             if not loop_indices:
@@ -108,6 +112,10 @@ def fix_mitya_face_uvs(meshes: List[object]) -> int:
                 continue
             du = _UV_DU if u_avg > 0.5 else -_UV_DU
             for li in loop_indices:
+                # Preserve the unshifted Face SDF UV coordinates in UV1 before shifting UV0
+                # (BetterFBX imports a pre-shifted UV1 from Mitya.fbx, so copying here
+                # ensures UV1 always holds the unshifted SDF layout regardless of importer).
+                uv1.data[li].uv = uv0.data[li].uv.copy()
                 uv0.data[li].uv[0] += du
                 uv0.data[li].uv[1] += _UV_DV
             shifted_islands += 1
@@ -120,6 +128,36 @@ def fix_mitya_face_uvs(meshes: List[object]) -> int:
     return shifted_islands
 
 
+def _find_gi_face_shader_node(nt):
+    """Returns the GI Face shader group node (PrimoToon in v4.0, Face Shader in v3.4)."""
+    for name in ("PrimoToon", "Face Shader"):
+        node = nt.nodes.get(name)
+        if node is not None and node.type == "GROUP" and getattr(node, "node_tree", None):
+            return node
+    for node in nt.nodes:
+        if (
+            node.type == "GROUP"
+            and getattr(node, "node_tree", None)
+            and "gi face" in node.node_tree.name.lower()
+        ):
+            return node
+    return None
+
+
+def _route_tex_node_to_uv1(node_tree, tex_node, uv_node_name: str) -> None:
+    """Connects a ShaderNodeUVMap(uv_map='UV1') into tex_node.inputs['Vector']."""
+    if tex_node is None:
+        return
+    vec_in = tex_node.inputs.get("Vector")
+    if vec_in is None:
+        return
+    uv1_node = node_tree.nodes.get(uv_node_name) or node_tree.nodes.new("ShaderNodeUVMap")
+    uv1_node.name = uv_node_name
+    uv1_node.uv_map = "UV1"
+    uv1_node.location = (tex_node.location.x - 260.0, tex_node.location.y)
+    node_tree.links.new(uv1_node.outputs["UV"], vec_in)
+
+
 def fix_mitya_face_expressions_material(mat) -> bool:
     """Routes Face_Diffuse through UV0 and Diffuse Alpha through UV1 on Face - Expressions."""
     nt = getattr(mat, "node_tree", None)
@@ -127,11 +165,11 @@ def fix_mitya_face_expressions_material(mat) -> bool:
         return False
 
     face_diffuse = nt.nodes.get("Face_Diffuse")
-    primotoon = nt.nodes.get("PrimoToon")
-    if face_diffuse is None or primotoon is None:
+    face_shader = _find_gi_face_shader_node(nt)
+    if face_diffuse is None or face_shader is None:
         return False
 
-    alpha_in = primotoon.inputs.get("Diffuse Alpha")
+    alpha_in = face_shader.inputs.get("Diffuse Alpha")
     if alpha_in is None:
         return False
 
@@ -165,14 +203,14 @@ def fix_mitya_face_expressions_material(mat) -> bool:
 
 
 def fix_mitya_new_pupil_material(mat) -> bool:
-    """Enables Toggle Lightmap AO on Mitya's New Pupil PrimoToon node."""
+    """Enables Lightmap AO on Mitya's New Pupil shader node (v4.0 PrimoToon & v3.4 Body Shader)."""
     nt = getattr(mat, "node_tree", None)
     if not nt:
         return False
-    primotoon = nt.nodes.get("PrimoToon")
-    if primotoon is None:
+    shader = nt.nodes.get("PrimoToon") or nt.nodes.get("Body Shader")
+    if shader is None:
         return False
-    sock = primotoon.inputs.get("Toggle Lightmap AO")
+    sock = shader.inputs.get("Toggle Lightmap AO") or shader.inputs.get("Use Lightmap AO")
     if sock is None:
         return False
     target_val = True if getattr(sock, "type", "") == "BOOLEAN" else 1.0
@@ -183,34 +221,28 @@ def fix_mitya_new_pupil_material(mat) -> bool:
 
 
 def fix_mitya_face_shadow_uv1(mats: Set[object]) -> bool:
-    """Routes Shadow Alpha and Face Factor through UV1 for Mitya's face materials.
+    """Routes Face_Shadow and Face Factor through UV1 for Mitya's face materials.
 
     Because Mitya's Face UV0 shifts the eye-socket islands out of the blush
-    alpha region, both Shadow Alpha (Face_Shadow) and Face Factor (UV Map) must
-    sample the untouched UV1 layout so the SDF face shadow does not shift around
-    the eyes and cheek. Uses dedicated Mitya copies so other characters in the
-    scene are unaffected.
+    alpha region, both Face_Shadow and Face Factor (UV Map) must sample the
+    untouched UV1 layout so the SDF face shadow does not shift around the eyes
+    and cheek. Supports both PrimoToon v4.0 (Shadow Alpha + Face Factor) and
+    v3.4/Performance (direct Face_Shadow in HoYoverse - GI Face & Face Factor).
+    Uses dedicated Mitya copies so other characters in the scene are unaffected.
     """
     base_shadow_alpha = bpy.data.node_groups.get("Shadow Alpha")
-    if not base_shadow_alpha:
-        return False
+    mitya_shadow_alpha = None
+    if base_shadow_alpha is not None:
+        mitya_shadow_alpha = bpy.data.node_groups.get("Shadow Alpha (Mitya)")
+        if mitya_shadow_alpha is None:
+            mitya_shadow_alpha = base_shadow_alpha.copy()
+            mitya_shadow_alpha.name = "Shadow Alpha (Mitya)"
 
-    mitya_shadow_alpha = bpy.data.node_groups.get("Shadow Alpha (Mitya)")
-    if mitya_shadow_alpha is None:
-        mitya_shadow_alpha = base_shadow_alpha.copy()
-        mitya_shadow_alpha.name = "Shadow Alpha (Mitya)"
-
-    face_shadow = mitya_shadow_alpha.nodes.get("Face_Shadow")
-    base_face_shadow = base_shadow_alpha.nodes.get("Face_Shadow")
-    if face_shadow is not None and base_face_shadow is not None and base_face_shadow.image is not None:
-        face_shadow.image = base_face_shadow.image
-
-    if face_shadow is not None:
-        uv1_node = mitya_shadow_alpha.nodes.get("UV1_FaceShadow") or mitya_shadow_alpha.nodes.new("ShaderNodeUVMap")
-        uv1_node.name = "UV1_FaceShadow"
-        uv1_node.uv_map = "UV1"
-        uv1_node.location = (face_shadow.location.x - 260.0, face_shadow.location.y)
-        mitya_shadow_alpha.links.new(uv1_node.outputs["UV"], face_shadow.inputs["Vector"])
+        face_shadow = mitya_shadow_alpha.nodes.get("Face_Shadow")
+        base_face_shadow = base_shadow_alpha.nodes.get("Face_Shadow")
+        if face_shadow is not None and base_face_shadow is not None and base_face_shadow.image is not None:
+            face_shadow.image = base_face_shadow.image
+        _route_tex_node_to_uv1(mitya_shadow_alpha, face_shadow, "UV1_FaceShadow")
 
     base_face_factor = bpy.data.node_groups.get("Face Factor")
     mitya_face_factor = None
@@ -219,11 +251,23 @@ def fix_mitya_face_shadow_uv1(mats: Set[object]) -> bool:
         if mitya_face_factor is None:
             mitya_face_factor = base_face_factor.copy()
             mitya_face_factor.name = "Face Factor (Mitya)"
-        for node in mitya_face_factor.nodes:
+        for node in list(mitya_face_factor.nodes):
             if node.type == "UVMAP":
                 node.uv_map = "UV1"
-            elif node.type == "GROUP" and node.node_tree in (base_shadow_alpha, mitya_shadow_alpha):
+            elif node.type == "TEX_IMAGE" and "face_shadow" in node.name.lower():
+                base_fs = base_face_factor.nodes.get(node.name)
+                if base_fs is not None and base_fs.image is not None:
+                    node.image = base_fs.image
+                _route_tex_node_to_uv1(mitya_face_factor, node, f"UV1_{node.name}")
+            elif (
+                mitya_shadow_alpha is not None
+                and node.type == "GROUP"
+                and node.node_tree in (base_shadow_alpha, mitya_shadow_alpha)
+            ):
                 node.node_tree = mitya_shadow_alpha
+
+    if mitya_shadow_alpha is None and mitya_face_factor is None:
+        return False
 
     updated = False
     for mat in mats:
@@ -233,25 +277,31 @@ def fix_mitya_face_shadow_uv1(mats: Set[object]) -> bool:
         low = mat.name.lower()
         if "outline" in low or "face" not in low:
             continue
-        primotoon = nt.nodes.get("PrimoToon")
-        if primotoon is None or primotoon.type != "GROUP" or not primotoon.node_tree:
+        face_shader = _find_gi_face_shader_node(nt)
+        if face_shader is None or not face_shader.node_tree:
             continue
-        if primotoon.node_tree.name == "HoYoverse - GI Face (Mitya)":
+        if face_shader.node_tree.name == "HoYoverse - GI Face (Mitya)":
             continue
-        if "gi face" not in primotoon.node_tree.name.lower():
+        if "gi face" not in face_shader.node_tree.name.lower():
             continue
 
+        base_gi_face = face_shader.node_tree
         mitya_gi_face = bpy.data.node_groups.get("HoYoverse - GI Face (Mitya)")
         if mitya_gi_face is None:
-            mitya_gi_face = primotoon.node_tree.copy()
+            mitya_gi_face = base_gi_face.copy()
             mitya_gi_face.name = "HoYoverse - GI Face (Mitya)"
-        for node in mitya_gi_face.nodes:
+        for node in list(mitya_gi_face.nodes):
             if node.type == "GROUP":
-                if node.node_tree in (base_shadow_alpha, mitya_shadow_alpha):
+                if mitya_shadow_alpha is not None and node.node_tree in (base_shadow_alpha, mitya_shadow_alpha):
                     node.node_tree = mitya_shadow_alpha
                 elif mitya_face_factor is not None and node.node_tree in (base_face_factor, mitya_face_factor):
                     node.node_tree = mitya_face_factor
-        primotoon.node_tree = mitya_gi_face
+            elif node.type == "TEX_IMAGE" and "face_shadow" in node.name.lower():
+                base_fs = base_gi_face.nodes.get(node.name)
+                if base_fs is not None and base_fs.image is not None:
+                    node.image = base_fs.image
+                _route_tex_node_to_uv1(mitya_gi_face, node, f"UV1_{node.name}")
+        face_shader.node_tree = mitya_gi_face
         updated = True
 
     return updated
