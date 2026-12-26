@@ -41,6 +41,9 @@ class HSR_PT_Setup_Wizard_UI_Layout(Panel, HonkaiStarRailUIRenderChecker):
         settings_header.label(text="Setup Settings", icon="PREFERENCES")
 
         settings_col = settings_box.column()
+        row_by = settings_col.row(align=True)
+        row_by.alignment = 'LEFT'
+        row_by.label(text="Shader made by Festivity")
         props = context.scene.character_rigger_props
         settings_col.prop(props, "disable_rigging", text="Disable Rigging")
 

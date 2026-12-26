@@ -280,6 +280,22 @@ class CSW_PT_Unified_Character_Setup_Wizard_UI_Layout(Panel):
         isolation_service.draw_setup_status_box(main_box, context, run_entire_setup_column)
 
 
+STATIC_SHADER_CREDITS = {
+    GameType.HONKAI_STAR_RAIL.name: "Shader made by Festivity",
+    GameType.WUTHERING_WAVES.name: "Shader made by nytsjared",
+    GameType.ARKNIGHTS_ENDFIELD.name: "Shader made by Xiyang",
+    GameType.PUNISHING_GRAY_RAVEN.name: "Shader made by nytsjared",
+    GameType.HONKAI_IMPACT_3RD.name: "Shader made by max",
+    GameType.HONKAI_NEXUS_ANIMA.name: "Shader made by stalomeow",
+}
+
+
+def draw_shader_credit_row(layout, text, alignment='RIGHT'):
+    row_by = layout.row(align=True)
+    row_by.alignment = alignment
+    row_by.label(text=text)
+
+
 def draw_file_browser_setup_settings(layout, context, game_type=None, operator=None):
     """Draw unified Setup Settings inside the file browser operator panel."""
     selected_game = game_type or getattr(context.scene, "game_type_dropdown", GameType.GENSHIN_IMPACT.name)
@@ -291,22 +307,30 @@ def draw_file_browser_setup_settings(layout, context, game_type=None, operator=N
     settings_col = settings_box.column()
     props = getattr(context.scene, "character_rigger_props", None)
 
-    # 1. Shader settings
+    # 1. Shader settings & credits
     has_shader = False
     if selected_game in (GameType.GENSHIN_IMPACT.name, GameType.MILASTRA_WONDERLAND.name):
         from setup_wizard.ui.gi_ui_setup_wizard_menu import draw_gi_shader_choice
         has_shader = draw_gi_shader_choice(settings_col, context.scene)
-    if (selected_game == GameType.ZENLESS_ZONE_ZERO.name
-            and bpy.app.version >= (5, 2, 0) and hasattr(context.scene, "zzz_shader_type")):
-        settings_col.prop(context.scene, "zzz_shader_type", text="Shader")
+    elif selected_game == GameType.ZENLESS_ZONE_ZERO.name:
+        if bpy.app.version >= (5, 2, 0) and hasattr(context.scene, "zzz_shader_type"):
+            settings_col.prop(context.scene, "zzz_shader_type", text="Shader")
+            if getattr(context.scene, "zzz_shader_type", "LEGACY") == "KYTHERA":
+                draw_shader_credit_row(settings_col, "Made by Kythera", alignment='RIGHT')
+            else:
+                draw_shader_credit_row(settings_col, "Made by BonnyAnimations, Aiko, Just Scaasi", alignment='RIGHT')
+        else:
+            draw_shader_credit_row(settings_col, "Shader made by BonnyAnimations, Aiko, Just Scaasi", alignment='LEFT')
         has_shader = True
-        if getattr(context.scene, "zzz_shader_type", "LEGACY") == "KYTHERA":
-            row_by = settings_col.row(align=True)
-            row_by.alignment = 'RIGHT'
-            row_by.label(text="Made by Kythera")
-    if selected_game == GameType.SILVER_PALACE.name:
+    elif selected_game == GameType.SILVER_PALACE.name:
         from setup_wizard.ui.sp_character_settings import draw_sp_shader_choice
         has_shader = draw_sp_shader_choice(settings_col, context.scene)
+        if not has_shader:
+            draw_shader_credit_row(settings_col, "Shader made by Zutomi, Gladius Tyrfing", alignment='LEFT')
+            has_shader = True
+    elif selected_game in STATIC_SHADER_CREDITS:
+        draw_shader_credit_row(settings_col, STATIC_SHADER_CREDITS[selected_game], alignment='LEFT')
+        has_shader = True
     if has_shader:
         settings_col.separator(factor=0.6)
 
