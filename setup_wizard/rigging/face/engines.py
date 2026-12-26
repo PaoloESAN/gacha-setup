@@ -183,6 +183,19 @@ def build_face_rig(
                 context, rig, face_mesh, head_bone=head_bone, **options
             )
         if engine_id == "isaac_3d":
+            if options.get("bone_map") is not None or options.get("use_isaac_blend", False) or face_mesh is None:
+                from setup_wizard.rigging.face.isaac_3d import attach_isaac_3d_face_rig
+
+                res = attach_isaac_3d_face_rig(
+                    context,
+                    rig,
+                    head_bone=head_bone,
+                    bone_map=options.get("bone_map"),
+                    bind_mode=options.get("bind_mode", "constraint"),
+                    clear_dumb_face_bones=bool(options.get("clear_dumb_face_bones", False)),
+                    blend_path=options.get("blend_path"),
+                )
+                return bool(res.get("ok"))
             from setup_wizard.character_rig_setup.hsr_face_rig import attach_hsr_face_rig
 
             return bool(attach_hsr_face_rig(context, face_mesh, **options))

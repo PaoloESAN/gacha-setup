@@ -448,7 +448,136 @@ for side in (".L", ".R"):
         finger_verified += 1
 assert finger_verified >= 8, f"Expected >= 8 finger masters verified, got {finger_verified}"
 
-print(f"ROOTSHAPES_AUDIT_PASS rig={rig.name} checked={checked} fingers={finger_verified}")
+# ---------------------------------------------------------------------------
+# Universal Full-Rig Health Audit (applies to ALL 11 games in one place):
+# 1. IK limb arrows & heels collection membership (never hidden in Other)
+# 2. Center-bone X-flip alignment (Ctrl+C / Ctrl+Shift+V pose mirror readiness)
+# 3. Left/Right limb control symmetry
+# 4. Arm/forearm twist bone parenting (no elbow/shoulder tearing)
+# 5. Hand/wrist rotation propagation to DEF-hand + elbow chain continuity
+# ---------------------------------------------------------------------------
+rig_scale = max(0.5, head_z / 1.4)
+
+# 1. IK limb arrows & heels must live in their respective IK collections, never Other
+for side in ("L", "R"):
+    for bname, exp_coll in (
+        (f"upper_arm_ik.{side}", f"Arm.{side} (IK)"),
+        (f"thigh_ik.{side}", f"Leg.{side} (IK)"),
+        (f"foot_heel_ik.{side}", f"Leg.{side} (IK)"),
+        (f"toe_ik.{side}", f"Leg.{side} (IK)"),
+    ):
+        dbone = rig.data.bones.get(bname)
+        if dbone is not None:
+            bcolls = [c.name for c in dbone.collections]
+            assert exp_coll in bcolls, f"{bname}: expected collection {exp_coll!r}, got {bcolls}"
+            assert not any(c in ("Other", "Others") for c in bcolls), (
+                f"{bname}: IK control must NOT be in Other/Others, got {bcolls}"
+            )
+
+# 2. Center-bone pose X-flip alignment (catches roll bugs like WuWa head/neck)
+center_checked = 0
+for cname in ("hips", "chest", "neck", "head", "torso"):
+    cb = rig.data.bones.get(cname)
+    if cb is None:
+        continue
+    local_x_w = (mw3 @ cb.matrix_local.to_3x3().col[0]).normalized()
+    assert abs(local_x_w.x) > 0.85 and abs(local_x_w.y) < 0.45 and abs(local_x_w.z) < 0.45, (
+        f"{cname}: center bone local X not aligned with world +/-X for pose X-flip: "
+        f"{tuple(round(c, 3) for c in local_x_w)}"
+    )
+    center_checked += 1
+assert center_checked >= 3, f"Expected >= 3 center bones verified for X-flip symmetry, got {center_checked}"
+
+# 3. Left/Right limb control mirror symmetry
+sym_tol = 0.08 * rig_scale
+sym_checked = 0
+for base in ("shoulder", "upper_arm_ik", "hand_ik", "thigh_ik", "foot_ik"):
+    bl = rig.data.bones.get(f"{base}.L")
+    br = rig.data.bones.get(f"{base}.R")
+    if bl is None or br is None:
+        continue
+    hl = rig.matrix_world @ bl.head_local
+    hr = rig.matrix_world @ br.head_local
+    assert hl.x * hr.x < 0, f"{base}.L/R not on opposite sides of X axis: L.x={hl.x:.3f}, R.x={hr.x:.3f}"
+    assert abs(hl.x + hr.x) < sym_tol, f"{base}.L/R X asymmetry: L.x={hl.x:.3f}, R.x={hr.x:.3f} (tol {sym_tol:.3f})"
+    assert abs(hl.y - hr.y) < sym_tol, f"{base}.L/R Y asymmetry: L.y={hl.y:.3f}, R.y={hr.y:.3f} (tol {sym_tol:.3f})"
+    assert abs(hl.z - hr.z) < sym_tol, f"{base}.L/R Z asymmetry: L.z={hl.z:.3f}, R.z={hr.z:.3f} (tol {sym_tol:.3f})"
+    sym_checked += 1
+assert sym_checked >= 4, f"Expected >= 4 symmetric L/R limb control pairs, got {sym_checked}"
+
+# 4. Arm & forearm twist bone parenting audit (catches HI3-style arm tearing)
+for b in rig.data.bones:
+    if b.name.startswith(("DEF-", "ORG-", "MCH-")):
+        continue
+    low = b.name.lower()
+    is_fore_twist = any(k in low for k in ("foretwist", "forearmtwist", "forearm_twist"))
+    is_up_twist = any(k in low for k in ("uparmtwist", "upperarmtwist", "upperarm_twist"))
+    if not (is_fore_twist or is_up_twist):
+        continue
+    assert b.parent is not None, f"Arm twist bone {b.name!r} has no parent!"
+    p_low = b.parent.name.lower()
+    if is_fore_twist:
+        assert any(k in p_low for k in ("forearm", "hand", "foretwist", "forearmtwist", "forearm_twist")), (
+            f"Forearm twist bone {b.name!r} has invalid parent {b.parent.name!r} (will tear elbow when bent)"
+        )
+    else:
+        assert any(k in p_low for k in ("upper_arm", "upperarm", "uparm", "arm")), (
+            f"Upper-arm twist bone {b.name!r} has invalid parent {b.parent.name!r} (will tear shoulder when raised)"
+        )
+
+# 5. Hand/wrist rotation propagation to DEF-hand + elbow chain continuity
+hands_verified = 0
+for side in ("L", "R"):
+    def_hand = rig.pose.bones.get(f"DEF-hand.{side}")
+    if def_hand is None:
+        continue
+    # Elbow chain continuity in rest pose
+    def_up = rig.data.bones.get(f"DEF-upper_arm.{side}.001") or rig.data.bones.get(f"DEF-upper_arm.{side}")
+    def_fa = rig.data.bones.get(f"DEF-forearm.{side}")
+    if def_up is not None and def_fa is not None:
+        gap = (def_fa.head_local - def_up.tail_local).length
+        assert gap < 0.05 * rig_scale, (
+            f"Elbow gap between {def_up.name} tail and {def_fa.name} head is {gap:.4f}m"
+        )
+
+    # Pick whichever hand controller is currently active (IK vs FK)
+    arm_parent = rig.pose.bones.get(f"upper_arm_parent.{side}")
+    ik_fk_val = arm_parent.get("IK_FK", 0.0) if arm_parent is not None else 0.0
+    ctrl_name = f"hand_fk.{side}" if float(ik_fk_val) >= 0.5 else f"hand_ik.{side}"
+    ctrl = rig.pose.bones.get(ctrl_name) or rig.pose.bones.get(f"hand_ik.{side}") or rig.pose.bones.get(f"hand_fk.{side}")
+    if ctrl is None:
+        continue
+
+    old_rm = ctrl.rotation_mode
+    old_rot_e = ctrl.rotation_euler.copy()
+    old_rot_q = ctrl.rotation_quaternion.copy()
+    ctrl.rotation_mode = "XYZ"
+    ctrl.rotation_euler = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    q0 = def_hand.matrix.to_quaternion().copy()
+
+    # Rotate 45 deg on local X and local Z; DEF-hand must follow cleanly
+    for axis_idx, label in ((0, "X"), (2, "Z")):
+        e = [0.0, 0.0, 0.0]
+        e[axis_idx] = _math.radians(45.0)
+        ctrl.rotation_euler = tuple(e)
+        bpy.context.view_layer.update()
+        ang_deg = _math.degrees(def_hand.matrix.to_quaternion().rotation_difference(q0).angle)
+        assert ang_deg >= 25.0, (
+            f"{ctrl.name} local {label} +45deg rotation barely rotated {def_hand.name} ({ang_deg:.1f}deg)"
+        )
+
+    ctrl.rotation_euler = old_rot_e
+    ctrl.rotation_quaternion = old_rot_q
+    ctrl.rotation_mode = old_rm
+    bpy.context.view_layer.update()
+    hands_verified += 1
+assert hands_verified == 2, f"Expected both L and R hands verified for rotation, got {hands_verified}"
+
+print(
+    f"ROOTSHAPES_AUDIT_PASS rig={rig.name} checked={checked} fingers={finger_verified} "
+    f"center={center_checked} sym={sym_checked} hands={hands_verified}"
+)
 """
     audit_script = tmp_path / "audit_rootshapes.py"
     audit_script.write_text(inspect_code, encoding="utf-8")

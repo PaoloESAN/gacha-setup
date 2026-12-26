@@ -581,20 +581,18 @@ def rig_character(
     if hasattr(rigifyr.data, "display_type"):
         rigifyr.data.display_type = "STICK"
 
-    # 9. Append and assign custom bone shapes from RootShape.blend
+    # 9. Append and assign custom bone shapes from RootShape.blend in ONE batch load pass
     try:
         if file_path:
-            path_to_file = file_path if "/Collection" in file_path else file_path + "/Collection"
-            for coll_name in ["append_Root", "append_Eyes", "append_Pelvis", "append_Foot", "append_Hand", "append_Face Plate"]:
-                try:
-                    bpy.ops.wm.append(filename=coll_name, directory=path_to_file)
-                except Exception:
-                    pass
-            try:
-                path_to_objs = file_path if "/Object" in file_path else file_path + "/Object"
-                bpy.ops.wm.append(filename="setting-circle", directory=path_to_objs)
-            except Exception:
-                pass
+            blend_file = file_path.split("/Collection")[0].split("/Object")[0]
+            from setup_wizard.rigging.perf_helpers import batch_load_rootshape_collections
+
+            batch_load_rootshape_collections(
+                blend_file,
+                ["append_Root", "append_Eyes", "append_Pelvis", "append_Foot", "append_Hand", "append_Face Plate"],
+                link_to_scene=True,
+                object_names=["setting-circle"],
+            )
     except Exception as e:
         print(f"[AKE RIG] Notice appending bone shapes: {e}")
 

@@ -131,13 +131,36 @@ try:
 
     built = sw_api.face_rig.build_shapekey_panel(bpy.context, arm_obj, face_obj, head_bone="head")
     assert built is True, "build_shapekey_panel returned False"
-    print("OK: face_rig panel, CHARACTER_SETTINGS tab, and check_extension_updates verified")
+
+    # Verify normalized Isaac 3D face rig with arbitrary custom bone_map
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb_head = arm_data.edit_bones["head"]
+    for bname, pos in (("MyEye_L", (0.04, -0.08, 1.58)), ("MyEye_R", (-0.04, -0.08, 1.58)), ("MyJaw", (0.0, -0.06, 1.48))):
+        eb = arm_data.edit_bones.new(bname)
+        eb.head = pos
+        eb.tail = (pos[0], pos[1] - 0.03, pos[2])
+        eb.parent = eb_head
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    isaac_res = sw_api.face_rig.attach_isaac_3d(
+        bpy.context,
+        arm_obj,
+        head_bone="head",
+        bone_map={"eye_l": "MyEye_L", "eye_r": "MyEye_R", "jaw": "MyJaw"},
+    )
+    assert isaac_res["ok"] is True, f"attach_isaac_3d failed: {isaac_res}"
+    assert len(isaac_res["bound_bones"]) == 3, f"Expected 3 bound bones, got {isaac_res}"
+    assert "Eye-Track-Master" in arm_obj.pose.bones
+    assert any(c.name.startswith("SW_Isaac_Rot_") for c in arm_obj.pose.bones["MyEye_L"].constraints)
+    assert any(c.name.startswith("SW_Isaac_Loc_") for c in arm_obj.pose.bones["MyJaw"].constraints)
+    print("OK: face_rig panel, isaac_3d bone_map, CHARACTER_SETTINGS tab, and check_extension_updates verified")
 finally:
     setup_wizard.unregister()
 """
     res = blender_harness.run_snippet(code)
     assert res.returncode == 0, f"Blender failed:\n{res.stdout}\n{res.stderr}"
-    assert "OK: face_rig panel, CHARACTER_SETTINGS tab, and check_extension_updates verified" in res.stdout
+    assert "OK: face_rig panel, isaac_3d bone_map, CHARACTER_SETTINGS tab, and check_extension_updates verified" in res.stdout
 
 
 @pytest.mark.blender_synthetic

@@ -612,14 +612,22 @@ def rig_character(
     # añade, asi que NO se traen (quedarian huerfanos en escena y primo-joint
     # ganaria el OR del star dando un shape distinto al de ZZZ).
     if rigifyr and file_path and os.path.isfile(file_path):
-        _obj_dir = file_path if "/Object" in file_path else file_path + "/Object"
-        for _shape_name in ["root plate.002", "root plate.001", "root plate",
-                            "head-control-shape"]:
-            if bpy.data.objects.get(_shape_name) is None:
-                try:
-                    bpy.ops.wm.append(filename=_shape_name, directory=_obj_dir)
-                except Exception as ex_app:
-                    print(f"[NTE RIG] shape append notice '{_shape_name}': {ex_app}")
+        _needed_shapes = [
+            _sn for _sn in ("root plate.002", "root plate.001", "root plate", "head-control-shape")
+            if bpy.data.objects.get(_sn) is None
+        ]
+        if _needed_shapes:
+            try:
+                from setup_wizard.rigging.perf_helpers import batch_load_rootshape_collections
+
+                batch_load_rootshape_collections(
+                    file_path,
+                    (),
+                    link_to_scene=False,
+                    object_names=_needed_shapes,
+                )
+            except Exception as ex_app:
+                print(f"[NTE RIG] shape batch append notice: {ex_app}")
 
     # Adjust master finger controls size in Edit mode and Pose mode
     if rigifyr:

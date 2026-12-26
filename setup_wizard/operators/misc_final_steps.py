@@ -336,7 +336,11 @@ class WW_OT_FinishSetup(Operator, BasicSetupUIOperator, CustomOperatorProperties
         # Gustling Waters is an EEVEE shader: Shader to RGB is not supported by
         # Cycles and makes its face/material output black. Set it before invoking
         # the remaining steps, not after, so saved results use the right engine.
-        context.scene.render.engine = 'BLENDER_EEVEE'
+        context.scene.render.engine = (
+            'BLENDER_EEVEE_NEXT'
+            if (4, 2, 0) <= bpy.app.version < (5, 0, 0)
+            else 'BLENDER_EEVEE'
+        )
         context.scene.display_settings.display_device = 'sRGB'
         context.scene.view_settings.view_transform = 'Standard'
         context.scene.render.fps = 60

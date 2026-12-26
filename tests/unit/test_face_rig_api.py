@@ -88,3 +88,27 @@ def test_extension_can_register_and_unregister_custom_face_rig_engine():
     removed = scope.unregister_all()
     assert removed.get("face_rig_engines") == 1
     assert sw_api.face_rig.get_spec("my_custom_face", hub=hub) is None
+
+
+def test_isaac_3d_bone_roles_and_bone_map_resolution():
+    roles = sw_api.face_rig.list_isaac_bone_roles()
+    assert roles["eye_l"] == "eye_L"
+    assert roles["eye_r"] == "eye_R"
+    assert roles["jaw"] == "JawdnEnd_M"
+    assert roles["lip_upper_m"] == "lipUpper_M"
+    assert len(roles) >= 30
+
+    resolved = sw_api.face_rig.resolve_isaac_bone_map(
+        {
+            "eye_l": "MyEye_L",
+            "JAW": "MyJaw",
+            "eyebrow_in_r": "BrowIn_R",
+            "UpTeeth": "CustomTeethUp",  # exact Isaac bone name passthrough
+        }
+    )
+    assert resolved == {
+        "eye_L": "MyEye_L",
+        "JawdnEnd_M": "MyJaw",
+        "eyebrow_Inn_R": "BrowIn_R",
+        "UpTeeth": "CustomTeethUp",
+    }

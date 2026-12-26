@@ -56,7 +56,7 @@ def _ensure_wuwa_root_widgets():
     rs_blend = os.path.join(os.path.dirname(os.path.abspath(__file__)), "RootShape.blend")
     if not os.path.isfile(rs_blend):
         return
-    obj_dir = rs_blend + "/Object"
+    needed_shapes = []
     for shape_name in _WUWA_ROOTSHAPE_OBJECTS:
         existing = bpy.data.objects.get(shape_name)
         expected = _WUWA_ROOTSHAPE_VERTS.get(shape_name)
@@ -87,10 +87,14 @@ def _ensure_wuwa_root_widgets():
                         bpy.data.objects.remove(existing, do_unlink=True)
                 except Exception:
                     pass
-            try:
-                bpy.ops.wm.append(filename=shape_name, directory=obj_dir)
-            except Exception as ex_app:
-                print(f"[WUWA RIG] shape append notice '{shape_name}': {ex_app}")
+            needed_shapes.append(shape_name)
+    if needed_shapes:
+        try:
+            from setup_wizard.rigging.perf_helpers import batch_load_rootshape_collections
+
+            batch_load_rootshape_collections(rs_blend, (), link_to_scene=False, object_names=needed_shapes)
+        except Exception as ex_app:
+            print(f"[WUWA RIG] shape batch append notice: {ex_app}")
 
 
 def _assign_wuwa_root_shapes(rig_obj):

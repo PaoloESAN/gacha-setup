@@ -94,14 +94,33 @@ def merge_vertex_groups_fast(
 def batch_load_rootshape_collections(
     blend_path: str,
     collection_names: Sequence[str],
+    *,
+    link_to_scene: bool = False,
+    object_names: Sequence[str] = (),
 ) -> List[Any]:
-    """Load multiple collections from ``RootShape.blend`` in ONE ``libraries.load`` pass."""
+    """Load multiple collections (and optional standalone objects) from a ``.blend`` in ONE ``libraries.load`` pass."""
     import bpy
 
-    wanted_set = set(collection_names)
+    wanted_colls = set(collection_names or ())
+    wanted_objs = set(object_names or ())
     with bpy.data.libraries.load(blend_path, link=False) as (data_from, data_to):
-        data_to.collections = [name for name in data_from.collections if name in wanted_set]
-    return [c for c in data_to.collections if c is not None]
+        if wanted_colls:
+            data_to.collections = [name for name in data_from.collections if name in wanted_colls]
+        if wanted_objs:
+            data_to.objects = [name for name in data_from.objects if name in wanted_objs]
+
+    loaded = [c for c in (getattr(data_to, "collections", None) or ()) if c is not None]
+    if link_to_scene:
+        scene = getattr(bpy.context, "scene", None)
+        root_coll = getattr(scene, "collection", None) if scene else None
+        if root_coll is not None:
+            for coll in loaded:
+                try:
+                    if coll.name not in root_coll.children:
+                        root_coll.children.link(coll)
+                except Exception:
+                    pass
+    return loaded
 
 
 def build_shapekey_slider_bones_batch(

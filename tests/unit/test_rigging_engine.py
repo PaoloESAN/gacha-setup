@@ -658,3 +658,109 @@ def test_generic_armature_name_resolves_from_folder_across_rig_scripts():
         else:
             sys.modules.pop("setup_wizard.character_rig_setup.rig_ui_utils", None)
 
+
+@pytest.mark.unit
+def test_ik_limb_arrows_and_heels_assigned_to_ik_collections_not_other():
+    import sys
+    from types import SimpleNamespace
+    from setup_wizard.rigging.post_rigify_passes import assign_standard_bone_collections
+
+    class _FakeColl:
+        def __init__(self, name):
+            self.name = name
+            self.bones = set()
+
+        def assign(self, bone):
+            self.bones.add(bone.name)
+            if self not in bone.collections:
+                bone.collections.append(self)
+
+        def unassign(self, bone):
+            self.bones.discard(bone.name)
+            if self in bone.collections:
+                bone.collections.remove(self)
+
+    class _FakeColls(dict):
+        def __iter__(self):
+            return iter(self.values())
+
+        def new(self, name):
+            c = _FakeColl(name)
+            self[name] = c
+            return c
+
+        def remove(self, c):
+            self.pop(c.name, None)
+
+    class _FakeBone:
+        def __init__(self, name):
+            self.name = name
+            self.parent = None
+            self.use_deform = False
+            self.collections = []
+
+    class _FakeBones(dict):
+        def __iter__(self):
+            return iter(self.values())
+
+    expected_by_coll = {
+        "Torso (IK)": ["torso", "hips", "chest", "neck", "head"],
+        "Arm.L (IK)": ["shoulder.L", "upper_arm_parent.L", "upper_arm_ik.L", "hand_ik.L", "upper_arm_ik_target.L"],
+        "Arm.R (IK)": ["shoulder.R", "upper_arm_parent.R", "upper_arm_ik.R", "hand_ik.R", "upper_arm_ik_target.R"],
+        "Arm.L (FK)": ["shoulder.L", "upper_arm_parent.L", "upper_arm_fk.L", "forearm_fk.L", "hand_fk.L"],
+        "Arm.R (FK)": ["shoulder.R", "upper_arm_parent.R", "upper_arm_fk.R", "forearm_fk.R", "hand_fk.R"],
+        "Leg.L (IK)": ["thigh_parent.L", "thigh_ik.L", "foot_ik.L", "foot_heel_ik.L", "foot_spin_ik.L", "toe_ik.L", "thigh_ik_target.L"],
+        "Leg.R (IK)": ["thigh_parent.R", "thigh_ik.R", "foot_ik.R", "foot_heel_ik.R", "foot_spin_ik.R", "toe_ik.R", "thigh_ik_target.R"],
+        "Leg.L (FK)": ["thigh_parent.L", "thigh_fk.L", "shin_fk.L", "foot_fk.L", "toe_fk.L"],
+        "Leg.R (FK)": ["thigh_parent.R", "thigh_fk.R", "shin_fk.R", "foot_fk.R", "toe_fk.R"],
+        "Root": ["root", "root.001", "root.002", "plate-settings"],
+        "Props": ["prop.L", "prop.R"],
+        "Face": ["eyetrack", "eyetrack_L", "eyetrack_R"],
+        "Lighting": ["Lighting-Panel"],
+    }
+    expected_other = [
+        "hand_tweak.L", "hand_tweak.R", "foot_tweak.L", "foot_tweak.R",
+        "MCH-torso.parent", "ORG-spine", "DEF-spine",
+    ]
+    all_bone_names = sorted({b for group in expected_by_coll.values() for b in group} | set(expected_other))
+    bones = _FakeBones({n: _FakeBone(n) for n in all_bone_names})
+    colls = _FakeColls({
+        name: _FakeColl(name)
+        for name in (
+            "Other", "Arm.L (IK)", "Arm.R (IK)", "Leg.L (IK)", "Leg.R (IK)",
+            "Root", "Props", "Face", "Torso (IK)", "Torso (Tweak)", "Fingers",
+            "Arm.L (FK)", "Arm.R (FK)", "Leg.L (FK)", "Leg.R (FK)", "Lighting",
+        )
+    })
+    arm_obj = SimpleNamespace(data=SimpleNamespace(bones=bones, collections=colls), pose=SimpleNamespace(bones={}))
+
+    prev_bpy = sys.modules.get("bpy")
+    sys.modules["bpy"] = SimpleNamespace(
+        data=SimpleNamespace(objects={}),
+        context=SimpleNamespace(
+            scene=SimpleNamespace(objects=[]),
+            view_layer=SimpleNamespace(objects=SimpleNamespace(active=None)),
+        ),
+        ops=SimpleNamespace(object=SimpleNamespace(mode_set=lambda mode="OBJECT": None)),
+    )
+    try:
+        assign_standard_bone_collections(
+            arm_obj,
+            is_version_4=True,
+            lighting_panel_rig_obj=True,
+            include_eyetrack_in_face=True,
+        )
+    finally:
+        if prev_bpy is None:
+            sys.modules.pop("bpy", None)
+        else:
+            sys.modules["bpy"] = prev_bpy
+
+    for coll_name, b_list in expected_by_coll.items():
+        for bname in b_list:
+            assert bname in colls[coll_name].bones, f"Expected '{bname}' in '{coll_name}'"
+            assert bname not in colls["Other"].bones, f"Control bone '{bname}' leaked into 'Other'"
+
+    for bname in expected_other:
+        assert bname in colls["Other"].bones, f"Internal bone '{bname}' missing from 'Other'"
+

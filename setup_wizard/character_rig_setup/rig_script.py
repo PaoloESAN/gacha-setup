@@ -1826,23 +1826,23 @@ def rig_character(
             if bone.layers[0]:  # Check if the bone is on layer face
                 move_bone(bone.name, 25)  # Move the bone to layer 23
 
-    # Let's append our root_shape custom bones
+    # Let's append our root_shape custom bones in ONE batch load pass
     path_to_file = file_path + "/Collection"
+    from setup_wizard.rigging.perf_helpers import batch_load_rootshape_collections
 
-    # Bring in our collections: root shapes, face rig, and the eye rig
-    bpy.ops.wm.append(filename="append_Face Plate", directory=path_to_file)
-
-    bpy.ops.wm.append(filename="append_Root", directory=path_to_file)
-
-    bpy.ops.wm.append(filename="append_Eyes", directory=path_to_file)
-
-    bpy.ops.wm.append(filename="append_Pelvis", directory=path_to_file)
-
-    bpy.ops.wm.append(filename="append_Foot", directory=path_to_file)
-
-    bpy.ops.wm.append(filename="append_Hand", directory=path_to_file)
-
-    bpy.ops.wm.append(filename="append_Props", directory=path_to_file)
+    batch_load_rootshape_collections(
+        file_path,
+        [
+            "append_Face Plate",
+            "append_Root",
+            "append_Eyes",
+            "append_Pelvis",
+            "append_Foot",
+            "append_Hand",
+            "append_Props",
+        ],
+        link_to_scene=True,
+    )
 
     this_obj = (
         bpy.data.objects.get(char_name + "Rig")
@@ -2801,9 +2801,6 @@ def rig_character(
 
             influence_driver.type = "SCRIPTED"
             influence_driver.expression = "(" + expression + ")*toggle"
-
-            depsgraph = bpy.context.evaluated_depsgraph_get()
-            depsgraph.update()
             # END DRIVER STUFF
 
         # drivers for just the sides
@@ -2821,9 +2818,6 @@ def rig_character(
 
             influence_driver.type = "SCRIPTED"
             influence_driver.expression = "toggle"
-
-            depsgraph = bpy.context.evaluated_depsgraph_get()
-            depsgraph.update()
 
         co.target_space = "LOCAL"
         co.owner_space = "LOCAL"
@@ -3606,10 +3600,6 @@ def rig_character(
         driver.type = "SCRIPTED"
         driver.expression = expression
 
-        # Update the dependencies
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        depsgraph.update()
-
     # Dynamic face object resolution for ZZZ / Milastra / general characters
     obj_face_dynamic = None
     for o in bpy.data.objects:
@@ -4226,10 +4216,6 @@ def rig_character(
         driver.type = "SCRIPTED"
         driver.expression = expr
 
-        # Update the dependencies
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        depsgraph.update()
-
     try:
         add_driver_to_bone_transform(
             "eyelid-invis-control",
@@ -4407,9 +4393,6 @@ def rig_character(
         driver.type = "SCRIPTED"
         driver.expression = "(bone * 0.4)"
 
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        depsgraph.update()
-
     add_shoulder_const("MCH-shoulder_follow.L", "shoulder_driver.L", "hand-ik-L")
     add_shoulder_const("MCH-shoulder_follow.R", "shoulder_driver.R", "hand-ik-R")
 
@@ -4452,8 +4435,6 @@ def rig_character(
     head_var.targets[
         0
     ].data_path = 'pose.bones["plate-settings"]["Use Head Controller"]'
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    depsgraph.update()
 
     if "plate-settings" in this_obj.pose.bones:
         this_obj.pose.bones["plate-settings"]["Use Head Controller"] = 1.00 if use_head_tracker else 0.00
@@ -4485,8 +4466,6 @@ def rig_character(
     head_pole_var.targets[
         0
     ].data_path = 'pose.bones["plate-settings"]["Use Head Controller"]'
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    depsgraph.update()
 
     # We can now make our final bone groups look good! (Both 3.6 and 4.0 functionality.)
     def assign_bone_to_group(bone_name, group_name):
@@ -4777,8 +4756,6 @@ def rig_character(
         var.type = "SINGLE_PROP"
         var.targets[0].id = bpy.context.scene.objects[ourRig]
         var.targets[0].data_path = path_str
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        depsgraph.update()
 
     prepare_tweak_bone("forearm_tweak.L", "forearm_tweak-pin.L")
     prepare_tweak_bone("forearm_tweak.R", "forearm_tweak-pin.R")
@@ -4901,9 +4878,6 @@ def rig_character(
 
         driver.expression = "var == 1"
 
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        depsgraph.update()
-
         # Toggle the constraint off, we HAVE to reenable it later to work!!
         new.enabled = False
 
@@ -4934,8 +4908,8 @@ def rig_character(
         var.targets[0].id = bpy.data.objects[char_name + "Rig"]
         var.targets[0].data_path = new_var
 
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        depsgraph.update()
+    # Single depsgraph sync after all drivers have been created
+    bpy.context.evaluated_depsgraph_get().update()
 
     # Connect Head Follow and Neck Follow from plate-settings directly to Rigify's head and neck constraints
     if this_obj.animation_data:

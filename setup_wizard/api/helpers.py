@@ -649,6 +649,41 @@ class FaceRigAPI:
         return (hub or get_registry_hub()).face_rig_engines.values()
 
     @staticmethod
+    def list_isaac_bone_roles() -> Dict[str, str]:
+        from setup_wizard.rigging.face.isaac_3d import list_isaac_bone_roles
+
+        return list_isaac_bone_roles()
+
+    @staticmethod
+    def resolve_isaac_bone_map(bone_map: Optional[Dict[str, str]]) -> Dict[str, str]:
+        from setup_wizard.rigging.face.isaac_3d import resolve_isaac_bone_map
+
+        return resolve_isaac_bone_map(bone_map)
+
+    @staticmethod
+    def attach_isaac_3d(
+        context: Any,
+        rig: Any,
+        *,
+        head_bone: Optional[str] = None,
+        bone_map: Optional[Dict[str, str]] = None,
+        bind_mode: str = "constraint",
+        clear_dumb_face_bones: bool = False,
+        blend_path: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from setup_wizard.rigging.face.isaac_3d import attach_isaac_3d_face_rig
+
+        return attach_isaac_3d_face_rig(
+            context,
+            rig,
+            head_bone=head_bone,
+            bone_map=bone_map,
+            bind_mode=bind_mode,
+            clear_dumb_face_bones=clear_dumb_face_bones,
+            blend_path=blend_path,
+        )
+
+    @staticmethod
     def get_spec(engine_id: str, *, hub: Optional[RegistryHub] = None) -> Any:
         return (hub or get_registry_hub()).face_rig_engines.get(engine_id)
 

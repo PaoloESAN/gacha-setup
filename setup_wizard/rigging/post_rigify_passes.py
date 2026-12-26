@@ -636,8 +636,7 @@ def assign_standard_bone_collections(
             except Exception:
                 pass
     for bname in (
-        "thigh_ik.L", "thigh_ik.R", "toe_ik.L", "toe_ik.R", "foot_heel_ik.L", "foot_heel_ik.R",
-        "upper_arm_ik.L", "upper_arm_ik.R", "hand_tweak.L", "hand_tweak.R", "foot_tweak.L", "foot_tweak.R",
+        "hand_tweak.L", "hand_tweak.R", "foot_tweak.L", "foot_tweak.R",
         "MCH-hand_ik_wrist.L", "MCH-hand_ik_wrist.R", "MCH-hand_ik_pivot.L", "MCH-hand_ik_pivot.R",
         "MCH-foot_ik_pivot.L", "MCH-foot_ik_pivot.R", "MCH-thigh_ik_target_sub.L", "MCH-thigh_ik_target_sub.R",
         "MCH-head-controller-parent", "MCH-forearm_tweak-pin.parent.L", "MCH-forearm_tweak-pin.parent.R",
@@ -651,6 +650,7 @@ def assign_standard_bone_collections(
     # Arms & Legs
     bone_to_layer("shoulder.L", 7, "Arm.L (IK)", "Arm.L (FK)")
     bone_to_layer("upper_arm_parent.L", 7, "Arm.L (IK)", "Arm.L (FK)")
+    bone_to_layer("upper_arm_ik.L", 7, "Arm.L (IK)")
     bone_to_layer("hand_ik.L", 7, "Arm.L (IK)")
     bone_to_layer("upper_arm_ik_target.L", 7, "Arm.L (IK)")
     if include_vis_ik_targets:
@@ -660,6 +660,7 @@ def assign_standard_bone_collections(
 
     bone_to_layer("shoulder.R", 10, "Arm.R (IK)", "Arm.R (FK)")
     bone_to_layer("upper_arm_parent.R", 10, "Arm.R (IK)", "Arm.R (FK)")
+    bone_to_layer("upper_arm_ik.R", 10, "Arm.R (IK)")
     bone_to_layer("hand_ik.R", 10, "Arm.R (IK)")
     bone_to_layer("upper_arm_ik_target.R", 10, "Arm.R (IK)")
     if include_vis_ik_targets:
@@ -667,7 +668,7 @@ def assign_standard_bone_collections(
     for bname in ("upper_arm_fk.R", "forearm_fk.R", "hand_fk.R"):
         bone_to_layer(bname, 11, "Arm.R (FK)")
 
-    for bname in ("thigh_parent.L", "foot_ik.L", "foot_spin_ik.L", "toe_ik.L", "thigh_ik_target.L"):
+    for bname in ("thigh_parent.L", "thigh_ik.L", "foot_ik.L", "foot_heel_ik.L", "foot_spin_ik.L", "toe_ik.L", "thigh_ik_target.L"):
         bone_to_layer(bname, 13, "Leg.L (IK)")
     bone_to_layer("thigh_parent.L", 14, "Leg.L (FK)")
     if include_vis_ik_targets:
@@ -675,7 +676,7 @@ def assign_standard_bone_collections(
     for bname in ("thigh_fk.L", "shin_fk.L", "foot_fk.L", "toe_fk.L"):
         bone_to_layer(bname, 14, "Leg.L (FK)")
 
-    for bname in ("thigh_parent.R", "foot_ik.R", "foot_spin_ik.R", "toe_ik.R", "thigh_ik_target.R"):
+    for bname in ("thigh_parent.R", "thigh_ik.R", "foot_ik.R", "foot_heel_ik.R", "foot_spin_ik.R", "toe_ik.R", "thigh_ik_target.R"):
         bone_to_layer(bname, 16, "Leg.R (IK)")
     bone_to_layer("thigh_parent.R", 17, "Leg.R (FK)")
     if include_vis_ik_targets:
