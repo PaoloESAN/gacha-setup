@@ -2491,12 +2491,20 @@ def rig_conversion_operator(operation):
     return getattr(bpy.ops.object, f'expykit_{operation}')
 
 
+def ensure_rigify_enabled():
+    """Ensure Blender's built-in Rigify add-on is enabled for metarig extraction and rig generation."""
+    if 'rigify' not in bpy.context.preferences.addons:
+        import addon_utils
+        addon_utils.enable('rigify', default_set=True, persistent=False)
+
+
 @uses_addon('expy')
 def safe_expykit_extract_metarig(rig_preset="Rigify_Metarig.py", assign_metarig=True, offset_elbow=None, no_breast=None):
     """
     Executes ExpyKit's metarig extractor with a 3D View context override
     to prevent crashes in background/isolated mode where context.space_data is None.
     """
+    ensure_rigify_enabled()
     patch_expykit_operators()
     kwargs = dict(rig_preset=rig_preset, assign_metarig=assign_metarig)
     if offset_elbow is not None:

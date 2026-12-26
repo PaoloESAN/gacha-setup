@@ -4367,6 +4367,40 @@ def setup_hi3_arm_parenting(rig):
             pin.use_connect = False
             pin.parent = None
 
+    # Generic HI3 arm twist reparenting (e.g. Bip001 L/R ForeTwist, Bip001 L/RUpArmTwist,
+    # Kiana_C6_Bone_L/R_ForeTwist, Kiana_C6_Bone_L/R_UpArmTwist, etc.).
+    # In HI3 FBX files, ForeTwist is imported as a child of UpperArm (sibling of Forearm)
+    # and UpArmTwist as a child of Clavicle (sibling of UpperArm), which tears the arm
+    # apart as soon as the elbow or shoulder bends.
+    import re
+    for b in bones:
+        if b.name.startswith(('DEF-', 'ORG-', 'MCH-')):
+            continue
+        low = b.name.lower()
+        is_fore_twist = any(k in low for k in ('foretwist', 'forearmtwist', 'forearm_twist'))
+        is_up_twist = any(k in low for k in ('uparmtwist', 'upperarmtwist', 'upperarm_twist'))
+        if not (is_fore_twist or is_up_twist):
+            continue
+
+        side = None
+        if re.search(r'(^|[\s_.\-])l([\s_.\-]|uparm|fore|$)', low) or low.endswith('.l'):
+            side = 'L'
+        elif re.search(r'(^|[\s_.\-])r([\s_.\-]|uparm|fore|$)', low) or low.endswith('.r'):
+            side = 'R'
+        if side is None:
+            continue
+
+        is_second = low.endswith(('02', '_2', '.2', 'twist2'))
+        if is_fore_twist:
+            target_name = f'DEF-forearm.{side}.001' if is_second else f'DEF-forearm.{side}'
+        else:
+            target_name = f'DEF-upper_arm.{side}.001' if is_second else f'DEF-upper_arm.{side}'
+
+        target = bones.get(target_name) or bones.get(target_name.replace('.001', ''))
+        if target is not None and b.parent != target:
+            b.use_connect = False
+            b.parent = target
+
     def_spine = bones.get('DEF-spine')
     if def_spine is not None:
         for b in bones:

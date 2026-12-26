@@ -1635,9 +1635,12 @@ def rig_wuthering_waves_character(context=None):
             if bone_name in armature.data.edit_bones:
                 armature.data.edit_bones[bone_name].use_connect = True
 
+        # Zero rolls on center spine/neck/head bones so local X aligns with world +X
+        # (required for Blender's Ctrl+C / Ctrl+Shift+V pose X-flip).
         bones_to_adjust_roll = [
             'Bip001Pelvis', 'Bip001Spine', 'Bip001Spine1',
-            'Bip001Spine2', 'Bip001LClavicle', 'Bip001RClavicle'
+            'Bip001Spine2', 'Bip001Neck', 'Bip001Head',
+            'Bip001LClavicle', 'Bip001RClavicle',
         ]
         for bone_name in bones_to_adjust_roll:
             if bone_name in armature.data.edit_bones:

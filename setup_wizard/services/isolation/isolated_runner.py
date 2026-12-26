@@ -139,6 +139,12 @@ def ensure_gacha_registered():
     except Exception as exc:
         print(f"[GACHA SETUP WORKER] Dependency bootstrap notice: {exc!r}", flush=True)
 
+    if not JOB.get("disable_rigging", False) and "rigify" not in bpy.context.preferences.addons:
+        try:
+            addon_utils.enable("rigify", default_set=True, persistent=False)
+        except Exception as exc:
+            print(f"[GACHA SETUP WORKER] Rigify enable notice: {exc!r}", flush=True)
+
     detected = tuple(setup_wizard.bl_info.get("version", (0, 0, 0)))
     write_status(
         "GACHA_READY",
@@ -165,6 +171,10 @@ def apply_settings():
     if JOB["game_type"] in ("GENSHIN_IMPACT", "MILASTRA_WONDERLAND") and hasattr(scene, "gi_shader_type"):
         from setup_wizard.utils.genshin_shader_selection import default_genshin_shader
         scene.gi_shader_type = JOB.get("gi_shader_type", default_genshin_shader())
+
+    if JOB["game_type"] == "SILVER_PALACE" and hasattr(scene, "sp_shader_type"):
+        from setup_wizard.utils.sp_shader_selection import default_sp_shader
+        scene.sp_shader_type = JOB.get("sp_shader_type", default_sp_shader())
 
     props = getattr(scene, "character_rigger_props", None)
     if props is None:

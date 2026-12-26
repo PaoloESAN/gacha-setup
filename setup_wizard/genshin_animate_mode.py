@@ -248,6 +248,9 @@ def _is_color_wheel(obj_or_mat) -> bool:
 
 
 def _ensure_channel_packed(image):
+    if image is not None and image.get("_sp_source"):
+        # SP diffuse and data textures have distinct channel conventions.
+        return
     if image is not None and getattr(image, "alpha_mode", None) != 'CHANNEL_PACKED':
         try:
             image.alpha_mode = 'CHANNEL_PACKED'
@@ -673,12 +676,14 @@ def _set_gn_modifiers_visible(visible, meshes=None):
                 except Exception:
                     pass
             elif "light vector" in ng_low or "light vector" in mod_low or "灯光矢量" in ng_low or "灯光矢量" in mod_low:
-                # Crucial fix: Light Vectors modifier must ALWAYS be visible so lighting direction
-                # attributes are populated on meshes. In older versions of animated mode,
-                # Light Vectors was set to show_viewport = False, leaving the character solid black
-                # when restored in previous releases. Ensure it is ALWAYS enabled!
+                # Disable Light Vectors in the viewport during Animate Mode
+                # (all _Low materials and Solid view ignore lightDir/lightPanel
+                # vertex attributes, and evaluating 4 POINT-domain attributes
+                # across 20+ meshes on Milastra/Genshin more than doubles
+                # per-frame depsgraph cost). Always keep show_render = True and
+                # restore show_viewport = True when leaving Animate Mode.
                 try:
-                    mod.show_viewport = True
+                    mod.show_viewport = bool(visible)
                 except Exception:
                     pass
                 try:
@@ -798,6 +803,8 @@ def set_genshin_animate_mode(enable: bool, arm=None, context=None):
     # Restoring re-applies the current Character Settings checkbox state so a
     # toggle changed mid-animate-mode is honoured on exit.
     if enable:
+        if arm.get("_sp_control") and "_sp_restore_outlines" not in arm:
+            arm["_sp_restore_outlines"] = arm.sp_outlines_visible
         _set_gn_modifiers_visible(False, meshes=target_meshes)
     else:
         _set_gn_modifiers_visible(True, meshes=target_meshes)
@@ -832,6 +839,10 @@ def set_genshin_animate_mode(enable: bool, arm=None, context=None):
             _apply_outlines_and_night_soul(context or getattr(bpy, "context", None), outlines_on, ns_on, arm=arm)
         except Exception:
             pass
+
+        if "_sp_restore_outlines" in arm:
+            arm.sp_outlines_visible = arm["_sp_restore_outlines"]
+            del arm["_sp_restore_outlines"]
 
         # FALLBACK / MIGRATION FOR LEGACY SCENES & OTHER OBJECTS:
         # If any other mesh in the scene has _Low materials:

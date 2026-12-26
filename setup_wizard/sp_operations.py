@@ -134,18 +134,16 @@ def setup_sp_head_driver(context, arm=None):
                 seen.add(s.material.name)
                 mats.append(s.material)
 
-    from setup_wizard.ui.sp_character_settings import prepare_sp_character_settings
-    gmp_tree = prepare_sp_character_settings(arm, mats)
-    if gmp_tree is None:
-        print("[SP HEAD DRIVER] No Global Material Properties node group found.")
-        return False
-
-    gmp_out = gmp_tree.nodes.get("Global Properties") or gmp_tree.nodes.get("Group Output")
-    if gmp_out is None:
-        return False
+    from .sp_shader.integration import controller, setup_light
+    ctrl = controller(mats)
+    if not ctrl:
+        from setup_wizard.ui.sp_character_settings import prepare_sp_character_settings
+        if prepare_sp_character_settings(arm, mats) is None:
+            print("[SP HEAD DRIVER] No compatible Silver Palace shader.")
+            return False
 
     col = _get_character_collection(context, arm)
-    prefix = arm.name.split("_")[0] if "_" in arm.name else arm.name
+    prefix = ctrl.name if ctrl else arm.name
     head_bone_name = _find_head_bone_name(arm)
 
     def _get_or_create_empty(name, display_size=0.05):
@@ -157,6 +155,7 @@ def setup_sp_head_driver(context, arm=None):
             col.objects.link(e)
         elif e.name not in col.objects:
             col.objects.link(e)
+        e["_sp_helper"] = True
         e.hide_viewport = True
         e.hide_render = True
         return e
@@ -198,7 +197,11 @@ def setup_sp_head_driver(context, arm=None):
     # Create/reuse WuWa-style Light Direction empty matching ejemploshader.blend 1:1
     import math
     light_dir_name = "Light Direction"
-    light_dir = bpy.data.objects.get(light_dir_name)
+    if ctrl:
+        suffix = arm.name[:-3] if arm.name.endswith("Rig") else arm.name
+        light_dir_name += "_" + suffix
+    sun = ctrl.get("_sp_sun") if ctrl else None
+    light_dir = sun.parent if sun else bpy.data.objects.get(light_dir_name)
     if light_dir is None:
         light_dir = bpy.data.objects.new(light_dir_name, None)
         light_dir.empty_display_type = "SINGLE_ARROW"
@@ -243,9 +246,17 @@ def setup_sp_head_driver(context, arm=None):
     # Convert Light Direction empty into the standard rig bone (same as WuWa/NTE/GI)
     try:
         from setup_wizard.character_rig_setup.light_direction_bone import setup_light_direction_bone
-        setup_light_direction_bone(context, GameType.SILVER_PALACE.name, rig_obj=arm)
+        attached = any(c.type == "COPY_TRANSFORMS" and c.target == arm and
+                       c.subtarget == "Light Direction" for c in light_dir.constraints)
+        if not (ctrl and attached and "Light Direction" in arm.pose.bones):
+            setup_light_direction_bone(context, GameType.SILVER_PALACE.name, rig_obj=arm)
     except Exception as exc:
         print(f"[SP HEAD DRIVER] Light Direction bone notice: {exc}")
+
+    if ctrl:
+        setup_light(context, arm, meshes, light_dir, ctrl)
+        from .sp_shader.shadows import configure_goo
+        configure_goo(context.scene, arm)
 
     # Clean any stale Z-axis finger curl drivers injected when LightingPanel is joined into the rig!
     try:
@@ -401,6 +412,14 @@ def setup_sp_outlines(context, arm=None):
 
         def _get_or_make_outline_mat(src_mat, suffix):
             om_name = f"SP - Outlines - {suffix}"
+            if src_mat.get("_sp_control"):
+                from .sp_shader.integration import set_outline
+                om = next((m for m in bpy.data.materials if m.get("_sp_source_mat") == src_mat), None)
+                if om is None:
+                    om = outline_tpl.copy()
+                    om.name = "SP - Outlines - " + src_mat.name.removeprefix("SP - ")
+                    set_outline(om, src_mat)
+                return om
             om = bpy.data.materials.get(om_name)
             if om is None:
                 om = outline_tpl.copy()
@@ -450,7 +469,7 @@ def setup_sp_outlines(context, arm=None):
 
     # Hide alternate variant meshes (e.g. Munin Hair02 hatless variant, State01_* combat body) when primary mesh exists
     # so they stay rigged and toggleable in the Outliner without clipping through hats or z-fighting on import!
-    scene_meshes = [o for o in context.scene.objects if o.type == "MESH"]
+    scene_meshes = meshes
     mesh_names_low = [o.name.lower() for o in scene_meshes]
     has_hair01 = any("hair01" in n for n in mesh_names_low)
     has_hat01 = any("hat01" in n for n in mesh_names_low)
@@ -582,6 +601,11 @@ class SP_OT_FinishSetup(Operator, CustomOperatorProperties):
                 prepare_sp_character_settings(arm, mats)
             except Exception as exc:
                 print(f"[SP FINISH] Notice preparing character settings: {exc}")
+
+        if arm and arm.get("_sp_control"):
+            from .sp_shader.shadows import configure_goo, configure_preview
+            configure_preview(context.scene, context.screen)
+            configure_goo(context.scene, arm)
 
         # Set clean viewport shading if in GUI
         try:

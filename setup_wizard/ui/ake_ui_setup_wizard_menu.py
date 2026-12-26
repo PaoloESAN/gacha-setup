@@ -42,6 +42,9 @@ class AKE_PT_Setup_Wizard_UI_Layout(Panel, ArknightsEndfieldUIRenderChecker):
         settings_header.label(text="Setup Settings", icon="PREFERENCES")
 
         settings_col = settings_box.column()
+        row_by = settings_col.row(align=True)
+        row_by.alignment = 'LEFT'
+        row_by.label(text="Shader made by Xiyang")
         props = context.scene.character_rigger_props
         settings_col.prop(props, "disable_rigging", text="Disable Rigging")
 

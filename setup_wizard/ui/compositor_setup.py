@@ -20,7 +20,7 @@ COMPOSITOR_OPERATORS = {
 }
 REFLECTION_GAMES = {
     'HONKAI_STAR_RAIL', 'HONKAI_NEXUS_ANIMA', 'NEVERNESS_TO_EVERNESS',
-    'WUTHERING_WAVES', 'ARKNIGHTS_ENDFIELD',
+    'WUTHERING_WAVES', 'ARKNIGHTS_ENDFIELD', 'ZENLESS_ZONE_ZERO',
 }
 
 
@@ -56,13 +56,16 @@ def setup_color(context, game):
 
 
 def setup_render_settings(context, game):
-    if game in REFLECTION_GAMES:
+    is_goo = 'goo' in getattr(bpy.app, 'version_string', '').lower()
+    if game in REFLECTION_GAMES or is_goo:
         result = call_compositor_operator('hoyoverse.set_up_screen_space_reflections', game)
         if 'FINISHED' not in result:
             return result
         eevee = getattr(context.scene, 'eevee', None)
         if hasattr(eevee, 'use_shadows'):
             eevee.use_shadows = True
+        if is_goo and hasattr(eevee, 'use_soft_shadows'):
+            eevee.use_soft_shadows = True
     return {'FINISHED'}
 
 

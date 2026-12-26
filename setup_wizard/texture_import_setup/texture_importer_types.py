@@ -1837,10 +1837,16 @@ class GenshinTextureImporter:
         matched_any = False
 
         if file.startswith('Beyd_Avatar_'):
-            from setup_wizard.milastra.milastra_utils import parse_milastra_part_name
+            if '_skintone' in f_lower:
+                return False
+            from setup_wizard.milastra.milastra_utils import (
+                extract_milastra_variant_id,
+                parse_milastra_part_name,
+            )
             part = parse_milastra_part_name(file)
             if part:
                 part_lower = part.lower()
+                file_variant = extract_milastra_variant_id(file)
                 tex_type = (
                     TextureType.HAIR if part_lower in ('hair', 'headwear')
                     else TextureType.FACE if part_lower in ('face', 'eyebrow', 'pupil')
@@ -1855,8 +1861,22 @@ class GenshinTextureImporter:
                     and self._is_genshin_shader_material(mat)
                 ]
                 for target_mat in target_materials:
+                    existing_diff_node = (
+                        target_mat.node_tree.nodes.get('Face_Diffuse')
+                        if part_lower == 'face'
+                        else target_mat.node_tree.nodes.get('Main_Diffuse')
+                    )
+                    existing_diff_img = getattr(existing_diff_node, 'image', None) if existing_diff_node else None
+                    existing_diff_name = (
+                        os.path.basename(getattr(existing_diff_img, 'filepath', '') or '')
+                        or getattr(existing_diff_img, 'name', '')
+                    )
+                    mat_variant = extract_milastra_variant_id(existing_diff_name)
+
                     if part_lower == 'face':
                         if is_diffuse:
+                            if mat_variant and file_variant and mat_variant != file_variant:
+                                continue
                             self.set_face_diffuse_texture(target_mat, img)
                             matched_any = True
                         elif is_lightmap or 'sdf' in f_lower or 'shadow' in f_lower:
@@ -1865,12 +1885,32 @@ class GenshinTextureImporter:
                             matched_any = True
                     else:
                         if is_diffuse:
+                            if mat_variant and file_variant and mat_variant != file_variant:
+                                continue
                             self.set_diffuse_texture(tex_type, target_mat, img)
                             matched_any = True
                         elif is_lightmap:
+                            existing_lm_node = target_mat.node_tree.nodes.get('Main_Lightmap')
+                            existing_lm_img = getattr(existing_lm_node, 'image', None) if existing_lm_node else None
+                            existing_lm_name = (
+                                os.path.basename(getattr(existing_lm_img, 'filepath', '') or '')
+                                or getattr(existing_lm_img, 'name', '')
+                            )
+                            existing_lm_variant = extract_milastra_variant_id(existing_lm_name)
+                            if mat_variant and existing_lm_variant == mat_variant and file_variant != mat_variant:
+                                continue
                             self.set_lightmap_texture(tex_type, target_mat, img)
                             matched_any = True
                         elif is_normal:
+                            existing_nm_node = target_mat.node_tree.nodes.get('Main_Normalmap')
+                            existing_nm_img = getattr(existing_nm_node, 'image', None) if existing_nm_node else None
+                            existing_nm_name = (
+                                os.path.basename(getattr(existing_nm_img, 'filepath', '') or '')
+                                or getattr(existing_nm_img, 'name', '')
+                            )
+                            existing_nm_variant = extract_milastra_variant_id(existing_nm_name)
+                            if mat_variant and existing_nm_variant == mat_variant and file_variant != mat_variant:
+                                continue
                             self.set_normalmap_texture(tex_type, target_mat, img)
                             matched_any = True
                 if is_shadow_ramp:

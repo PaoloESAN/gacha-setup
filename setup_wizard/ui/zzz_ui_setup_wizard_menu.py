@@ -69,10 +69,16 @@ class ZZZ_PT_Setup_Wizard_UI_Layout(Panel, ZenlessZoneZeroUIRenderChecker):
         settings_col = settings_box.column()
         if bpy.app.version >= (5, 2, 0):
             settings_col.prop(context.scene, "zzz_shader_type", text="Shader")
+            row_by = settings_col.row(align=True)
+            row_by.alignment = 'RIGHT'
             if getattr(context.scene, "zzz_shader_type", "LEGACY") == "KYTHERA":
-                row_by = settings_col.row(align=True)
-                row_by.alignment = 'RIGHT'
                 row_by.label(text="Made by Kythera")
+            else:
+                row_by.label(text="Made by BonnyAnimations, Aiko, Just Scaasi")
+        else:
+            row_by = settings_col.row(align=True)
+            row_by.alignment = 'LEFT'
+            row_by.label(text="Shader made by BonnyAnimations, Aiko, Just Scaasi")
         props = context.scene.character_rigger_props
         settings_col.prop(props, "disable_rigging", text="Disable Rigging")
 

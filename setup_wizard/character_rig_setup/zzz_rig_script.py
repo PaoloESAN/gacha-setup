@@ -715,6 +715,11 @@ def rig_character(
         print(f"Notice: Expykit extract_metarig handled: {ex}")
 
     metarig_obj = bpy.data.objects.get("metarig")
+    if not metarig_obj:
+        raise RuntimeError(
+            "ExpyKit did not produce a 'metarig' object. "
+            "Ensure both ExpyKit and Rigify add-ons are enabled."
+        )
 
     # Poke's code to turn on the finger's IK.
     target_pose_obj = metarig_obj if (metarig_obj and getattr(metarig_obj, "pose", None)) else (

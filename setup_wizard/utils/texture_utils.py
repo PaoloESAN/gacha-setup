@@ -115,12 +115,44 @@ def is_image_missing_or_invalid(img):
     if not abs_fp or not os.path.isfile(abs_fp) or not _is_texture_file(abs_fp):
         return True
 
-    # If size is 0x0 for a FILE source, Blender failed to load the file
+    # If type is not IMAGE (e.g. UV_TEST placeholder) or size is 0x0 for a FILE source,
+    # Blender has no loaded image data.
+    if getattr(img, 'type', 'IMAGE') != 'IMAGE':
+        return True
     size = getattr(img, 'size', (0, 0))
     if size[0] == 0 and size[1] == 0:
         return True
 
     return False
+
+
+def _reload_image(img, filepath=None, log_errors=False):
+    """Reload a FILE/SEQUENCE image, resetting stale UV_TEST/generated state first."""
+    orig_source = getattr(img, 'source', 'FILE')
+    orig_filepath = getattr(img, 'filepath', '')
+    alpha_mode = getattr(img, 'alpha_mode', None)
+    colorspace = getattr(getattr(img, 'colorspace_settings', None), 'name', '')
+    if orig_source in ('FILE', 'SEQUENCE') and getattr(img, 'type', 'IMAGE') != 'IMAGE':
+        img.source = 'GENERATED'
+        img.source = orig_source
+        if alpha_mode:
+            try:
+                img.alpha_mode = alpha_mode
+            except Exception:
+                pass
+        if colorspace and img.colorspace_settings.name != colorspace:
+            try:
+                img.colorspace_settings.name = colorspace
+            except Exception:
+                pass
+    target_filepath = orig_filepath if filepath is None else filepath
+    if target_filepath:
+        img.filepath = target_filepath
+    try:
+        img.reload()
+    except Exception as ex:
+        if log_errors:
+            print(f"[TEXTURE UTILS] Notice reloading '{img.name}': {ex}")
 
 
 def scan_directory_for_textures(directory):
@@ -214,11 +246,7 @@ def fix_missing_textures(directory=None, images=None):
         if clean_fp:
             abs_candidate = absolute_texture_path(clean_fp, getattr(image, "library", None))
             if abs_candidate and os.path.isfile(abs_candidate) and _is_texture_file(abs_candidate):
-                image.filepath = clean_fp if clean_fp.startswith('//') else abs_candidate
-                try:
-                    image.reload()
-                except Exception:
-                    pass
+                _reload_image(image, clean_fp if clean_fp.startswith('//') else abs_candidate)
                 image.alpha_mode = 'CHANNEL_PACKED'
                 continue
 
@@ -244,11 +272,7 @@ def fix_missing_textures(directory=None, images=None):
         # a same-prefix lightmap/mask is a different asset, not a moved image.
 
         if matched_path and os.path.exists(matched_path):
-            image.filepath = matched_path
-            try:
-                image.reload()
-            except Exception as ex:
-                print(f"[TEXTURE UTILS] Notice reloading '{image.name}': {ex}")
+            _reload_image(image, matched_path, log_errors=True)
             image.alpha_mode = 'CHANNEL_PACKED'
 
 
@@ -288,13 +312,11 @@ def prepare_image_paths(directory=None, images=None, source_blend=None):
         path = absolute_texture_path(img.filepath)
         if path and os.path.isfile(path) and _is_texture_file(path):
             changed = img.filepath != path
+            needs_reset = img.source in ('FILE', 'SEQUENCE') and getattr(img, 'type', 'IMAGE') != 'IMAGE'
             img.filepath = path
             img['_gacha_setup_texture_path'] = path
-            if changed or not img.has_data:
-                try:
-                    img.reload()
-                except RuntimeError as exc:
-                    print(f"[TEXTURE UTILS] Failed to reload '{path}': {exc}")
+            if changed or not img.has_data or needs_reset:
+                _reload_image(img, path, log_errors=True)
         else:
             unresolved.append(img.name)
     return unresolved
@@ -328,10 +350,7 @@ def load_or_get_image(filepath, fname=None):
                 if image.filepath and path_key(absolute_texture_path(
                     image.filepath, getattr(image, 'library', None))) == target_key), None)
     if img and is_image_missing_or_invalid(img):
-        try:
-            img.reload()
-        except Exception as ex:
-            print(f"[TEXTURE UTILS] Failed to reload '{norm_fp}': {ex}")
+        _reload_image(img, log_errors=True)
         if is_image_missing_or_invalid(img):
             return None
     if img is None:

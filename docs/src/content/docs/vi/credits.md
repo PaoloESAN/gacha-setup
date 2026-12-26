@@ -78,8 +78,16 @@ description: Lời cảm ơn, những người đóng góp và ghi công tài ng
 ### Silver Palace (SP)
 
 - **Zutomi** — Shader
+- **[Dimi-Sama (ShikiKaizer_)](https://github.com/Dimi-Sama)** — Shader (New)
 - **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)** — Chi tiết shader · [X](https://x.com/Gladius_Tyrfing)
 - **[Llama](https://github.com/OctavoPE)** — Rig · [GitHub](https://github.com/OctavoPE) · [X](https://x.com/Llama3D)
+
+### Milastra Wonderland
+
+- **[@Festivity](https://github.com/festivities)** — Shader Genshin & Milastra · [GitHub](https://github.com/festivities) · [YouTube](https://www.youtube.com/channel/UCXCTHNBA8TVs0s5aQuNtWwg) · [X](https://x.com/festivizing)
+- **starriia** — Shader cho Goo Engine
+- **[Llama](https://github.com/OctavoPE)** — Rig · [GitHub](https://github.com/OctavoPE) · [X](https://x.com/Llama3D)
+- **[@seraphyaa](https://www.instagram.com/seraphyaa/)** — Chi tiết Milastra · [Instagram](https://www.instagram.com/seraphyaa/)
 
 ### Khác
 
@@ -113,6 +121,7 @@ description: Lời cảm ơn, những người đóng góp và ghi công tài ng
 - **[Michael](https://www.youtube.com/watch?v=EN79SfbcvIE)** — [Instagram](https://www.instagram.com/raphaelgonemad/)
 - **Yolu**
 - **[Dimi sama](https://github.com/Dimi-Sama)** — [GitHub](https://github.com/Dimi-Sama)
+- **[@seraphyaa](https://www.instagram.com/seraphyaa/)** — Chi tiết Milastra · [Instagram](https://www.instagram.com/seraphyaa/)
 
 <div class="disclaimer-text">
   <strong>Tuyên bố miễn trừ trách nhiệm:</strong> Công cụ này là một dự án mã nguồn mở độc lập và không liên kết, không được chứng thực hay tài trợ bởi HoYoverse, Kuro Games, Hotta Studio, Perfect World Games hoặc Hypergryph. Tất cả tài nguyên trò chơi, nhãn hiệu và tên nhân vật đều thuộc về chủ sở hữu tương ứng. Không có tài nguyên hay mô hình có bản quyền nào được đính kèm trong add-on này.

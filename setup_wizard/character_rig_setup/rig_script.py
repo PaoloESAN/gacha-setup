@@ -3746,7 +3746,7 @@ def rig_character(
         depsgraph = bpy.context.evaluated_depsgraph_get()
         depsgraph.update()
 
-    # Dynamic face object resolution for ZZZ / general characters
+    # Dynamic face object resolution for ZZZ / Milastra / general characters
     obj_face_dynamic = None
     for o in bpy.data.objects:
         if (
@@ -3757,11 +3757,28 @@ def rig_character(
         ):
             obj_face_dynamic = o
             break
+    if obj_face_dynamic is None and not bpy.data.objects.get("Face") and not bpy.data.objects.get("Brow"):
+        for o in bpy.data.objects:
+            if o.type != "MESH" or not o.data.shape_keys:
+                continue
+            if any(ign in o.name.lower() for ign in ("weapon_", "gun_", "wgt-")):
+                continue
+            has_face_mat = any(
+                m and "face" in m.name.lower() and "outline" not in m.name.lower()
+                for m in o.data.materials
+            )
+            has_face_sk = any(
+                k.name.startswith(("Eye_", "Mouth_", "Brow_", "Fac_", "00_"))
+                for k in o.data.shape_keys.key_blocks
+            )
+            if (has_face_mat or "eye_shape_" in o.name.lower()) and has_face_sk:
+                obj_face_dynamic = o
+                break
 
     # BROW SHAPE KEYS
     obj = (
-        obj_face_dynamic
-        or bpy.data.objects.get("Brow")
+        bpy.data.objects.get("Brow")
+        or obj_face_dynamic
         or bpy.data.objects.get("Face")
         or (bpy.data.objects.get("Body") if meshes_joined else None)
     )
@@ -3812,9 +3829,9 @@ def rig_character(
 
     # EYE SHAPE KEYS
     obj = (
-        obj_face_dynamic
-        or bpy.data.objects.get("Face_Eye")
+        bpy.data.objects.get("Face_Eye")
         or bpy.data.objects.get("Face")
+        or obj_face_dynamic
         or (bpy.data.objects.get("Body") if meshes_joined else None)
     )
     if obj and obj.data.shape_keys:
@@ -3894,8 +3911,8 @@ def rig_character(
 
     # MOUTH SHAPE KEYS
     obj = (
-        obj_face_dynamic
-        or bpy.data.objects.get("Face")
+        bpy.data.objects.get("Face")
+        or obj_face_dynamic
         or (bpy.data.objects.get("Body") if meshes_joined else None)
     )
     if obj and obj.data.shape_keys:
@@ -4184,7 +4201,8 @@ def rig_character(
         return []
 
     # Get shape keys for the face. We can dynamically make SK sliders for shapekeys we do not handle in the face panel
-    face_shape_keys = get_shape_keys("Face", handled_sks)
+    face_sk_obj_name = "Face" if bpy.data.objects.get("Face") else (obj_face_dynamic.name if obj_face_dynamic else "Face")
+    face_shape_keys = get_shape_keys(face_sk_obj_name, handled_sks)
 
     # We have existing SK's we need to support, bring in the 'extras' header and do the work
     if lighting_panel_version >= 4 and len(face_shape_keys) > 0:
@@ -4294,9 +4312,7 @@ def rig_character(
 
             bpy.ops.object.mode_set(mode="OBJECT")
 
-            bpy.data.objects.get("Face")
-
-            obj = bpy.data.objects.get("Face")
+            obj = bpy.data.objects.get(face_sk_obj_name)
             makeCon(sk, f"slider-{sk}", "bone * 16.7", "LOC_X")
             merge_duplicate_collections("wgt")
             merge_duplicate_collections("append_slider")

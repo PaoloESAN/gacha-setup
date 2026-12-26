@@ -110,7 +110,7 @@ class GI_PT_Setup_Wizard_UI_Layout(Panel, GenshinImpactUIRenderChecker):
         settings_header.label(text="Setup Settings", icon="PREFERENCES")
 
         settings_col = settings_box.column()
-        settings_col.prop(context.scene, "gi_shader_type", text="Shader")
+        draw_gi_shader_choice(settings_col, context.scene)
         props = context.scene.character_rigger_props
         settings_col.prop(props, "disable_rigging", text="Disable Rigging")
 
@@ -2285,14 +2285,29 @@ def _on_character_selection_change(scene, depsgraph=None):
 
 
 
+def draw_gi_shader_choice(layout, scene):
+    """Draw the Genshin Impact shader selector and author credit."""
+    if not hasattr(scene, "gi_shader_type"):
+        return False
+    layout.prop(scene, "gi_shader_type", text="Shader")
+    row = layout.row(align=True)
+    row.alignment = 'RIGHT'
+    row.label(
+        text="Made by Festivity"
+        if scene.gi_shader_type == 'NEW'
+        else "Made by Festivity and starriia"
+    )
+    return True
+
+
 def register_gi_properties():
     from setup_wizard.utils.genshin_shader_selection import default_genshin_shader
     bpy.types.Scene.gi_shader_type = bpy.props.EnumProperty(
         name="Shader",
         description="Genshin shader used when setting up a character",
         items=[
-            ('NEW', 'Quality', 'PrimoToon v4.0'),
-            ('OLD', 'Performance', 'Starriia v3.4 for better performance'),
+            ('NEW', 'Quality', 'PrimoToon v4.0 by Festivity'),
+            ('OLD', 'Performance', 'Festivity and starriia v3.4 for better performance'),
         ],
         default=default_genshin_shader(),
     )

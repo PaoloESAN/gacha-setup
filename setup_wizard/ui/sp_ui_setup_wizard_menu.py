@@ -36,6 +36,8 @@ class SP_PT_Setup_Wizard_UI_Layout(Panel, SilverPalaceUIRenderChecker):
 
         settings_box = layout.box()
         settings_box.label(text="Setup Settings", icon="PREFERENCES")
+        from setup_wizard.ui.sp_character_settings import draw_sp_shader_choice
+        draw_sp_shader_choice(settings_box, context.scene)
         props = context.scene.character_rigger_props
         settings_box.prop(props, "disable_rigging", text="Disable Rigging")
 

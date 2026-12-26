@@ -464,6 +464,7 @@ def load_wuwa_json_material_parameters(folder: str) -> Dict[str, Dict[str, Any]]
                 "use_xinghen": bool(switches.get("UseXingHen", False)),
                 "fur_tex": fur_tex_stem,
                 "star_tex": star_tex_stem,
+                "opacity_mask_clip_value": float(base_props.get("OpacityMaskClipValue", 0.3333)),
                 "switches": switches,
                 "scalars": scalars,
                 "colors": colors,
@@ -644,7 +645,12 @@ def _get_or_create_tacet_mark_decal_group(star_tex_stem: str = "", folder: str =
     group_name = f"Tacet Mark Decal ({star_tex_stem})" if is_custom_star else "Tacet Mark Decal"
 
     existing = bpy.data.node_groups.get(group_name)
-    if existing is not None and existing.interface.items_tree.get("Base Shader") and existing.interface.items_tree.get("UVpositionX"):
+    if (
+        existing is not None
+        and existing.get("ww_xinghen_uv_v2")
+        and existing.interface.items_tree.get("Base Shader")
+        and existing.interface.items_tree.get("UVpositionX")
+    ):
         return existing
 
     base_ng = bpy.data.node_groups.get("Tacet Mark")
@@ -662,6 +668,7 @@ def _get_or_create_tacet_mark_decal_group(star_tex_stem: str = "", folder: str =
     ng = base_ng.copy()
     ng.name = group_name
     ng.use_fake_user = True
+    ng["ww_xinghen_uv_v2"] = True
 
     iface = ng.interface
     if not iface.items_tree.get("Base Shader"):
@@ -684,7 +691,7 @@ def _get_or_create_tacet_mark_decal_group(star_tex_stem: str = "", folder: str =
 
     # Build internal UV0 -> XingHen UV transform
     # U: (u - 0.5) * UVScaleX - UVpositionX + 0.5
-    # V: 1.0 - ((1.0 - v) * UVScaleY + UVpositionY + 0.5)
+    # V: (v - 0.5) * UVScaleY + UVpositionY + 0.5
     uv0 = ng.nodes.new('ShaderNodeUVMap')
     uv0.uv_map = "UV0"
     uv0.location = (-1600, 0)
@@ -709,23 +716,21 @@ def _get_or_create_tacet_mark_decal_group(star_tex_stem: str = "", folder: str =
     ng.links.new(grp_in.outputs["UVpositionX"], sub_px.inputs[1])
     ng.links.new(sub_px.outputs['Value'], add_u.inputs[0])
 
-    sub_1v = _math('SUBTRACT', -1240, -120); sub_1v.inputs[0].default_value = 1.0
+    sub_v = _math('SUBTRACT', -1240, -120); sub_v.inputs[1].default_value = 0.5
     mul_v = _math('MULTIPLY', -1080, -120)
     add_py = _math('ADD', -920, -120)
-    add_half = _math('ADD', -760, -120); add_half.inputs[1].default_value = 0.5
-    sub_fv = _math('SUBTRACT', -600, -120); sub_fv.inputs[0].default_value = 1.0
-    ng.links.new(sep0.outputs['Y'], sub_1v.inputs[1])
-    ng.links.new(sub_1v.outputs['Value'], mul_v.inputs[0])
+    add_fv = _math('ADD', -760, -120); add_fv.inputs[1].default_value = 0.5
+    ng.links.new(sep0.outputs['Y'], sub_v.inputs[0])
+    ng.links.new(sub_v.outputs['Value'], mul_v.inputs[0])
     ng.links.new(grp_in.outputs["UVScaleY"], mul_v.inputs[1])
     ng.links.new(mul_v.outputs['Value'], add_py.inputs[0])
     ng.links.new(grp_in.outputs["UVpositionY"], add_py.inputs[1])
-    ng.links.new(add_py.outputs['Value'], add_half.inputs[0])
-    ng.links.new(add_half.outputs['Value'], sub_fv.inputs[1])
+    ng.links.new(add_py.outputs['Value'], add_fv.inputs[0])
 
     comb = ng.nodes.new('ShaderNodeCombineXYZ')
     comb.location = (-440, 0)
     ng.links.new(add_u.outputs['Value'], comb.inputs['X'])
-    ng.links.new(sub_fv.outputs['Value'], comb.inputs['Y'])
+    ng.links.new(add_fv.outputs['Value'], comb.inputs['Y'])
 
     # Angle = -2 * pi * Rotation Angle (0-1)
     mul_ang = _math('MULTIPLY', -440, -180)

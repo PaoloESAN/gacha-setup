@@ -35,7 +35,8 @@ from setup_wizard.setup_wizard_operator_base_classes import (
     CustomOperatorProperties,
 )
 from setup_wizard.utils import material_utils
-from setup_wizard.utils.optional_addons import temporary_addon, uses_addon
+from setup_wizard.utils.optional_addons import temporary_addon
+from setup_wizard.utils.sp_ueformat import with_ueformat
 
 SHADER_COLOR_ATTRIBUTE_NAME = "Col"
 
@@ -43,7 +44,7 @@ SHADER_COLOR_ATTRIBUTE_NAME = "Col"
 IMPORTED_VIA_WIZARD = False
 
 
-@uses_addon('ueformat')
+@with_ueformat
 def _import_nte_uemodel(context, filepath):
     """Require a registered importer and a real mesh before continuing setup."""
     operator = bpy.ops.uf.import_uemodel
@@ -65,7 +66,7 @@ def _import_nte_uemodel(context, filepath):
         raise RuntimeError(f"UEFormat imported no mesh objects from {filepath}")
 
 
-@uses_addon('ueformat')
+@with_ueformat
 def _import_wuwa_uemodel(context, filepath):
     if hasattr(context.scene, 'uf_settings'):
         settings = context.scene.uf_settings
@@ -1858,6 +1859,8 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
             # bone orientations, tails, and rolls for animation compatibility).
             if not is_rigging_disabled(context):
                 armatures = [o for o in bpy.data.objects if o.type == "ARMATURE"]
+                if self.game_type == GameType.SILVER_PALACE.name:
+                    armatures = [arm for arm in armatures if arm == context.active_object]
                 from setup_wizard.character_rig_setup.mmd_rig import is_mmd_armature
                 armatures = [arm for arm in armatures if not is_mmd_armature(arm)]
                 for arm in armatures:
@@ -1990,7 +1993,16 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
             return
 
         if self.game_type == GameType.SILVER_PALACE.name:
-            uemodel_paths = find_all_uemodel_files(character_model_file_path_or_directory, include_siblings=True)
+            from setup_wizard.utils.sp_json_parser import resolve_sp_asset_root
+            sp_root = resolve_sp_asset_root(character_model_file_path_or_directory)
+            scan_target = (
+                sp_root
+                if (sp_root and os.path.isdir(sp_root) and not os.path.isdir(character_model_file_path_or_directory))
+                else character_model_file_path_or_directory
+            )
+            uemodel_paths = find_all_uemodel_files(scan_target, include_siblings=True)
+            if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
+                uemodel_paths = find_all_uemodel_files(character_model_file_path_or_directory, include_siblings=True)
             if not uemodel_paths or not os.path.isfile(uemodel_paths[0]):
                 self.report({"ERROR"}, f"No .uemodel file found in: {character_model_file_path_or_directory}")
                 raise RuntimeError(f"No .uemodel file found in: {character_model_file_path_or_directory}")
@@ -1999,9 +2011,13 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
             uemodel_paths.sort(key=lambda p: (0 if "body" in os.path.basename(p).lower() else 1, os.path.basename(p).lower()))
             primary_uemodel = uemodel_paths[0]
             folder = (
-                character_model_file_path_or_directory
-                if os.path.isdir(character_model_file_path_or_directory)
-                else os.path.dirname(primary_uemodel)
+                sp_root
+                if (sp_root and os.path.isdir(sp_root))
+                else (
+                    character_model_file_path_or_directory
+                    if os.path.isdir(character_model_file_path_or_directory)
+                    else os.path.dirname(primary_uemodel)
+                )
             )
             filename = os.path.basename(primary_uemodel)
             set_active_character_directory(folder)
@@ -2015,12 +2031,22 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
                 pass
 
             existing_sp_objects = set(bpy.context.scene.objects)
-            for uemodel_path in uemodel_paths:
-                _import_wuwa_uemodel(bpy.context, uemodel_path)
+            from setup_wizard.utils.sp_ueformat import sp_importer
+            with sp_importer():
+                for uemodel_path in uemodel_paths:
+                    _import_wuwa_uemodel(bpy.context, uemodel_path)
             new_sp_objects = [o for o in bpy.context.scene.objects if o not in existing_sp_objects]
             _merge_nte_secondary_armatures(bpy.context, new_sp_objects)
             _package_nte_import_into_collection(
                 bpy.context, primary_uemodel, folder, existing_sp_objects)
+            rig = next((o for o in bpy.context.scene.objects
+                        if o not in existing_sp_objects and o.type == "ARMATURE"), None)
+            if rig:
+                bpy.ops.object.select_all(action="DESELECT")
+                rig.select_set(True)
+                bpy.context.view_layer.objects.active = rig
+                rig["gacha_game"] = GameType.SILVER_PALACE.name
+                rig["_sp_dir"] = folder
             self.report({"INFO"}, f"Imported {len(uemodel_paths)} Silver Palace .uemodel file(s) (primary: {filename})")
             return
 
@@ -2316,10 +2342,26 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
                     obj.matrix_world = matrix_world
                     bpy.data.objects.remove(empty_parent)
 
+                def _has_non_fx_mesh(armature_obj):
+                    char_meshes = [
+                        m for m in bpy.data.objects
+                        if m.type == "MESH" and (
+                            m.parent == armature_obj
+                            or any(mod.type == "ARMATURE" and mod.object == armature_obj for mod in m.modifiers)
+                        )
+                    ] if armature_obj else []
+                    if not char_meshes:
+                        char_meshes = [m for m in bpy.data.objects if m.type == "MESH"]
+                    return any(
+                        not any(k in m.name.lower() for k in ("effectmesh", "eyestar", "hairshadow", "fx"))
+                        for m in char_meshes
+                    )
+
+                hide_fx_meshes = _has_non_fx_mesh(obj)
                 for mesh_obj in bpy.data.objects:
                     if mesh_obj.type == "MESH" and (
                         "hairshadow" in mesh_obj.name.lower()
-                        or "fx" in mesh_obj.name.lower()
+                        or (hide_fx_meshes and "fx" in mesh_obj.name.lower())
                     ):
                         mesh_obj.hide_viewport = True
                         mesh_obj.hide_render = True
@@ -2545,12 +2587,25 @@ class GI_OT_DeleteEmpties(Operator, CustomOperatorProperties):
                     if object.type == "MESH" and not object.data.uv_layers.get("UV1"):
                         object.data.uv_layers.new(name="UV1")
 
+                char_meshes = [
+                    m for m in bpy.data.objects
+                    if m.type == "MESH" and (
+                        m.parent == obj
+                        or any(mod.type == "ARMATURE" and mod.object == obj for mod in m.modifiers)
+                    )
+                ]
+                if not char_meshes:
+                    char_meshes = [m for m in bpy.data.objects if m.type == "MESH"]
+                hide_fx_meshes = any(
+                    not any(k in m.name.lower() for k in ("effectmesh", "eyestar", "hairshadow", "fx"))
+                    for m in char_meshes
+                )
                 for object in bpy.data.objects:
                     if object.type == "MESH" and (
                         "EffectMesh" in object.name
                         or "EyeStar" in object.name
                         or "hairshadow" in object.name.lower()
-                        or "fx" in object.name.lower()
+                        or (hide_fx_meshes and "fx" in object.name.lower())
                     ):
                         try:
                             bpy.data.objects[object.name].hide_set(True)
@@ -2570,7 +2625,17 @@ class GI_OT_DeleteEmpties(Operator, CustomOperatorProperties):
         ]
         for object in scene.objects:
             if object.type == "EMPTY":
+                if self.game_type == GameType.SILVER_PALACE.name:
+                    # UEFormat creates sockets under the imported character.
+                    rig = context.active_object
+                    parent = object.parent
+                    while parent and parent != rig:
+                        parent = parent.parent
+                    if not rig or rig.type != "ARMATURE" or parent != rig:
+                        continue
                 if getattr(object, 'mmd_type', 'NONE') != 'NONE':
+                    continue
+                if object.get("_sp_character") or object.get("_sp_helper"):
                     continue
                 should_delete = True
                 for name_to_keep in empties_to_not_delete:

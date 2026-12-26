@@ -78,8 +78,16 @@ description: Acknowledgements, contributors, and assets credits.
 ### Silver Palace (SP)
 
 - **Zutomi** — Shader
+- **[Dimi-Sama (ShikiKaizer_)](https://github.com/Dimi-Sama)** — Shader (New)
 - **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)** — Shader Details · [X](https://x.com/Gladius_Tyrfing)
 - **[Llama](https://github.com/OctavoPE)** — Rig · [GitHub](https://github.com/OctavoPE) · [X](https://x.com/Llama3D)
+
+### Milastra Wonderland
+
+- **[@Festivity](https://github.com/festivities)** — Genshin & Milastra shaders · [GitHub](https://github.com/festivities) · [YouTube](https://www.youtube.com/channel/UCXCTHNBA8TVs0s5aQuNtWwg) · [X](https://x.com/festivizing)
+- **starriia** — Shader for Goo Engine
+- **[Llama](https://github.com/OctavoPE)** — Rig · [GitHub](https://github.com/OctavoPE) · [X](https://x.com/Llama3D)
+- **[@seraphyaa](https://www.instagram.com/seraphyaa/)** — Milastra details · [Instagram](https://www.instagram.com/seraphyaa/)
 
 ### Others
 
@@ -113,6 +121,7 @@ description: Acknowledgements, contributors, and assets credits.
 - **[Michael](https://www.youtube.com/watch?v=EN79SfbcvIE)** — [Instagram](https://www.instagram.com/raphaelgonemad/)
 - **Yolu**
 - **[Dimi sama](https://github.com/Dimi-Sama)** — [GitHub](https://github.com/Dimi-Sama)
+- **[@seraphyaa](https://www.instagram.com/seraphyaa/)** — Milastra details · [Instagram](https://www.instagram.com/seraphyaa/)
 
 <div class="disclaimer-text">
   <strong>Disclaimer:</strong> This tool is an independent, open-source project and is not affiliated with, endorsed, or sponsored by HoYoverse, Kuro Games, Hotta Studio, Perfect World Games, or Hypergryph. All game assets, trademarks, and character names belong to their respective owners. No copyrighted assets or models are included with this addon.
