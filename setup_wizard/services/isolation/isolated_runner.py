@@ -152,14 +152,32 @@ def ensure_gacha_registered():
             print(f"[GACHA SETUP WORKER] Rigify enable notice: {exc!r}", flush=True)
 
     # Forward external extension addons and local extension packs into the isolated worker
+    ext_module_paths = JOB.get("extension_module_paths") or {}
     for ext_mod in JOB.get("extension_addon_modules", ()) or ():
         if not ext_mod or ext_mod == module_name:
             continue
+        enabled_ok = False
         try:
             addon_utils.enable(ext_mod, default_set=False, persistent=False)
-            print(f"[GACHA SETUP WORKER] Enabled extension addon: {ext_mod}", flush=True)
+            if ext_mod in sys.modules:
+                enabled_ok = True
+                print(f"[GACHA SETUP WORKER] Enabled extension addon: {ext_mod}", flush=True)
         except Exception as exc:
-            print(f"[GACHA SETUP WORKER] Extension addon '{ext_mod}' notice: {exc!r}", flush=True)
+            print(f"[GACHA SETUP WORKER] Extension addon '{ext_mod}' enable notice: {exc!r}", flush=True)
+        if not enabled_ok:
+            # Fallback for Blender 4.2+ Extensions (bl_ext.<repo>.<id>) under --factory-startup
+            pkg_parent = ext_module_paths.get(ext_mod)
+            leaf = ext_mod.rsplit(".", 1)[-1]
+            if pkg_parent and os.path.isdir(pkg_parent):
+                if pkg_parent not in sys.path:
+                    sys.path.insert(0, pkg_parent)
+                try:
+                    mod = importlib.import_module(leaf)
+                    if hasattr(mod, "register"):
+                        mod.register()
+                    print(f"[GACHA SETUP WORKER] Loaded extension module directly: {leaf} (from {pkg_parent})", flush=True)
+                except Exception as exc2:
+                    print(f"[GACHA SETUP WORKER] Direct extension load '{leaf}' failed: {exc2!r}", flush=True)
 
     local_ext_dirs = JOB.get("local_extension_dirs", ()) or ()
     if local_ext_dirs:
@@ -211,6 +229,12 @@ def apply_settings():
     if JOB["game_type"] == "SILVER_PALACE" and hasattr(scene, "sp_shader_type"):
         from setup_wizard.utils.sp_shader_selection import default_sp_shader
         scene.sp_shader_type = JOB.get("sp_shader_type", default_sp_shader())
+
+    if hasattr(scene, "gacha_ext_shader_override") and JOB.get("ext_shader_override"):
+        try:
+            scene.gacha_ext_shader_override = JOB["ext_shader_override"]
+        except Exception:
+            pass
 
     props = getattr(scene, "character_rigger_props", None)
     if props is None:
@@ -298,7 +322,8 @@ def save_and_quit():
             or getattr(rigger_props, "disable_rigging", False)
             or scene.get("setup_wizard_rigging_fallback", False)
         )
-        if not rigging_disabled and not any(
+        is_extension_game = JOB.get("game_type") not in GAME_TO_WIZARD
+        if not rigging_disabled and not is_extension_game and not any(
             obj.type == "ARMATURE" and obj.data.get("rig_id") for obj in scene.objects
         ):
             raise RuntimeError("Setup produced no generated rig with rig_id.")
@@ -418,7 +443,9 @@ def run_setup():
         apply_settings()
 
         game = JOB["game_type"]
-        if game not in GAME_TO_WIZARD:
+        from setup_wizard.api.registries import get_registry_hub
+        is_registered_game = get_registry_hub().games.get(game) is not None
+        if game not in GAME_TO_WIZARD and not is_registered_game and not JOB.get("wizard_operator"):
             raise RuntimeError(f"Unsupported game: {game}")
 
         from setup_wizard.utils.archive_extractor import is_archive_file, extract_character_archive
@@ -477,6 +504,14 @@ def run_setup():
 
         write_status("SETUP_RUNNING", "Running setup pipeline...")
 
+        # Restore optional extension scene properties passed by sw_api.isolation.launch_job
+        for _pk, _pv in (JOB.get("scene_props") or {}).items():
+            if hasattr(bpy.context.scene, _pk):
+                try:
+                    setattr(bpy.context.scene, _pk, _pv)
+                except Exception as _sp_exc:
+                    print(f"[ISOLATED] Notice setting scene.{_pk}: {_sp_exc}")
+
         # Provide a VIEW_3D context override so all steps, operators and third-party addons
         # (like ExpyKit) have access to valid space_data and areas in headless mode.
         screens = [bpy.context.screen] if getattr(bpy.context, "screen", None) else []
@@ -513,6 +548,26 @@ def run_setup():
                     op_kwargs["directory"] = milastra_source
                 with checked_workflow(import_order, milastra_steps):
                     bpy.ops.milastra_wonderland.setup_wizard_ui("EXEC_DEFAULT", **op_kwargs)
+            elif not steps:
+                # Extension-owned wizard operator (not defined in config_ui.json ui_order)
+                op_group = getattr(bpy.ops, prefix, None)
+                ext_op = getattr(op_group, suffix, None) if op_group is not None else None
+                if ext_op is None:
+                    raise RuntimeError(f"Extension wizard operator '{wizard_name}' is not registered.")
+                op_kwargs = dict(JOB.get("operator_kwargs") or {})
+                try:
+                    valid_props = set(ext_op.get_rna_type().properties.keys())
+                except Exception:
+                    valid_props = set()
+                if selected_file and os.path.isfile(selected_file) and "filepath" in valid_props and "filepath" not in op_kwargs:
+                    op_kwargs["filepath"] = selected_file
+                if character_dir and "directory" in valid_props and "directory" not in op_kwargs:
+                    op_kwargs["directory"] = character_dir
+                if valid_props:
+                    op_kwargs = {k: v for k, v in op_kwargs.items() if k in valid_props}
+                res = ext_op("EXEC_DEFAULT", **op_kwargs)
+                if "FINISHED" not in res:
+                    raise RuntimeError(f"Extension operator '{wizard_name}' returned {res}")
             else:
                 with checked_workflow(import_order, steps):
                     if selected_file and os.path.isfile(selected_file):
@@ -537,6 +592,40 @@ def run_setup():
                             game_type=game,
                         )
 
+        # If the user selected a non-builtin extension shader (e.g. a 3rd Genshin/ZZZ/SP shader),
+        # apply it now via the normalized MaterialsAPI so textures & role templates are bound cleanly.
+        try:
+            from setup_wizard import api as sw_api
+            hub = sw_api.get_registry_hub()
+            selected_shader_id = ""
+            if game in ("GENSHIN_IMPACT", "MILASTRA_WONDERLAND"):
+                selected_shader_id = str(JOB.get("gi_shader_type") or "")
+            elif game == "ZENLESS_ZONE_ZERO":
+                selected_shader_id = str(JOB.get("zzz_shader_type") or "")
+            elif game == "SILVER_PALACE":
+                selected_shader_id = str(JOB.get("sp_shader_type") or "")
+            else:
+                ext_ov = str(JOB.get("ext_shader_override") or "")
+                selected_shader_id = "" if ext_ov in ("", "DEFAULT") else ext_ov
+            sdef = hub.shaders.get(selected_shader_id) if selected_shader_id else None
+            if sdef is not None and not sdef.builtin:
+                armatures = [
+                    o for o in bpy.context.scene.objects
+                    if o.type == "ARMATURE"
+                    and not any(k in o.name.lower() for k in ("lighting", "facerig", "eyerig", "metarig", "wgt"))
+                ]
+                target_arm = max(armatures, key=lambda o: len(o.data.bones), default=None)
+                if target_arm is not None:
+                    res = sw_api.materials.apply_shader_to_character(
+                        bpy.context,
+                        target_arm,
+                        selected_shader_id,
+                        textures_dir=character_dir,
+                    )
+                    print(f"[GACHA SETUP WORKER] Applied extension shader '{selected_shader_id}': {res}", flush=True)
+        except Exception as exc_sh:
+            print(f"[GACHA SETUP WORKER] Extension shader apply notice: {exc_sh!r}", flush=True)
+
         if bpy.app.background:
             save_and_quit()
         else:
@@ -558,6 +647,7 @@ def run_setup():
 
 
 def bootstrap():
+    os.environ["GACHA_SETUP_IN_ISOLATED_WORKER"] = "1"
     try:
         clear_all_objects()
         ensure_gacha_registered()

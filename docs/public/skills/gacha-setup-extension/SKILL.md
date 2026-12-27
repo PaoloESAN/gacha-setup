@@ -16,6 +16,42 @@ Use this skill whenever the user wants to create, adapt, or debug a **Blender 4.
 5. **Never mutate Scene or ID data inside `Panel.draw()`**: Keep `draw_callback` read-only. For animatable shader sliders without lag, use `sw_api.ui.draw_animatable_socket(layout, socket, ...)`.
 6. **No Expy-Kit required**: Gacha Setup uses native `DirectRigifyMetarigBuilder` — only Blender's built-in **Rigify** is required.
 7. **Always stamp rigs for custom games**: If you build your own rig (instead of `run_base_rig`), call `sw_api.character.stamp_game(rig, GAME_ID, char_name)` so **Character Settings**, **Rig Layers**, and **Select Character** recognize the character automatically.
+8. **Game Selector category**: Omit `category` on `GameDefinition` (recommended) so your game appears under **`Others`** automatically; only pass a custom `category="..."` if you explicitly want a dedicated column in the Game Selector.
+9. **Mandatory Isolated Mode**: Every custom `wizard_operator` must delegate to `sw_api.isolation.launch_job(...)` when `sw_api.isolation.should_launch_isolated()` is `True` (and run the actual setup inside the worker when `sw_api.isolation.is_in_worker()` is `True`):
+   ```python
+   if sw_api.isolation.should_launch_isolated():
+       return sw_api.isolation.launch_job(
+           context,
+           game_id=GAME_ID,
+           character_directory=char_dir,
+           selected_model_file=filepath,
+           wizard_operator=self.bl_idname,
+           operator=self,
+           operator_kwargs={"filepath": filepath},
+           scene_props={"my_opt": context.scene.my_opt},
+       )
+   ```
+
+## UI & UX Philosophy (Where Every Control Belongs)
+
+Never create separate floating sidebar tabs when Gacha Setup is active. Place every control in its designated Gacha Setup home:
+
+- **Pre-setup options** (import flags, color index, IK mode, paper toggle) → `UISlotSpec(placement="setup_settings", game_ids=(GAME_ID,))` (shown on the right side of the File Browser during *Setup Character*).
+- **Game-specific pre-setup pickers** (only if needed before setup: library scanner, search list, FModel root folder) → `UISlotSpec(placement="below_game_selector", game_ids=(GAME_ID,))`.
+- **Standalone / extra tools** (separate weapon/prop importer, batch tools) → `UtilityActionSpec` or `UISlotSpec(placement="between_utilities_and_manual", game_ids=(GAME_ID,))`.
+- **All per-character controls after setup** (lighting, outlines, materials, face/expressions, accessories, physics, IK/FK snap/mirror) → `SettingsSectionSpec(game_id=GAME_ID, category="lighting"|"face"|"outlines"|"physics"|"body", ...)` inside **Character Settings**.
+- If keeping standalone panels for users without Gacha Setup, hide them in `poll()` whenever Gacha Setup is active so there are never duplicate sidebar tabs.
+
+## Self-Testing Your Extension
+
+Always verify your extension after `register()` using the built-in validator (checks registered operators in `bpy.ops`, shader/widget `.blend` paths, UI slot callbacks, and Character Settings sections):
+
+```python
+from setup_wizard import api as sw_api
+
+report = sw_api.validate_extension(EXT_ID)
+assert report["ok"], report["errors"]
+```
 
 ---
 

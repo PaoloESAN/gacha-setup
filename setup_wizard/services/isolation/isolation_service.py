@@ -123,6 +123,7 @@ def snapshot_settings(scene, game_type=""):
         "sp_shader_type": get_sp_shader_selection(scene),
         "gi_shader_type": get_genshin_shader_selection(scene),
         "zzz_shader_type": getattr(scene, "zzz_shader_type", "LEGACY"),
+        "ext_shader_override": getattr(scene, "gacha_ext_shader_override", "DEFAULT"),
         "enable_hair_clothes_physics": physics,
         "hair_physics_influence": hair,
         "clothes_physics_influence": clothes,

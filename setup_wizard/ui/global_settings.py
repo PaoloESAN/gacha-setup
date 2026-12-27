@@ -18,6 +18,91 @@ from setup_wizard.api.types import GeneralPreferences, RigConfig, ShaderDefaultO
 from setup_wizard.core.user_store import UserConfigStore
 from setup_wizard.extensions.loader import ExtensionLoader, get_default_extensions_dir
 
+
+def _format_authors(raw: Any) -> str:
+    """Normalize single or comma-separated authors (str or list) cleanly."""
+    if not raw:
+        return ""
+    if isinstance(raw, (list, tuple)):
+        parts = [str(x).strip() for x in raw if str(x).strip()]
+    else:
+        parts = [p.strip() for p in str(raw).split(",") if p.strip()]
+    return ", ".join(parts)
+
+
+def _resolve_extension_display_meta(eid: str) -> Dict[str, str]:
+    """Resolve friendly display name, version, and author(s) for an extension ID."""
+    import json
+    import sys
+    from pathlib import Path
+
+    name = ""
+    version = ""
+    authors = ""
+
+    # 1. Check loaded Python addon / Blender 4.2+ extension module (sys.modules)
+    mod = sys.modules.get(eid)
+    if mod is None:
+        suffix = f".{eid}"
+        for mod_name, candidate in list(sys.modules.items()):
+            if candidate is not None and (mod_name == eid or mod_name.endswith(suffix)):
+                if getattr(candidate, "bl_info", None) or getattr(candidate, "__file__", None):
+                    mod = candidate
+                    break
+
+    if mod is not None:
+        bl_info = getattr(mod, "bl_info", None) or {}
+        if isinstance(bl_info, dict):
+            name = str(bl_info.get("name") or "").strip()
+            authors = _format_authors(bl_info.get("author") or bl_info.get("authors"))
+            raw_ver = bl_info.get("version")
+            if isinstance(raw_ver, (list, tuple)) and raw_ver:
+                version = ".".join(str(x) for x in raw_ver)
+            elif raw_ver:
+                version = str(raw_ver).strip()
+
+        # Prefer / supplement with blender_manifest.toml if present in the module folder
+        mod_file = getattr(mod, "__file__", None)
+        if mod_file:
+            manifest_toml = Path(mod_file).resolve().parent / "blender_manifest.toml"
+            if manifest_toml.is_file():
+                try:
+                    import tomllib
+                    data = tomllib.loads(manifest_toml.read_text(encoding="utf-8"))
+                    if not name:
+                        name = str(data.get("name") or "").strip()
+                    if not authors:
+                        authors = _format_authors(data.get("maintainer") or data.get("authors"))
+                    if not version:
+                        version = str(data.get("version") or "").strip()
+                except Exception:
+                    pass
+
+    # 2. Fallback: local extension pack manifest.json under extensions dir
+    if not name or not authors:
+        try:
+            ext_dir = get_default_extensions_dir()
+            for candidate_dir in (ext_dir / eid,):
+                mjson = candidate_dir / "manifest.json"
+                if mjson.is_file():
+                    data = json.loads(mjson.read_text(encoding="utf-8"))
+                    if not name:
+                        name = str(data.get("name") or "").strip()
+                    if not authors:
+                        authors = _format_authors(
+                            data.get("authors") or data.get("author") or data.get("maintainer")
+                        )
+                    if not version:
+                        version = str(data.get("version") or "").strip()
+        except Exception:
+            pass
+
+    return {
+        "name": name or eid,
+        "version": version,
+        "authors": authors,
+    }
+
 STANDARD_COLLECTION_TOGGLES: Tuple[Tuple[str, str], ...] = (
     ("coll_lighting", "Lighting"),
     ("coll_tweaks", "Tweaks"),
@@ -219,12 +304,23 @@ if bpy is not None:
         _GAME_ENUM_CACHE = items
         return _GAME_ENUM_CACHE
 
+    def _shader_is_compatible(shader_def, blender_ver=None) -> bool:
+        ver = tuple(blender_ver if blender_ver is not None else bpy.app.version)
+        min_v = getattr(shader_def, "min_blender_version", None)
+        max_v = getattr(shader_def, "max_blender_version", None)
+        if min_v and ver < tuple(min_v):
+            return False
+        if max_v and ver > tuple(max_v):
+            return False
+        return True
+
     def _gi_shader_items(self, context):
         global _GI_SHADER_ENUM_CACHE
         hub = get_registry_hub()
         items = [
             (s.id, s.display_name, f"Genshin shader: {s.display_name}")
             for s in hub.shaders_for_game("GENSHIN_IMPACT")
+            if _shader_is_compatible(s)
         ]
         if not items:
             items = [("gi_primotoon_v4", "PrimoToon v4.0 (Quality)", "Default GI shader")]
@@ -237,6 +333,7 @@ if bpy is not None:
         items = [
             (s.id, s.display_name, f"ZZZ shader: {s.display_name}")
             for s in hub.shaders_for_game("ZENLESS_ZONE_ZERO")
+            if _shader_is_compatible(s)
         ]
         if not items:
             items = [("zzz_legacy_v7", "Legacy v7 (Default)", "Default ZZZ shader")]
@@ -480,10 +577,15 @@ if bpy is not None:
             if self.gi_default_shader:
                 store.set_preferred_shader("GENSHIN_IMPACT", self.gi_default_shader)
                 if hasattr(context.scene, "gi_shader_type"):
-                    if self.gi_default_shader == "gi_primotoon_v4":
-                        context.scene.gi_shader_type = "NEW"
-                    elif self.gi_default_shader == "gi_starriia_v34":
-                        context.scene.gi_shader_type = "OLD"
+                    try:
+                        if self.gi_default_shader == "gi_primotoon_v4":
+                            context.scene.gi_shader_type = "NEW"
+                        elif self.gi_default_shader == "gi_starriia_v34":
+                            context.scene.gi_shader_type = "OLD"
+                        else:
+                            context.scene.gi_shader_type = self.gi_default_shader
+                    except Exception:
+                        pass
 
             if self.zzz_default_shader:
                 store.set_preferred_shader("ZENLESS_ZONE_ZERO", self.zzz_default_shader)
@@ -612,13 +714,15 @@ if bpy is not None:
             box_shd = layout.box()
             box_shd.label(text="Default Shaders", icon="SHADING_RENDERED")
             box_shd.prop(self, "gi_default_shader", text="Genshin Impact")
-            box_shd.prop(self, "zzz_default_shader", text="Zenless Zone Zero")
+            zzz_compat = [s for s in hub.shaders_for_game("ZENLESS_ZONE_ZERO") if _shader_is_compatible(s)]
+            if len(zzz_compat) > 1:
+                box_shd.prop(self, "zzz_default_shader", text="Zenless Zone Zero")
 
             # Show additional games only if extensions added extra shaders for them
             extra_games = [
                 g for g in hub.games.values()
                 if g.id not in ("GENSHIN_IMPACT", "ZENLESS_ZONE_ZERO")
-                and len(hub.shaders_for_game(g.id)) > 1
+                and len([s for s in hub.shaders_for_game(g.id) if _shader_is_compatible(s)]) > 1
             ]
             if extra_games:
                 box_ext_shd = layout.box()
@@ -630,13 +734,12 @@ if bpy is not None:
 
             store = UserConfigStore()
             locked = [ov for ov in store.load_shader_defaults() if ov.locked]
-            box_locks = layout.box()
-            box_locks.label(text=f"Locked User Overrides ({len(locked)})", icon="LOCKED")
-            for ov in locked[:8]:
-                box_locks.label(text=f"{ov.game_id} / {ov.target_socket} = {ov.value}")
-            if not locked:
-                box_locks.label(text="No locked overrides saved yet.")
-            box_locks.label(text="Overrides persist outside the addon directory.", icon="INFO")
+            if locked:
+                box_locks = layout.box()
+                box_locks.label(text=f"Locked User Overrides ({len(locked)})", icon="LOCKED")
+                for ov in locked[:8]:
+                    box_locks.label(text=f"{ov.game_id} / {ov.target_socket} = {ov.value}")
+                box_locks.label(text="Overrides persist outside the addon directory.", icon="INFO")
 
         def _draw_rig_tab(self):
             layout = self.layout
@@ -739,16 +842,24 @@ if bpy is not None:
             exts = hub.list_extensions()
             if exts:
                 for eid in exts:
+                    meta = _resolve_extension_display_meta(eid)
+                    display_name = meta["name"] or eid
+                    ver = meta["version"]
+                    authors = meta["authors"]
                     util_count = sum(
                         1
                         for uid in hub.utilities.ids()
                         if hub.utilities.get_extension_id(uid) == eid
                     )
-                    label = f"{eid} ({util_count} utilities)" if util_count else eid
+                    title = f"{display_name}  v{ver}" if ver else display_name
+                    if util_count:
+                        title = f"{title}  ({util_count} utilities)"
+
+                    card = box_ext.box()
                     res = upd_results.get(eid)
-                    row_ext = box_ext.row(align=True)
+                    row_ext = card.row(align=True)
                     if res is not None and res.update_available:
-                        row_ext.label(text=f"{label}  •  {res.latest_version} available", icon="IMPORT")
+                        row_ext.label(text=f"{title}  •  {res.latest_version} available", icon="IMPORT")
                         if res.is_local_pack:
                             upd_btn = row_ext.operator("gacha.update_extensions", text="Update", icon="IMPORT")
                             upd_btn.extension_id = eid
@@ -756,14 +867,16 @@ if bpy is not None:
                             link_btn = row_ext.operator("wm.url_open", text="Open", icon="URL")
                             link_btn.url = res.homepage_url or res.download_url
                     else:
-                        row_ext.label(text=label, icon="CHECKMARK")
+                        row_ext.label(text=title, icon="CHECKMARK")
+                    if authors:
+                        sub = card.row()
+                        sub.scale_y = 0.8
+                        sub.label(text=f"    by {authors}")
             else:
                 box_ext.label(text="No external extensions loaded.")
 
-            box_api = layout.box()
-            box_api.label(text="Supported Extension Points (setup_wizard.api)", icon="INFO")
-            box_api.label(text="Games • Shaders • Materials • Face Rigs • Engine")
-            box_api.label(text="Utilities • Settings Categories • Profiles • Updater")
+            doc_op = layout.operator("wm.url_open", text="Developer Documentation", icon="URL")
+            doc_op.url = "https://gacha-setup.pages.dev/developers/"
 
     class GACHA_OT_SelectDefaultGame(Operator):
         """Select the startup default game for Gacha Setup"""
@@ -799,7 +912,7 @@ if bpy is not None:
 
             grouped: Dict[str, List[Tuple[str, str, Any]]] = {}
             for gdef in hub.games.values():
-                grouped.setdefault(gdef.category or "Extensions", []).append((gdef.id, gdef.display_name, gdef))
+                grouped.setdefault((gdef.category or "").strip() or "Others", []).append((gdef.id, gdef.display_name, gdef))
 
             row = layout.row()
             ordered_cats = [c for c in ("Hoyoverse", "Others") if c in grouped] + sorted(

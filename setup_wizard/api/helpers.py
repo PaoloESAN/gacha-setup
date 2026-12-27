@@ -435,9 +435,10 @@ class CharacterAPI:
 
     @staticmethod
     def get_meshes(armature: Any) -> List[Any]:
+        from setup_wizard.materials.scope import _is_helper_obj
         from setup_wizard.ui.character_settings_utils import _iter_rig_meshes
 
-        return list(_iter_rig_meshes(armature))
+        return [m for m in _iter_rig_meshes(armature) if not _is_helper_obj(m)]
 
     @staticmethod
     def get_materials(context: Any = None, armature: Any = None) -> List[Any]:
@@ -614,31 +615,160 @@ class MaterialsAPI:
         textures_dir: Optional[str | Path] = None,
         hub: Optional[RegistryHub] = None,
     ) -> Dict[str, Any]:
+        import bpy
+
         target_hub = hub or get_registry_hub()
         sdef = target_hub.shaders.get(shader_id)
         if sdef is None:
             raise ValueError(f"Unknown shader_id: '{shader_id}'")
-        mats = CharacterAPI.get_materials(context, armature)
-        CharacterAPI.ensure_node_trees_isolated(armature, mats)
-        bound_total = 0
+
+        from setup_wizard.materials.scope import _is_helper_obj
+
+        meshes = [m for m in CharacterAPI.get_meshes(armature) if not _is_helper_obj(m)]
+        if not meshes:
+            return {"shader_id": shader_id, "materials_replaced": 0, "materials": {}, "textures_bound": 0}
+
+        # Load template materials from ShaderDefinition.blend_path when provided
+        loaded_templates: Dict[str, Any] = {}
+        temp_loaded_mats: List[Any] = []
+        blend_file = Path(sdef.blend_path) if sdef.blend_path else None
+        if blend_file and blend_file.is_file():
+            wanted_names = set(sdef.role_templates.values()) if sdef.role_templates else set()
+            with bpy.data.libraries.load(str(blend_file), link=False) as (data_from, data_to):
+                if wanted_names:
+                    data_to.materials = [n for n in data_from.materials if n in wanted_names]
+                else:
+                    data_to.materials = list(data_from.materials)
+            for m in (data_to.materials or ()):
+                if m is None:
+                    continue
+                base_name = m.name.split(".")[0] if m.name not in wanted_names and m.name.split(".")[0] in wanted_names else m.name
+                loaded_templates[base_name] = m
+                temp_loaded_mats.append(m)
+
+        default_template = (
+            loaded_templates.get(sdef.role_templates.get("body", ""))
+            if sdef.role_templates
+            else None
+        ) or (next(iter(loaded_templates.values()), None) if loaded_templates else None)
+
+        def _extract_images_by_slot(mat_obj: Any) -> Dict[str, Any]:
+            """Extract already-loaded bpy.data.images from a material keyed by canonical slot."""
+            from setup_wizard.materials.contracts import STANDARD_TEXTURE_SLOTS
+
+            found: Dict[str, Any] = {}
+            nt = getattr(mat_obj, "node_tree", None) if getattr(mat_obj, "use_nodes", False) else None
+            if nt is None:
+                return found
+            for node in nt.nodes:
+                if getattr(node, "type", "") != "TEX_IMAGE":
+                    continue
+                img = getattr(node, "image", None)
+                if img is None:
+                    continue
+                haystack = f"{node.name} {node.label} {img.name}".lower()
+                for slot_id, spec in STANDARD_TEXTURE_SLOTS.items():
+                    if slot_id in found:
+                        continue
+                    if any(tok.lower() in haystack for tok in spec.tokens) or slot_id in haystack:
+                        found[slot_id] = img
+                        break
+            return found
+
+        replaced_map: Dict[Any, Tuple[Any, str, str, Dict[str, Any]]] = {}
+        materials_replaced = 0
         classified: Dict[str, str] = {}
-        for mat in mats:
-            match = MaterialsAPI.classify_material(
-                sdef.game_id, shader_id, mat.name, hub=target_hub
-            )
-            classified[mat.name] = match.role
+
+        for mesh_obj in meshes:
+            if not getattr(mesh_obj, "data", None) or not getattr(mesh_obj.data, "materials", None):
+                continue
+            for idx, orig_mat in enumerate(list(mesh_obj.data.materials)):
+                if orig_mat is None:
+                    continue
+                if orig_mat in replaced_map:
+                    new_mat, _, _, _ = replaced_map[orig_mat]
+                    mesh_obj.data.materials[idx] = new_mat
+                    continue
+
+                orig_name = orig_mat.name
+                orig_low = orig_name.lower()
+                if any(tok in orig_low for tok in ("outline", "color wheel", "color_wheel", "colorwheel", "lighting panel", "light panel", "wgt")):
+                    continue
+                carried_imgs = _extract_images_by_slot(orig_mat)
+                match = MaterialsAPI.classify_material(
+                    sdef.game_id, shader_id, orig_name, hub=target_hub
+                )
+                role = match.role
+                tmpl_name = sdef.role_templates.get(role, "") if sdef.role_templates else ""
+                tmpl = loaded_templates.get(tmpl_name) or default_template
+
+                if tmpl is not None:
+                    new_mat = tmpl.copy()
+                    new_mat.name = f"{sdef.material_prefix}{orig_name}" if sdef.material_prefix else f"{orig_name}_{shader_id}"
+                    mesh_obj.data.materials[idx] = new_mat
+                    materials_replaced += 1
+                else:
+                    new_mat = orig_mat
+
+                replaced_map[orig_mat] = (new_mat, orig_name, role, carried_imgs)
+                classified[new_mat.name] = role
+
+        # Clean up temporary template originals that have zero users
+        for tmpl_mat in temp_loaded_mats:
+            try:
+                if tmpl_mat.users == 0:
+                    bpy.data.materials.remove(tmpl_mat)
+            except Exception:
+                pass
+
+        # Ensure node trees are isolated on this character (pass None so helper resolves meshes)
+        try:
+            CharacterAPI.ensure_node_trees_isolated(armature)
+        except Exception:
+            pass
+
+        # Bind textures from textures_dir, then carry over any already-loaded images
+        # from the replaced game material (preserves JSON-resolved textures even if renamed).
+        from setup_wizard.materials.contracts import STANDARD_TEXTURE_SLOTS, get_node_name_for_slot
+
+        bound_total = 0
+        for new_mat, orig_name, _role, carried_imgs in replaced_map.values():
             if textures_dir is not None:
                 resolved = MaterialsAPI.detect_textures(
                     textures_dir,
                     game_id=sdef.game_id,
                     shader_id=shader_id,
-                    material_name=mat.name,
+                    material_name=orig_name,
                     hub=target_hub,
                 )
                 bound_total += MaterialsAPI.bind_textures(
-                    mat, resolved, shader_id=shader_id, hub=target_hub
+                    new_mat, resolved, shader_id=shader_id, hub=target_hub
                 )
-        return {"shader_id": shader_id, "materials": classified, "textures_bound": bound_total}
+
+            nt = getattr(new_mat, "node_tree", None) if getattr(new_mat, "use_nodes", False) else None
+            if nt is None or not carried_imgs:
+                continue
+            for slot_id, img in carried_imgs.items():
+                node_name = get_node_name_for_slot(slot_id, sdef.slot_to_node or None)
+                node = nt.nodes.get(node_name)
+                if node is None:
+                    node = nt.nodes.get(f"SW_{slot_id.capitalize()}")
+                if node is not None and getattr(node, "type", "") == "TEX_IMAGE" and node.image is None:
+                    node.image = img
+                    spec = STANDARD_TEXTURE_SLOTS.get(slot_id)
+                    if spec is not None:
+                        try:
+                            img.colorspace_settings.name = spec.default_colorspace
+                        except Exception:
+                            pass
+                    bound_total += 1
+
+        return {
+            "shader_id": shader_id,
+            "materials_replaced": materials_replaced,
+            "materials": classified,
+            "textures_bound": bound_total,
+        }
 
 
 class FaceRigAPI:
@@ -897,6 +1027,59 @@ class ExtensionScope:
         return sw_api.unregister_extension(self.extension_id, hub=self._target())
 
 
+class IsolationAPI:
+    """Helpers for running extension game setups in Gacha Setup's mandatory isolated background worker."""
+
+    @staticmethod
+    def is_in_worker() -> bool:
+        """Return True when executing inside the isolated background Blender worker."""
+        import os
+        return os.environ.get("GACHA_SETUP_IN_ISOLATED_WORKER") == "1"
+
+    @staticmethod
+    def should_launch_isolated() -> bool:
+        """Return True when an extension wizard operator should delegate to the isolated worker."""
+        return not IsolationAPI.is_in_worker()
+
+    @staticmethod
+    def launch_job(
+        context: Any,
+        *,
+        game_id: str,
+        character_directory: str = "",
+        selected_model_file: str = "",
+        wizard_operator: str = "",
+        operator: Any = None,
+        operator_kwargs: Optional[Mapping[str, Any]] = None,
+        scene_props: Optional[Mapping[str, Any]] = None,
+        extra_job_data: Optional[Mapping[str, Any]] = None,
+    ) -> Any:
+        """Launch an isolated background setup job for an extension game.
+
+        Automatically handles background execution, progress UI, script-editor log,
+        saved ``.blend`` library output (``<Saved .blend Folder>/<short_name>/``),
+        and ``Select Character`` caching.
+        """
+        from setup_wizard.services.isolation import isolation_service
+
+        extra: Dict[str, Any] = dict(extra_job_data or {})
+        if wizard_operator:
+            extra["wizard_operator"] = wizard_operator
+        if operator_kwargs:
+            extra["operator_kwargs"] = dict(operator_kwargs)
+        if scene_props:
+            extra["scene_props"] = dict(scene_props)
+        return isolation_service.launch_job(
+            context,
+            operator=operator,
+            character_dir=character_directory,
+            selected_model_file=selected_model_file,
+            game_type=game_id,
+            high_level_step_name=wizard_operator,
+            extra_job_data=extra or None,
+        )
+
+
 motion = MotionAPI()
 rig = RigAPI()
 character = CharacterAPI()
@@ -904,6 +1087,7 @@ materials = MaterialsAPI()
 face_rig = FaceRigAPI()
 ui = UIAPI()
 addons = AddonsAPI()
+isolation = IsolationAPI()
 
 
 def scoped(extension_id: str, *, hub: Optional[RegistryHub] = None) -> ExtensionScope:

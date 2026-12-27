@@ -1,0 +1,206 @@
+---
+title: "Développeurs & Extensions"
+description: "Guide clair pour créer des extensions Blender 4.2+ pour Gacha Setup : ajouter de nouveaux jeux, shaders alternatifs, bone shapes, modificateurs de rig, panneaux UI, modes Lights+ et Utilitaires."
+---
+
+import { FileTree } from '@astrojs/starlight/components';
+
+Gacha Setup v4.0+ est conçu pour être étendu via des **Extensions Blender 4.2+ standard** (fichiers `.zip` installés par glisser-déposer dans Blender) sans modifier l'add-on principal.
+
+<div style="display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1.25rem 0;">
+  <a href="/skills/gacha-setup-extension/SKILL.md" download="SKILL.md" style="display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.6rem 1.1rem; border-radius: 0.5rem; background: var(--sl-color-accent); color: var(--sl-color-black); font-weight: 700; text-decoration: none;">
+    Télécharger le Guide ↓
+  </a>
+</div>
+
+---
+
+## Que pouvez-vous créer ?
+
+| Objectif | API | Effet dans Blender |
+| --- | --- | --- |
+| **Ajouter un nouveau jeu** | `GameDefinition` | Ajoute votre jeu au sélecteur (**`Others`** par défaut, ou `category="..."`), Settings, Open Folder, Saved `.blend` Folder (`<short_name>/`) et Select Character. |
+| **Ajouter un shader alternatif** | `ShaderDefinition` | Ajoute un shader sélectionnable pour tout jeu intégré ou personnalisé sans écraser le shader par défaut. |
+| **Verrouiller des valeurs par défaut** | `ShaderDefaultOverride` | Remplace et verrouille (`locked=True`) des sockets (ex. `Outline Thickness`) pour que les JSON de personnages ne les écrasent jamais. |
+| **Ajouter une section Character Settings** | `SettingsSectionSpec` | Ajoute des curseurs, cases ou boutons dans **Character Settings** (avec onglet **Rig Layers** automatique). |
+| **Ajouter des emplacements UI** | `UISlotSpec` | Affiche vos contrôles dans **Setup Settings** (File Browser), sous le **Sélecteur de jeu**, ou entre **Utilities et Manual**. |
+| **Modifier les maillages ou rigs existants** | `RigModifierSpec` | Exécute votre code **avant** le rigging, sur le **metarig**, ou **après** la génération Rigify. |
+| **Ajouter des Bone Shapes personnalisés** | `WidgetPackSpec` | Emballe un `.blend` avec des maillages `SW_WGT_<role>` sélectionnables dans **Settings → Rig → Bone Shapes**. |
+| **Ajouter un mode `Lights+`** | `LightsPlusExtensionSpec` | Ajoute des modes d'éclairage personnalisés, des hooks matériaux et la mise à jour versionnée **Update Lights+**. |
+| **Ajouter un outil dans Utilities** | `UtilityActionSpec` | Ajoute un bouton dans **Utilities** ouvrant un dialogue, un menu radial, un File Browser ou agissant directement sur le personnage actif. |
+
+---
+
+## Fonctionnement d'une extension Gacha Setup (3 étapes)
+
+1. **Créez un dossier** contenant `blender_manifest.toml` et `__init__.py`.
+2. **Enregistrez avec `sw_api.scoped("votre_id")`** : appelez `scope.register_*()` dans `register()` et `scope.unregister_all()` dans `unregister()`.
+3. **Compressez en `.zip` et glissez-déposez dans Blender 4.2+**.
+
+<FileTree>
+- my_gacha_extension/
+  - blender_manifest.toml Requis par Blender 4.2+
+  - __init__.py Enregistre l'extension dans setup_wizard.api
+  - shaders/ Optionnel : fichiers .blend de shaders
+  - widgets/ Optionnel : fichiers .blend de bone shapes
+  - assets/ Optionnel : icônes / logos PNG
+</FileTree>
+
+### `blender_manifest.toml` minimal
+```toml
+schema_version = "1.0.0"
+
+id = "my_gacha_extension"
+version = "1.0.0"
+name = "My Gacha Extension"
+tagline = "Extension for Gacha Setup"
+maintainer = "YourName"
+type = "add-on"
+
+tags = ["3D View", "Material", "Rigging"]
+blender_version_min = "4.2.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+```
+
+### `__init__.py` minimal
+```python
+from pathlib import Path
+from setup_wizard import api as sw_api
+
+EXT_ID = "my_gacha_extension"
+ROOT = Path(__file__).resolve().parent
+scope = sw_api.scoped(EXT_ID)
+
+
+def register():
+    pass
+
+
+def unregister():
+    scope.unregister_all()
+```
+
+:::note[5 règles de sécurité et de performance]
+1. **IDs intégrés immuables** : ne réutilisez jamais un ID intégré (`GENSHIN_IMPACT`, `HONKAI_STAR_RAIL`, `apply_vmd`, etc.).
+2. **Jamais de parcours global de `bpy.data.materials`** : utilisez `sw_api.character.get_meshes(arm)` et `sw_api.character.get_materials(context, arm)`.
+3. **Aucune mutation dans `Panel.draw()`** : gardez `draw_callback` en lecture seule.
+4. **Sans Expy-Kit** : seul le module intégré **Rigify** de Blender est requis.
+5. **Mode isolé obligatoire** : déléguez vos `wizard_operator` vers `sw_api.isolation.launch_job(...)` lorsque `sw_api.isolation.should_launch_isolated()` est `True`.
+:::
+
+---
+
+## Philosophie UI & UX (où placer chaque contrôle)
+
+Les extensions ne doivent **jamais créer d'onglets latéraux séparés** lorsque Gacha Setup est actif :
+
+| Rôle du contrôle | Emplacement officiel | API |
+| --- | --- | --- |
+| **Options avant setup** (flags shading/rig, couleur, mode IK, version papier) | **Setup Settings** (à droite du File Browser) | `UISlotSpec(placement="setup_settings", ...)` |
+| **Contrôles pré-setup propres au jeu** (bibliothèque, recherche, dossier FModel) | **Sous le sélecteur de jeu** | `UISlotSpec(placement="below_game_selector", ...)` |
+| **Outils autonomes** (import d'armes/props, outils batch, diagnostics) | **Utilities** ou **Extension Tools** | `UtilityActionSpec` ou `UISlotSpec(placement="between_utilities_and_manual", ...)` |
+| **Tout réglage d'un personnage importé** (éclairage, outlines, shaders, visage, accessoires, physique, IK/FK) | **Character Settings** (onglets `Character \| Rig Layers` automatiques) | `SettingsSectionSpec(game_id=..., category=...)` |
+
+### Auto-test rapide dans Blender
+
+```python
+from setup_wizard import api as sw_api
+
+report = sw_api.validate_extension("my_gacha_extension")
+assert report["ok"], report["errors"]
+print(report)
+```
+
+---
+
+## Recette 1 : Ajouter un nouveau jeu
+
+```python
+from pathlib import Path
+from setup_wizard import api as sw_api
+
+EXT_ID = "my_game_ext"
+GAME_ID = "MY_GAME"
+ROOT = Path(__file__).resolve().parent
+scope = sw_api.scoped(EXT_ID)
+
+
+def register():
+    scope.register_game(
+        sw_api.GameDefinition(
+            id=GAME_ID,
+            display_name="My Game",
+            short_name="mygame",
+            # category="Others",                    # Optionnel : "Others" par défaut (recommandé)
+            wizard_operator="my_game.setup",
+            model_formats=("fbx", "uemodel"),
+            icon_path=str(ROOT / "assets/icon.png"),
+            change_logo=str(ROOT / "assets/logo.png"),
+        )
+    )
+
+
+def unregister():
+    scope.unregister_all()
+```
+
+### Réutiliser le rig de base Gacha Setup
+```python
+rig = sw_api.rig.run_base_rig(
+    context,
+    base_game_type="NEVERNESS_TO_EVERNESS",
+    armature=arm,
+    stamp_game_id="MY_GAME",
+    skip_face_rig=True,
+    skip_lighting_panel=True,
+    skip_physics=True,
+    on_after_rig=lambda rig, ctx: None,
+)
+```
+
+---
+
+## Recette 2 : Shader alternatif, Defaults verrouillés & Lighting Panel (`SW_LP_*`)
+
+Nommez vos nœuds `Image Texture` **`SW_<Slot>`** (`SW_Diffuse`, `SW_Normal`, `SW_Lightmap`, `SW_Shadow_Ramp`) :
+
+```python
+scope.register_shader(
+    sw_api.ShaderDefinition(
+        id="my_gi_toon",
+        game_id="GENSHIN_IMPACT",
+        display_name="My Custom GI Toon",
+        blend_path=str(ROOT / "shaders/my_toon.blend"),
+        material_prefix="MyToon - ",
+        required_slots=("diffuse", "normal"),
+        optional_slots=("lightmap", "shadow_ramp", "emissive"),
+        slot_to_node={"diffuse": "SW_Diffuse", "normal": "SW_Normal", "lightmap": "SW_Lightmap"},
+        metadata={"author": "YourName"},
+    )
+)
+```
+
+Sockets standards du Lighting Panel 3D (`sw_api.lighting_panel.attach(context, rig)`) :
+`SW_LP_Ambient`, `SW_LP_Lit`, `SW_LP_Shadow` (requis), `SW_LP_SoftLit`, `SW_LP_SoftShadow`, `SW_LP_RimLit`, `SW_LP_RimShadow`, `SW_LP_RimScale`, `SW_LP_ShadowOffset`, `SW_LP_FresnelToggle`, `SW_LP_FresnelColor`, `SW_LP_FresnelPower`, `SW_LP_FresnelScaler`.
+
+---
+
+## Recettes 3–7 : Modificateurs de Rig, Bone Shapes, `Lights+`, Utilities & Face Rigs
+
+- **Modificateurs de rig** : `scope.register_rig_modifier(sw_api.RigModifierSpec(..., on_before_rig=..., on_metarig=..., on_after_rig=...))`
+- **Bone Shapes (`SW_WGT_<role>`)** : `scope.register_widget_pack(sw_api.WidgetPackSpec(..., blend_path=...))`
+- **`Lights+` versionné** : `scope.register_lights_plus_extension(sw_api.LightsPlusExtensionSpec(..., version="1.0", ...))`
+- **Utilities** : `scope.register_utility(sw_api.UtilityActionSpec(..., operator="...", icon="POSE_HLT"))`
+- **Face Rig Isaac 3D** : `sw_api.face_rig.attach_isaac_3d(context, rig, head_bone="DEF-spine.006", bone_map={...})`
+- **Panneau 3D Shape Keys** : `sw_api.face_rig.build_shapekey_panel(context, rig, face_mesh, head_bone="DEF-spine.006")`
+
+---
+
+## Espaces de noms utiles (`sw_api`)
+
+- **`sw_api.character`** : `resolve_active_armature`, `get_meshes`, `get_materials`, `detect_game`, `resolve_name`, `stamp_game`, `ensure_node_trees_isolated`, `apply_physics`, `remove_physics`.
+- **`sw_api.face_rig`** : `list_engines`, `list_isaac_bone_roles`, `attach_isaac_3d`, `check_mesh_compatibility`, `build`, `build_shapekey_panel`, `register_face_rig_engine`.
+- **`sw_api.ui`** : `find_unlinked_socket`, `draw_animatable_socket`.
+- **`sw_api.motion`** : `parse_vpd_file`, `map_mmd_bones`, `apply_vmd`, `convert_fk_to_ik`.
+- **`sw_api.engine` & `sw_api.isolation`** : `is_goo_engine`, `apply_goo_link_variants`, `setup_compositor`, `isolation.launch_job`, `register_extension_updater`.

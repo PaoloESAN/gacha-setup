@@ -1,0 +1,346 @@
+---
+title: "Pengembang & Ekstensi"
+description: "Panduan lengkap membuat ekstensi Blender 4.2+ untuk Gacha Setup: tambahkan game baru, shader alternatif, bone shapes, rig modifier, panel UI kustom, mode Lights+, dan Utilitas."
+---
+
+import { FileTree } from '@astrojs/starlight/components';
+
+Gacha Setup v4.0+ dirancang agar mudah diperluas melalui **Ekstensi Blender 4.2+ standar** (file `.zip` yang cukup diseret dan dilepas pengguna ke Blender) tanpa mengubah add-on inti.
+
+<div style="display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1.25rem 0;">
+  <a href="/skills/gacha-setup-extension/SKILL.md" download="SKILL.md" style="display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.6rem 1.1rem; border-radius: 0.5rem; background: var(--sl-color-accent); color: var(--sl-color-black); font-weight: 700; text-decoration: none;">
+    Unduh Panduan ↓
+  </a>
+</div>
+
+---
+
+## Apa yang Bisa Anda Buat?
+
+| Tujuan | API | Fungsi di Blender |
+| --- | --- | --- |
+| **Tambahkan game baru** | `GameDefinition` | Menambahkan game ke pemilih Game (default **`Others`**, atau tentukan `category="..."`), Settings, Open Folder, Saved `.blend` Folder (`<short_name>/`), dan Select Character. |
+| **Tambahkan shader alternatif** | `ShaderDefinition` | Menambahkan shader pilihan untuk game bawaan atau kustom tanpa menimpa shader bawaan. |
+| **Kunci nilai default shader** | `ShaderDefaultOverride` | Menimpa dan mengunci (`locked=True`) nilai socket (mis. `Outline Thickness`) agar tidak ditimpa JSON karakter. |
+| **Tambahkan bagian Character Settings** | `SettingsSectionSpec` | Menambahkan slider, toggle, atau tombol di **Character Settings** (dengan tab **Rig Layers** otomatis dan toggle di **Settings → Char Settings**). |
+| **Tambahkan UI slot kustom** | `UISlotSpec` | Menampilkan kontrol Anda di **Setup Settings** (File Browser), di bawah **Game Selector**, atau antara **Utilities & Manual**. |
+| **Ubah mesh atau rig game yang ada** | `RigModifierSpec` | Menjalankan kode Anda **sebelum** rigging, pada **metarig**, atau **setelah** Rigify selesai. |
+| **Tambahkan Bone Shapes kustom** | `WidgetPackSpec` | Membungkus `.blend` berisi mesh `SW_WGT_<role>` yang dapat dipilih di **Settings → Rig → Bone Shapes**. |
+| **Tambahkan mode `Lights+`** | `LightsPlusExtensionSpec` | Menambahkan mode pencahayaan kustom, hook material, dan dukungan versi **Update Lights+**. |
+| **Tambahkan tombol di Utilities** | `UtilityActionSpec` | Menambahkan tombol di **Utilities** untuk membuka dialog, pie menu, File Browser, atau langsung berjalan pada karakter aktif. |
+
+---
+
+## Cara Kerja Ekstensi Gacha Setup (3 Langkah)
+
+1. **Buat folder** berisi `blender_manifest.toml` dan `__init__.py`.
+2. **Daftarkan dengan `sw_api.scoped("id_anda")`**: di dalam `register()`, daftarkan game, shader, UI slot, atau utilitas Anda. Di `unregister()`, panggil `scope.unregister_all()` untuk membersihkan semuanya secara otomatis.
+3. **Kompres ke `.zip` lalu seret ke Blender 4.2+**.
+
+<FileTree>
+- my_gacha_extension/
+  - blender_manifest.toml Wajib untuk Blender 4.2+
+  - __init__.py Mendaftarkan ekstensi ke setup_wizard.api
+  - shaders/ Opsional: file .blend shader
+  - widgets/ Opsional: file .blend bone shapes
+  - assets/ Opsional: ikon / logo PNG
+</FileTree>
+
+### `blender_manifest.toml` Minimal
+```toml
+schema_version = "1.0.0"
+
+id = "my_gacha_extension"
+version = "1.0.0"
+name = "My Gacha Extension"
+tagline = "Extension for Gacha Setup"
+maintainer = "YourName"
+type = "add-on"
+
+tags = ["3D View", "Material", "Rigging"]
+blender_version_min = "4.2.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+```
+
+### `__init__.py` Minimal
+```python
+from pathlib import Path
+from setup_wizard import api as sw_api
+
+EXT_ID = "my_gacha_extension"
+ROOT = Path(__file__).resolve().parent
+scope = sw_api.scoped(EXT_ID)
+
+
+def register():
+    # Daftarkan game, shader, UI slot, rig modifier, atau utilitas Anda di sini
+    pass
+
+
+def unregister():
+    scope.unregister_all()
+```
+
+:::note[5 Aturan Agar Semuanya Aman & Cepat]
+1. **ID bawaan tidak dapat ditimpa**: jangan pernah gunakan ulang ID bawaan (`GENSHIN_IMPACT`, `HONKAI_STAR_RAIL`, `apply_vmd`, dll.) — selalu pakai ID unik sendiri.
+2. **Jangan pernah melakukan loop global pada `bpy.data.materials`**: selalu gunakan `sw_api.character.get_meshes(arm)` dan `sw_api.character.get_materials(context, arm)` agar scene multi-karakter tetap terisolasi.
+3. **Jangan ubah data Scene/ID di dalam `Panel.draw()`**: pastikan `draw_callback` bersifat read-only.
+4. **Tidak perlu Expy-Kit**: Gacha Setup menggunakan metarig Rigify bawaan (`DirectRigifyMetarigBuilder`), cukup **Rigify** bawaan Blender.
+5. **Selalu jalankan setup dalam Mode Terisolasi**: `wizard_operator` kustom harus memanggil `sw_api.isolation.launch_job(...)` saat `sw_api.isolation.should_launch_isolated()` bernilai `True` agar Blender tetap responsif, log tersimpan, dan cache **Select Character** aktif otomatis.
+:::
+
+---
+
+## Filosofi UI & UX (Lokasi Setiap Kontrol)
+
+Agar sidebar Blender tetap rapi dan konsisten, ekstensi **tidak boleh membuat tab sidebar terpisah** saat Gacha Setup aktif. Tempatkan setiap kontrol pada tempat resminya:
+
+| Fungsi Kontrol | Tempat yang Tepat | API |
+| --- | --- | --- |
+| **Opsi pra-setup** (mis. flag shading/rig, indeks warna, mode IK, versi paper) | **Setup Settings** (sisi kanan File Browser saat klik *Setup Character*) | `UISlotSpec(placement="setup_settings", ...)` |
+| **Kontrol pra-setup khusus game** (hanya jika diperlukan sebelum setup — mis. pemindai pustaka atau folder FModel) | **Di bawah Game Selector** | `UISlotSpec(placement="below_game_selector", ...)` |
+| **Alat tambahan terpisah** (mis. importir senjata/prop terpisah, alat batch, diagnostik) | **Utilities** atau **Extension Tools** (di bawah Utilities, di atas Manual) | `UtilityActionSpec` atau `UISlotSpec(placement="between_utilities_and_manual", ...)` |
+| **Semua pengaturan karakter yang sudah diimpor** (pencahayaan, outline, slider shader, wajah/ekspresi, aksesori, fisika, IK/FK) | **Character Settings** (otomatis mendapat tab `Character \| Rig Layers`) | `SettingsSectionSpec(game_id=..., category=...)` |
+
+:::tip[Mode standalone]
+Jika ekstensi Anda juga bisa berjalan tanpa Gacha Setup, sembunyikan `bpy.types.Panel` mandiri melalui `poll()` saat Gacha Setup aktif agar tidak ada tab ganda.
+:::
+
+### Uji Mandiri Cepat di Dalam Blender
+
+Setelah mendaftarkan ekstensi, jalankan satu baris di Python Console Blender untuk memeriksa operator, path file, dan callback UI:
+
+```python
+from setup_wizard import api as sw_api
+
+report = sw_api.validate_extension("my_gacha_extension")
+assert report["ok"], report["errors"]
+print(report)
+```
+
+---
+
+## Resep 1: Menambahkan Game Baru
+
+```python
+from pathlib import Path
+from setup_wizard import api as sw_api
+
+EXT_ID = "my_game_ext"
+GAME_ID = "MY_GAME"
+ROOT = Path(__file__).resolve().parent
+scope = sw_api.scoped(EXT_ID)
+
+
+def draw_setup_panel(layout, context, game_id, operator=None):
+    layout.label(text="My Game Library", icon="FILE_FOLDER")
+
+
+def draw_character_settings(layout, context, arm):
+    layout.label(text=f"Active: {sw_api.character.resolve_name(arm)}")
+
+
+def register():
+    scope.register_game(
+        sw_api.GameDefinition(
+            id=GAME_ID,
+            display_name="My Game",
+            short_name="mygame",
+            # category="Others",                    # Opsional: default "Others" (disarankan)
+            wizard_operator="my_game.setup",
+            model_formats=("fbx", "uemodel"),
+            icon_path=str(ROOT / "assets/icon.png"),
+            change_logo=str(ROOT / "assets/logo.png"),
+        )
+    )
+    scope.register_ui_slot(
+        sw_api.UISlotSpec(
+            id="my_game_setup_ui",
+            display_name="My Game Setup",
+            placement="below_game_selector",
+            game_ids=(GAME_ID,),
+            draw_callback=draw_setup_panel,
+        )
+    )
+    scope.register_settings_section(
+        sw_api.SettingsSectionSpec(
+            id="my_game_char_settings",
+            game_id=GAME_ID,
+            title="My Game Controls",
+            icon="SHADING_RENDERED",
+            draw_callback=draw_character_settings,
+        )
+    )
+
+
+def unregister():
+    scope.unregister_all()
+```
+
+### Menggunakan Ulang Base Rig Gacha Setup
+```python
+rig = sw_api.rig.run_base_rig(
+    context,
+    base_game_type="NEVERNESS_TO_EVERNESS",
+    armature=arm,
+    stamp_game_id="MY_GAME",
+    skip_face_rig=True,
+    skip_lighting_panel=True,
+    skip_physics=True,
+    on_after_rig=lambda rig, ctx: None,
+)
+```
+
+---
+
+## Resep 2: Menambahkan Shader Alternatif & Mengunci Default
+
+Beri nama node `Image Texture` di `.blend` Anda dengan **`SW_<Slot>`** (`SW_Diffuse`, `SW_Normal`, `SW_Lightmap`, `SW_Shadow_Ramp`) agar tekstur terhubung otomatis.
+
+```python
+scope.register_shader(
+    sw_api.ShaderDefinition(
+        id="my_gi_toon",
+        game_id="GENSHIN_IMPACT",
+        display_name="My Custom GI Toon",
+        blend_path=str(ROOT / "shaders/my_toon.blend"),
+        material_prefix="MyToon - ",
+        required_slots=("diffuse", "normal"),
+        optional_slots=("lightmap", "shadow_ramp", "emissive"),
+        slot_to_node={
+            "diffuse": "SW_Diffuse",
+            "normal": "SW_Normal",
+            "lightmap": "SW_Lightmap",
+        },
+        metadata={"author": "YourName"},
+    )
+)
+```
+
+### Mengunci Nilai Default Shader
+```python
+scope.register_shader_default_override(
+    sw_api.ShaderDefaultOverride(
+        id="my_outline_lock",
+        game_id="GENSHIN_IMPACT",
+        shader_id="",
+        target_socket="Outline Thickness",
+        value=0.25,
+        locked=True,
+    )
+)
+```
+
+### Menghubungkan ke Lighting Panel 3D (`SW_LP_*`)
+| Kanal | Socket Standar | Wajib | Tipe |
+| --- | --- | :---: | --- |
+| Ambient / Lit / Shadow | `SW_LP_Ambient`, `SW_LP_Lit`, `SW_LP_Shadow` | Ya | Color |
+| Soft Lit / Shadow | `SW_LP_SoftLit`, `SW_LP_SoftShadow` | Tidak | Color |
+| Rim Lit / Shadow / Scale | `SW_LP_RimLit`, `SW_LP_RimShadow`, `SW_LP_RimScale` | Tidak | Color / Vector |
+| Shadow Offset | `SW_LP_ShadowOffset` | Tidak | Float |
+| Fresnel | `SW_LP_FresnelToggle`, `SW_LP_FresnelColor`, `SW_LP_FresnelPower`, `SW_LP_FresnelScaler` | Tidak | Bool / Color / Float |
+
+---
+
+## Resep 3: Modifikasi Mesh atau Rig Game yang Ada (`RigModifierSpec`)
+
+```python
+def tweak_meshes_before_rig(armature, context):
+    for mesh in sw_api.character.get_meshes(armature):
+        pass
+
+scope.register_rig_modifier(
+    sw_api.RigModifierSpec(
+        id="my_gi_rig_tweak",
+        display_name="Custom GI Tweak",
+        game_ids=("GENSHIN_IMPACT",),
+        order=100,
+        on_before_rig=tweak_meshes_before_rig,
+    )
+)
+```
+
+---
+
+## Resep 4: Paket Bone Shapes Kustom (`SW_WGT_<role>`)
+
+```python
+scope.register_widget_pack(
+    sw_api.WidgetPackSpec(
+        id="my_custom_widgets",
+        display_name="My Bone Shapes",
+        source_type="blend",
+        blend_path=str(ROOT / "widgets/my_widgets.blend"),
+    )
+)
+```
+
+18 peran standar (`sw_api.rig.list_widget_roles()`):
+`root`, `root_mid`, `root_inner`, `torso`, `hips`, `chest`, `neck`, `head`, `hand_ik`, `foot_ik`, `pole_arm`, `pole_leg`, `head_controller`, `eyes`, `shoulder`, `breast`, `props`, `settings`.
+
+---
+
+## Resep 5: UI Slot Kustom & Mode `Lights+`
+
+```python
+scope.register_lights_plus_extension(
+    sw_api.LightsPlusExtensionSpec(
+        id="my_cel_rim_lp",
+        display_name="Cel Rim+",
+        game_ids=(),
+        mode_id="CEL_RIM_PLUS",
+        mode_label="Cel Rim+",
+        version="1.0",
+        on_mode_activate=activate_fn,
+        on_after_setup=setup_fn,
+        draw_callback=draw_fn,
+    )
+)
+```
+
+---
+
+## Resep 6: Menambahkan Tombol ke Utilities
+
+```python
+scope.register_utility(
+    sw_api.UtilityActionSpec(
+        id="apply_pose",
+        display_name="Apply Pose (.vpd)",
+        operator="mmd_pose_pack.apply_pose",
+        icon="POSE_HLT",
+        order=50,
+    )
+)
+```
+
+---
+
+## Resep 7: Face Rig (Isaac 3D atau Panel Shape Keys)
+
+```python
+result = sw_api.face_rig.attach_isaac_3d(
+    context,
+    rig,
+    head_bone="DEF-spine.006",
+    bone_map={"eye_l": "MyEye_L", "eye_r": "MyEye_R", "jaw": "MyJaw"},
+    bind_mode="constraint",
+)
+```
+
+Atau papan slider 3D Shape Keys:
+
+```python
+sw_api.face_rig.build_shapekey_panel(context, rig, face_mesh, head_bone="DEF-spine.006")
+```
+
+---
+
+## Namespace Helper Utama (`sw_api`)
+
+- **`sw_api.character`**: `resolve_active_armature`, `get_meshes`, `get_materials`, `detect_game`, `resolve_name`, `stamp_game`, `ensure_node_trees_isolated`, `apply_physics`, `remove_physics`.
+- **`sw_api.face_rig`**: `list_engines`, `list_isaac_bone_roles`, `attach_isaac_3d`, `check_mesh_compatibility`, `build`, `build_shapekey_panel`, `register_face_rig_engine`.
+- **`sw_api.ui`**: `find_unlinked_socket`, `draw_animatable_socket`.
+- **`sw_api.motion`**: `parse_vpd_file`, `map_mmd_bones`, `apply_vmd`, `convert_fk_to_ik`.
+- **`sw_api.engine` & `sw_api.isolation`**: `is_goo_engine`, `apply_goo_link_variants`, `setup_compositor`, `isolation.launch_job`, `register_extension_updater`.

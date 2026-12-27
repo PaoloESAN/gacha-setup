@@ -19,7 +19,7 @@ Gacha Setup v4.0+ is designed so you can extend it through standard **Blender 4.
 
 | Goal | API to Use | What It Does in Blender |
 | --- | --- | --- |
-| **Add a new game** | `GameDefinition` | Adds your game to the Game Selector, Settings, Open Folder, Saved `.blend` Folder (`<short_name>/`), and Select Character. |
+| **Add a new game** | `GameDefinition` | Adds your game to the Game Selector (defaults to **`Others`**, or pass an optional custom `category="..."`), Settings, Open Folder, Saved `.blend` Folder (`<short_name>/`), and Select Character. |
 | **Add an alternative shader** | `ShaderDefinition` | Adds a selectable shader for any built-in or custom game without overwriting the default shader. |
 | **Lock custom shader defaults** | `ShaderDefaultOverride` | Overrides and locks (`locked=True`) socket values (e.g. `Outline Thickness`) so character JSONs never overwrite them. |
 | **Add a Character Settings section / option** | `SettingsSectionSpec` | Adds custom sliders, toggles, or buttons inside **Character Settings** (with automatic **Rig Layers** tab and its own toggle in **Settings → Char Settings**). |
@@ -82,12 +82,42 @@ def unregister():
     scope.unregister_all()
 ```
 
-:::note[4 Rules to Keep Everything Safe & Fast]
+:::note[5 Rules to Keep Everything Safe & Fast]
 1. **Built-in IDs are immutable**: Never reuse a built-in ID (`GENSHIN_IMPACT`, `HONKAI_STAR_RAIL`, `apply_vmd`, etc.) — always pick your own unique ID.
 2. **Never sweep `bpy.data.materials` globally**: Always use `sw_api.character.get_meshes(arm)` and `sw_api.character.get_materials(context, arm)` so multi-character scenes stay isolated.
 3. **Never edit Scene/ID data inside `Panel.draw()`**: Keep `draw_callback` read-only.
 4. **No Expy-Kit needed**: Gacha Setup uses native Rigify metarigs (`DirectRigifyMetarigBuilder`), so only Blender's built-in **Rigify** is required.
+5. **Always run setup in Isolated Mode**: Custom `wizard_operator`s should delegate to `sw_api.isolation.launch_job(...)` when `sw_api.isolation.should_launch_isolated()` is `True` — this keeps Blender responsive, writes the log, saves to `<Saved .blend Folder>/<short_name>/`, and enables **Select Character** caching automatically.
 :::
+
+---
+
+## UI & UX Philosophy (Where Every Control Belongs)
+
+To keep Blender's sidebar clean and give artists a consistent experience across every game, extensions should **never create separate floating sidebar tabs** when Gacha Setup is active. Instead, place every control in its designated home:
+
+| What your control does | Where it belongs | API to use |
+| --- | --- | --- |
+| **Pre-setup toggles & import options** (e.g. shading/rig flags, color index, IK mode, paper version) | **Setup Settings** (right side of the File Browser when clicking *Setup Character*) | `UISlotSpec(placement="setup_settings", ...)` |
+| **Game-specific pre-setup controls** (only if needed before running setup — e.g. a library scanner, search list, or FModel root folder) | **Below Game Selector** (directly under the game dropdown) | `UISlotSpec(placement="below_game_selector", ...)` |
+| **Standalone / extra tools** (e.g. separate weapon/prop importer, batch helpers, diagnostics) | **Utilities** or **Extension Tools** (below Utilities, above Manual) | `UtilityActionSpec` or `UISlotSpec(placement="between_utilities_and_manual", ...)` |
+| **Everything that configures an imported character** (lighting, outlines, shader sliders, face/expressions, outfit/accessory toggles, physics, IK/FK tools) | **Character Settings** (automatically gets the `Character \| Rig Layers` tabs and per-category visibility toggles) | `SettingsSectionSpec(game_id=..., category=...)` |
+
+:::tip[Standalone fallback]
+If your extension can also run without Gacha Setup installed, simply gate your standalone `bpy.types.Panel` classes with `poll()` so they hide automatically whenever Gacha Setup is active — zero duplicate tabs!
+:::
+
+### Quick Self-Test Inside Blender
+
+After registering your extension, run one line in Blender's Python Console (or in your own `pytest` test) to catch missing operators, broken file paths, or invalid UI callbacks before shipping:
+
+```python
+from setup_wizard import api as sw_api
+
+report = sw_api.validate_extension("my_gacha_extension")
+assert report["ok"], report["errors"]
+print(report)
+```
 
 ---
 
@@ -121,7 +151,7 @@ def register():
             id=GAME_ID,
             display_name="My Game",
             short_name="mygame",                    # Folder slug for Open Folder & Saved .blend Folder
-            category="Extensions",
+            # category="Others",                    # Optional: defaults to "Others" (recommended)
             wizard_operator="my_game.setup",        # Optional: omit if using below_game_selector UI only
             model_formats=("fbx", "uemodel"),
             icon_path=str(ROOT / "assets/icon.png"),    # Optional: custom icon in Game Selector

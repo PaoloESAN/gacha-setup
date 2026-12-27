@@ -242,3 +242,173 @@ finally:
     res = blender_harness.run_snippet(code)
     assert res.returncode == 0, f"Blender failed:\n{res.stdout}\n{res.stderr}"
     assert "OK: lighting_panel API validate/connect/disconnect/visibility verified" in res.stdout
+
+
+@pytest.mark.blender_synthetic
+def test_real_extensions_jojo_and_strinova_register_cleanly_in_blender(blender_harness, repo_root):
+    jojo_parent = repo_root / "extensiones" / "JoJo-Character-Setup-main"
+    strinova_parent = repo_root / "extensiones" / "strinova_toon-v2.1.1"
+    if not (jojo_parent / "jojo_asbr_oneclick").is_dir() or not (strinova_parent / "strinova_toon").is_dir():
+        pytest.skip("Sample extensions JoJo / Strinova not present under extensiones/")
+
+    code = f"""
+import sys
+import bpy
+import setup_wizard
+from setup_wizard import api as sw_api
+
+sys.path.insert(0, r"{str(jojo_parent)}")
+sys.path.insert(0, r"{str(strinova_parent)}")
+
+setup_wizard.register()
+import jojo_asbr_oneclick
+import strinova_toon
+
+try:
+    jojo_asbr_oneclick.register()
+    strinova_toon.register()
+
+    hub = sw_api.get_registry_hub()
+    # Both games registered without touching built-ins
+    assert hub.games.get("JOJO_ASBR") is not None
+    assert hub.games.get("STRINOVA") is not None
+    assert hub.games.get("GENSHIN_IMPACT") is not None
+
+    # UI slots registered in the exact philosophy placements
+    jojo_setup = hub.ui_slots_for("setup_settings", game_id="JOJO_ASBR")
+    jojo_below = hub.ui_slots_for("below_game_selector", game_id="JOJO_ASBR")
+    assert any(s.id == "jojo_setup_settings" for s in jojo_setup)
+    assert any(s.id == "jojo_library_browser" for s in jojo_below)
+
+    st_setup = hub.ui_slots_for("setup_settings", game_id="STRINOVA")
+    st_below = hub.ui_slots_for("below_game_selector", game_id="STRINOVA")
+    st_tools = hub.ui_slots_for("between_utilities_and_manual", game_id="STRINOVA")
+    assert any(s.id == "strinova_setup_settings" for s in st_setup)
+    assert any(s.id == "strinova_root_folder" for s in st_below)
+    assert any(s.id == "strinova_weapons_tool" for s in st_tools)
+
+    # Character Settings sections registered for both games
+    jojo_sections = {{s.id for s in hub.settings_sections_for_game("JOJO_ASBR")}}
+    assert {{"jojo_animation", "jojo_limb", "jojo_face", "jojo_physics", "jojo_tools"}} <= jojo_sections
+    st_sections = {{s.id for s in hub.settings_sections_for_game("STRINOVA")}}
+    assert {{"strinova_lighting", "strinova_character", "strinova_physics"}} <= st_sections
+
+    # Standalone sidebar panels auto-hide when Gacha Setup is active
+    assert jojo_asbr_oneclick.JCS_PT_panel.poll(bpy.context) is False
+    assert strinova_toon.STRINOVA_PT_panel.poll(bpy.context) is False
+
+    # Strinova no longer requires Expy-Kit under Gacha Setup 4.0+
+    assert strinova_toon.rig.expy_missing() is False
+
+    # Built-in developer self-test helper passes for both real extensions
+    jojo_report = sw_api.validate_extension("jojo_asbr_oneclick")
+    assert jojo_report["ok"] is True, f"JoJo validation failed: {{jojo_report}}"
+    st_report = sw_api.validate_extension("strinova_toon")
+    assert st_report["ok"] is True, f"Strinova validation failed: {{st_report}}"
+
+    # Isolation API is exposed and detects host vs worker state cleanly
+    assert sw_api.isolation.is_in_worker() is False
+    assert sw_api.isolation.should_launch_isolated() is True
+    assert callable(sw_api.isolation.launch_job)
+
+    # Regression: OperatorFactory.create must not crash when extension wizard_operator has no game_type prop
+    from setup_wizard.ui.gi_ui_setup_wizard_menu import OperatorFactory
+
+    class _FakeOpProps:
+        pass
+
+    class _FakeLayout:
+        def __init__(self):
+            self.operator_context = "EXEC_DEFAULT"
+            self.last_op = None
+        def operator(self, operator="", text="", icon="NONE"):
+            self.last_op = operator
+            return _FakeOpProps()
+
+    fake_layout = _FakeLayout()
+    OperatorFactory.create(
+        fake_layout,
+        "strinova.import_character",
+        "Setup Character",
+        "PLAY",
+        operator_context="INVOKE_DEFAULT",
+        game_type="STRINOVA",
+    )
+    assert fake_layout.last_op == "strinova.import_character"
+
+    # Clean unregistration leaves zero dangling extension records
+    jojo_asbr_oneclick.unregister()
+    strinova_toon.unregister()
+    assert hub.games.get("JOJO_ASBR") is None
+    assert hub.games.get("STRINOVA") is None
+    assert hub.settings_sections_for_game("JOJO_ASBR") == []
+    assert hub.settings_sections_for_game("STRINOVA") == []
+    print("OK: jojo_asbr_oneclick and strinova_toon verified end-to-end in Blender")
+finally:
+    setup_wizard.unregister()
+"""
+    res = blender_harness.run_snippet(code)
+    assert res.returncode == 0, f"Blender failed:\n{res.stdout}\n{res.stderr}"
+    assert "OK: jojo_asbr_oneclick and strinova_toon verified end-to-end in Blender" in res.stdout
+
+
+@pytest.mark.blender_synthetic
+def test_extension_shader_third_option_and_bl_ext_forwarding_in_blender(blender_harness, repo_root):
+    demo_dir = repo_root / "extensiones" / "genshin_demo_shader"
+    if not (demo_dir / "__init__.py").is_file():
+        pytest.skip("genshin_demo_shader not present under extensiones/")
+
+    code = f"""
+import sys
+import bpy
+import setup_wizard
+from setup_wizard import api as sw_api
+from setup_wizard.services.isolation.job_payload import collect_extension_context
+
+sys.path.insert(0, r"{str(demo_dir.parent)}")
+setup_wizard.register()
+import genshin_demo_shader
+
+try:
+    genshin_demo_shader.register()
+    rep = sw_api.validate_extension("genshin_demo_shader")
+    assert rep["ok"], f"Demo shader validation failed: {{rep}}"
+
+    # 1. Selectable as a 3rd shader option on Scene.gi_shader_type
+    bpy.context.scene.gi_shader_type = "gi_demo_toon_v1"
+    assert bpy.context.scene.gi_shader_type == "gi_demo_toon_v1"
+
+    # 2. Blender 4.2+ extension prefix (bl_ext.user_default.<id>) is forwarded to isolated worker
+    ctx = collect_extension_context(
+        enabled_addon_modules=["bl_ext.user_default.genshin_demo_shader", "setup_wizard"],
+    )
+    assert "bl_ext.user_default.genshin_demo_shader" in ctx["extension_addon_modules"]
+    assert "bl_ext.user_default.genshin_demo_shader" in ctx["extension_module_paths"]
+
+    # 3. apply_shader_to_character replaces character materials with the extension shader cleanly
+    arm_data = bpy.data.armatures.new("TestArm")
+    arm = bpy.data.objects.new("TestArm", arm_data)
+    bpy.context.collection.objects.link(arm)
+    mesh_data = bpy.data.meshes.new("Body")
+    mesh = bpy.data.objects.new("Body", mesh_data)
+    bpy.context.collection.objects.link(mesh)
+    mesh.parent = arm
+    mod = mesh.modifiers.new("Armature", "ARMATURE")
+    mod.object = arm
+    old_mat = bpy.data.materials.new("Avatar_Test_Mat_Body")
+    old_mat.use_nodes = True
+    mesh.data.materials.append(old_mat)
+
+    res = sw_api.materials.apply_shader_to_character(bpy.context, arm, "gi_demo_toon_v1")
+    assert res["materials_replaced"] >= 1, f"Expected >= 1 material replaced, got {{res}}"
+    new_mat = mesh.data.materials[0]
+    assert new_mat.node_tree and "SW_Diffuse" in new_mat.node_tree.nodes
+
+    print("OK: extension shader 3rd option, bl_ext forwarding, and apply_shader_to_character verified")
+finally:
+    genshin_demo_shader.unregister()
+    setup_wizard.unregister()
+"""
+    res = blender_harness.run_snippet(code)
+    assert res.returncode == 0, f"Blender failed:\n{res.stdout}\n{res.stderr}"
+    assert "OK: extension shader 3rd option, bl_ext forwarding, and apply_shader_to_character verified" in res.stdout

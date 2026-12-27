@@ -726,28 +726,68 @@ def _set_sp_fresnel_strength(self, value):
     _set_sp_socket_float(self, "Fresnel Strength", value)
 
 
+_SP_SHADER_ITEMS_CACHE = []
+
+
+def _sp_shader_enum_items(self, context):
+    global _SP_SHADER_ITEMS_CACHE
+    items = [
+        ('NEW', 'Quality', "ShikiKaizer_'s Silver Palace shader"),
+        ('OLD', 'Performance', "Zutomi and Gladius Tyrfing's Silver Palace shader"),
+    ]
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        for sdef in get_registry_hub().shaders_for_game("SILVER_PALACE"):
+            if sdef.builtin or sdef.id in ("sp_quality", "sp_performance"):
+                continue
+            author = str((sdef.metadata or {}).get("author") or "").strip()
+            desc = f"{sdef.display_name} by {author}" if author else sdef.display_name
+            items.append((sdef.id, sdef.display_name, desc))
+    except Exception:
+        pass
+    _SP_SHADER_ITEMS_CACHE = items
+    return items
+
+
 def draw_sp_shader_choice(layout, scene):
-    """Same menu as Genshin and ZZZ. Hidden where only the old shader works."""
+    """Same menu as Genshin and ZZZ. Shown when Quality shader or extension shaders are available."""
     from setup_wizard.utils.sp_shader_selection import new_shader_available
-    if not hasattr(scene, "sp_shader_type") or not new_shader_available():
+    has_ext = False
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        has_ext = any(not s.builtin for s in get_registry_hub().shaders_for_game("SILVER_PALACE"))
+    except Exception:
+        pass
+    if not hasattr(scene, "sp_shader_type") or (not new_shader_available() and not has_ext):
         return False
     layout.prop(scene, "sp_shader_type", text="Shader")
-    row = layout.row(align=True)
-    row.alignment = 'RIGHT'
-    row.label(text="Made by ShikiKaizer_" if scene.sp_shader_type == 'NEW' else "Made by Zutomi, Gladius Tyrfing")
+    sel = scene.sp_shader_type
+    if sel == 'NEW':
+        credit = "Made by ShikiKaizer_"
+    elif sel == 'OLD':
+        credit = "Made by Zutomi, Gladius Tyrfing"
+    else:
+        credit = ""
+        try:
+            from setup_wizard.api.registries import get_registry_hub
+            sdef = get_registry_hub().shaders.get(sel)
+            if sdef is not None:
+                author = str((sdef.metadata or {}).get("author") or "").strip()
+                credit = f"Made by {author}" if author else sdef.display_name
+        except Exception:
+            pass
+    if credit:
+        row = layout.row(align=True)
+        row.alignment = 'RIGHT'
+        row.label(text=credit)
     return True
 
 
 def register():
-    from setup_wizard.utils.sp_shader_selection import default_sp_shader
     bpy.types.Scene.sp_shader_type = EnumProperty(
         name="Shader",
         description="Silver Palace shader used when setting up a character",
-        items=[
-            ('NEW', 'Quality', "ShikiKaizer_'s Silver Palace shader"),
-            ('OLD', 'Performance', "Zutomi and Gladius Tyrfing's Silver Palace shader"),
-        ],
-        default=default_sp_shader(),
+        items=_sp_shader_enum_items,
     )
     bpy.types.Object.sp_local_lighting_mode = EnumProperty(
         name="Lighting Mode", items=SP_LOCAL_PRESETS, options=set(),

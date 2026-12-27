@@ -27,6 +27,7 @@ from setup_wizard.api.helpers import (
     CharacterAPI,
     ExtensionScope,
     FaceRigAPI,
+    IsolationAPI,
     MaterialsAPI,
     MotionAPI,
     RigAPI,
@@ -36,6 +37,7 @@ from setup_wizard.api.helpers import (
     addons,
     character,
     face_rig,
+    isolation,
     materials,
     motion,
     parse_vpd_file,
@@ -81,6 +83,7 @@ from setup_wizard.rigging.face.specs import (
     FaceRigEngineSpec,
     FaceRigShapeKeySpec,
 )
+from setup_wizard.api.validation import validate_extension
 
 
 def register_game(
@@ -315,6 +318,7 @@ __all__ = [
     "engine",
     "face_rig",
     "get_registry_hub",
+    "isolation",
     "lighting_panel",
     "materials",
     "motion",
@@ -342,5 +346,6 @@ __all__ = [
     "scoped",
     "ui",
     "unregister_extension",
+    "validate_extension",
     "validate_lighting_panel_sockets",
 ]

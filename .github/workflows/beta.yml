@@ -71,6 +71,21 @@ jobs:
           with open(init_path, "w", encoding="utf-8") as f:
               f.write(new_content)
 
+          # Patch blender_manifest.toml with SemVer beta version (e.g. 4.0.0-beta.1)
+          manifest_path = "setup_wizard/blender_manifest.toml"
+          if os.path.isfile(manifest_path):
+              with open(manifest_path, "r", encoding="utf-8") as f:
+                  m_content = f.read()
+              m_content = re.sub(
+                  r'^version\s*=\s*"[^"]*"',
+                  f'version = "{base_ver}-beta.{beta_num}"',
+                  m_content,
+                  count=1,
+                  flags=re.MULTILINE,
+              )
+              with open(manifest_path, "w", encoding="utf-8") as f:
+                  f.write(m_content)
+
           # Generate commit changelog (between betas: Beta 2 compares to Beta 1, etc.)
           prev_tag = None
           if beta_numbers:

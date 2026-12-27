@@ -1,0 +1,137 @@
+---
+title: "Nhà phát triển & Tiện ích mở rộng"
+description: "Hướng dẫn xây dựng tiện ích mở rộng Blender 4.2+ cho Gacha Setup: thêm game mới, shader thay thế, bone shapes, rig modifiers, giao diện tùy chỉnh, chế độ Lights+ và Tiện ích."
+---
+
+import { FileTree } from '@astrojs/starlight/components';
+
+Gacha Setup v4.0+ được thiết kế để mở rộng thông qua **Blender 4.2+ Extensions tiêu chuẩn** (tệp `.zip` kéo thả trực tiếp vào Blender) mà không cần sửa add-on gốc.
+
+<div style="display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1.25rem 0;">
+  <a href="/skills/gacha-setup-extension/SKILL.md" download="SKILL.md" style="display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.6rem 1.1rem; border-radius: 0.5rem; background: var(--sl-color-accent); color: var(--sl-color-black); font-weight: 700; text-decoration: none;">
+    Tải Hướng dẫn ↓
+  </a>
+</div>
+
+---
+
+## Bạn có thể xây dựng gì?
+
+| Mục tiêu | API sử dụng | Tác dụng trong Blender |
+| --- | --- | --- |
+| **Thêm game mới** | `GameDefinition` | Thêm game vào bộ chọn Game (mặc định **`Others`**, hoặc tùy chọn `category="..."`), Settings, Open Folder, Saved `.blend` Folder (`<short_name>/`) và Select Character. |
+| **Thêm shader thay thế** | `ShaderDefinition` | Thêm shader có thể chọn cho mọi game tích hợp hoặc tùy chỉnh mà không ghi đè shader mặc định. |
+| **Khóa giá trị mặc định của shader** | `ShaderDefaultOverride` | Ghi đè và khóa (`locked=True`) socket (vd. `Outline Thickness`) để JSON nhân vật không bao giờ ghi đè. |
+| **Thêm mục vào Character Settings** | `SettingsSectionSpec` | Thêm thanh trượt, nút bật/tắt vào **Character Settings** (tự động có tab **Rig Layers**). |
+| **Thêm vị trí UI tùy chỉnh** | `UISlotSpec` | Vẽ điều khiển của bạn trong **Setup Settings** (File Browser), dưới **Game Selector**, hoặc giữa **Utilities & Manual**. |
+| **Chỉnh sửa mesh hoặc rig của game có sẵn** | `RigModifierSpec` | Chạy mã **trước** khi rig, trên **metarig**, hoặc **sau** khi tạo Rigify. |
+| **Thêm Bone Shapes tùy chỉnh** | `WidgetPackSpec` | Đóng gói tệp `.blend` với mesh `SW_WGT_<role>` chọn được trong **Settings → Rig → Bone Shapes**. |
+| **Thêm chế độ `Lights+`** | `LightsPlusExtensionSpec` | Thêm chế độ ánh sáng, hook vật liệu và hỗ trợ cập nhật **Update Lights+**. |
+| **Thêm nút / công cụ vào Utilities** | `UtilityActionSpec` | Thêm nút vào **Utilities** mở hộp thoại, pie menu, File Browser hoặc chạy trực tiếp lên nhân vật. |
+
+---
+
+## Cách hoạt động của Extension (3 bước)
+
+1. **Tạo thư mục** gồm `blender_manifest.toml` và `__init__.py`.
+2. **Đăng ký qua `sw_api.scoped("id_cua_ban")`**: đăng ký trong `register()` và dọn sạch tự động bằng `scope.unregister_all()` trong `unregister()`.
+3. **Nén `.zip` và kéo thả vào Blender 4.2+**.
+
+<FileTree>
+- my_gacha_extension/
+  - blender_manifest.toml Bắt buộc cho Blender 4.2+
+  - __init__.py Đăng ký tiện ích với setup_wizard.api
+  - shaders/ Tùy chọn: tệp .blend shader
+  - widgets/ Tùy chọn: tệp .blend bone shapes
+  - assets/ Tùy chọn: biểu tượng / logo PNG
+</FileTree>
+
+:::note[5 nguyên tắc an toàn & hiệu năng]
+1. **ID tích hợp là bất biến**: không dùng lại ID sẵn có (`GENSHIN_IMPACT`, `HONKAI_STAR_RAIL`, `apply_vmd`, v.v.).
+2. **Không duyệt toàn cục `bpy.data.materials`**: luôn dùng `sw_api.character.get_meshes(arm)` và `sw_api.character.get_materials(context, arm)`.
+3. **Không thay đổi Scene/ID trong `Panel.draw()`**: giữ `draw_callback` chỉ đọc.
+4. **Không cần Expy-Kit**: chỉ cần **Rigify** tích hợp sẵn của Blender.
+5. **Luôn chạy setup ở Chế độ Cô lập (Isolated Mode)**: các `wizard_operator` tùy chỉnh phải gọi `sw_api.isolation.launch_job(...)` khi `sw_api.isolation.should_launch_isolated()` là `True`.
+:::
+
+---
+
+## Triết lý UI & UX (Đặt điều khiển đúng chỗ)
+
+Không bao giờ tạo tab sidebar riêng lẻ khi Gacha Setup đang bật:
+
+| Chức năng điều khiển | Vị trí chuẩn | API |
+| --- | --- | --- |
+| **Tùy chọn trước khi setup** (shading/rig, màu sắc, chế độ IK, paper) | **Setup Settings** (bên phải File Browser) | `UISlotSpec(placement="setup_settings", ...)` |
+| **Điều khiển riêng của game trước setup** (quét thư viện, tìm kiếm, thư mục FModel) | **Dưới Game Selector** | `UISlotSpec(placement="below_game_selector", ...)` |
+| **Công cụ độc lập** (nhập vũ khí/prop, xử lý hàng loạt, chẩn đoán) | **Utilities** hoặc **Extension Tools** | `UtilityActionSpec` hoặc `UISlotSpec(placement="between_utilities_and_manual", ...)` |
+| **Mọi thiết lập nhân vật sau khi nhập** (ánh sáng, outline, shader, khuôn mặt, phụ kiện, vật lý, IK/FK) | **Character Settings** (tự động có tab `Character \| Rig Layers`) | `SettingsSectionSpec(game_id=..., category=...)` |
+
+### Tự kiểm tra nhanh trong Blender
+
+```python
+from setup_wizard import api as sw_api
+
+report = sw_api.validate_extension("my_gacha_extension")
+assert report["ok"], report["errors"]
+print(report)
+```
+
+---
+
+## Ví dụ nhanh
+
+### Thêm game mới & tái sử dụng Base Rig
+```python
+scope.register_game(
+    sw_api.GameDefinition(
+        id="MY_GAME",
+        display_name="My Game",
+        short_name="mygame",
+        # category="Others",  # Mặc định là "Others" (khuyên dùng)
+        wizard_operator="my_game.setup",
+        model_formats=("fbx", "uemodel"),
+    )
+)
+
+rig = sw_api.rig.run_base_rig(
+    context,
+    base_game_type="NEVERNESS_TO_EVERNESS",
+    armature=arm,
+    stamp_game_id="MY_GAME",
+    skip_face_rig=True,
+    skip_lighting_panel=True,
+    skip_physics=True,
+)
+```
+
+### Shader thay thế (`SW_<Slot>`) & Lighting Panel (`SW_LP_*`)
+```python
+scope.register_shader(
+    sw_api.ShaderDefinition(
+        id="my_gi_toon",
+        game_id="GENSHIN_IMPACT",
+        display_name="My Custom GI Toon",
+        blend_path=str(ROOT / "shaders/my_toon.blend"),
+        required_slots=("diffuse", "normal"),
+        slot_to_node={"diffuse": "SW_Diffuse", "normal": "SW_Normal", "lightmap": "SW_Lightmap"},
+        metadata={"author": "YourName"},
+    )
+)
+```
+
+### Face Rig (Isaac 3D & Shape Keys Panel)
+```python
+sw_api.face_rig.attach_isaac_3d(context, rig, head_bone="DEF-spine.006", bone_map={"eye_l": "MyEye_L", "eye_r": "MyEye_R", "jaw": "MyJaw"})
+sw_api.face_rig.build_shapekey_panel(context, rig, face_mesh, head_bone="DEF-spine.006")
+```
+
+---
+
+## Các Namespace hữu ích (`sw_api`)
+
+- **`sw_api.character`**: `resolve_active_armature`, `get_meshes`, `get_materials`, `detect_game`, `resolve_name`, `stamp_game`, `ensure_node_trees_isolated`, `apply_physics`, `remove_physics`.
+- **`sw_api.face_rig`**: `list_engines`, `list_isaac_bone_roles`, `attach_isaac_3d`, `check_mesh_compatibility`, `build`, `build_shapekey_panel`, `register_face_rig_engine`.
+- **`sw_api.ui`**: `find_unlinked_socket`, `draw_animatable_socket`.
+- **`sw_api.motion`**: `parse_vpd_file`, `map_mmd_bones`, `apply_vmd`, `convert_fk_to_ik`.
+- **`sw_api.engine` & `sw_api.isolation`**: `is_goo_engine`, `apply_goo_link_variants`, `setup_compositor`, `isolation.launch_job`, `register_extension_updater`.

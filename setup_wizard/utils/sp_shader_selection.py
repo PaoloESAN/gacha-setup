@@ -13,10 +13,17 @@ def default_sp_shader():
 
 
 def get_sp_shader_selection(scene=None):
+    scene = scene if scene is not None else getattr(bpy.context, 'scene', None)
+    selected = getattr(scene, 'sp_shader_type', default_sp_shader())
+    if selected not in {'NEW', 'OLD'}:
+        try:
+            from setup_wizard.api.registries import get_registry_hub
+            if selected and get_registry_hub().shaders.get(selected) is not None:
+                return selected
+        except Exception:
+            pass
     if not new_shader_available():
         return 'OLD'
-    scene = scene if scene is not None else getattr(bpy.context, 'scene', None)
-    selected = getattr(scene, 'sp_shader_type', 'NEW')
     return selected if selected in {'NEW', 'OLD'} else 'NEW'
 
 

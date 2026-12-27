@@ -107,7 +107,8 @@ def build_setup_cache_signature(game_type: str, settings: Optional[Mapping[str, 
     elif norm_game == "SILVER_PALACE":
         shader_type = str(cfg.get("sp_shader_type", "") or "")
     else:
-        shader_type = ""
+        ext_override = str(cfg.get("ext_shader_override", "") or "")
+        shader_type = "" if ext_override in ("", "DEFAULT") else ext_override
     return {
         "game_type": norm_game,
         "disable_rigging": bool(cfg.get("disable_rigging", False)),

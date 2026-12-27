@@ -954,28 +954,36 @@ def _on_zzz_shader_type_update(self, context):
         pass
 
 
+_ZZZ_SHADER_ITEMS_CACHE = []
+
+
+def _zzz_shader_enum_items(self, context):
+    global _ZZZ_SHADER_ITEMS_CACHE
+    items = [
+        ("LEGACY", "Default Shader", "Use Default ZZZ Setup Shader"),
+        ("KYTHERA", "Toon Shader", "Use Kythera's ZZZ Toon Shader (Face Shader + General Shader)"),
+    ]
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        for sdef in get_registry_hub().shaders_for_game("ZENLESS_ZONE_ZERO"):
+            if sdef.builtin or sdef.id in ("zzz_legacy_v7", "zzz_kythera_v2"):
+                continue
+            author = str((sdef.metadata or {}).get("author") or "").strip()
+            desc = f"{sdef.display_name} by {author}" if author else sdef.display_name
+            items.append((sdef.id, sdef.display_name, desc))
+    except Exception:
+        pass
+    _ZZZ_SHADER_ITEMS_CACHE = items
+    return items
+
+
 def register_zzz_properties():
     from bpy.props import EnumProperty, FloatProperty, FloatVectorProperty, BoolProperty
 
-    default_zzz_shader = "LEGACY"
-    try:
-        from setup_wizard.core.user_store import UserConfigStore
-        pref = UserConfigStore().get_preferred_shader("ZENLESS_ZONE_ZERO")
-        if pref and pref.startswith("zzz_kythera"):
-            default_zzz_shader = "KYTHERA"
-        elif pref and pref.startswith("zzz_legacy"):
-            default_zzz_shader = "LEGACY"
-    except Exception:
-        pass
-
     bpy.types.Scene.zzz_shader_type = EnumProperty(
-        items=[
-            ("LEGACY", "Default Shader", "Use Default ZZZ Setup Shader"),
-            ("KYTHERA", "Toon Shader", "Use Kythera's ZZZ Toon Shader (Face Shader + General Shader)"),
-        ],
+        items=_zzz_shader_enum_items,
         name="Shader",
         description="Select shader setup for Zenless Zone Zero",
-        default=default_zzz_shader,
         update=_on_zzz_shader_type_update,
     )
 

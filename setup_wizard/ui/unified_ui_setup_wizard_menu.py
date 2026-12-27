@@ -213,7 +213,7 @@ class CSW_MT_GameSelectorMenu(bpy.types.Menu):
             visible_games = [g for g in hub.games.values() if g.id == current_game] or list(hub.games.values())
         grouped = {}
         for gdef in visible_games:
-            grouped.setdefault(gdef.category or "Extensions", []).append((gdef.id, gdef.display_name, gdef))
+            grouped.setdefault((gdef.category or "").strip() or "Others", []).append((gdef.id, gdef.display_name, gdef))
 
         if not grouped:
             grouped["Hoyoverse"] = [
@@ -278,6 +278,28 @@ def _dynamic_game_items(self, context):
     return _GAME_ENUM_CACHE
 
 
+_EXT_SHADER_ITEMS_CACHE = []
+
+
+def _dynamic_ext_shader_items(self, context):
+    """Dynamic shader selector for any game with extension-provided alternative shaders."""
+    global _EXT_SHADER_ITEMS_CACHE
+    items = [("DEFAULT", "Default Shader", "Use the built-in shader for this game")]
+    try:
+        selected_game = getattr(self, "game_type_dropdown", GameType.GENSHIN_IMPACT.name)
+        from setup_wizard.api.registries import get_registry_hub
+        for sdef in get_registry_hub().shaders_for_game(selected_game):
+            if sdef.builtin:
+                continue
+            author = str((sdef.metadata or {}).get("author") or "").strip()
+            desc = f"{sdef.display_name} by {author}" if author else sdef.display_name
+            items.append((sdef.id, sdef.display_name, desc))
+    except Exception:
+        pass
+    _EXT_SHADER_ITEMS_CACHE = items
+    return items
+
+
 class CSW_PT_Unified_Character_Setup_Wizard_UI_Layout(Panel):
     bl_label = "Character Setup Wizard"
     bl_idname = 'CSW_PT_Unified_Character_Setup_Wizard_UI_Layout'
@@ -291,6 +313,12 @@ class CSW_PT_Unified_Character_Setup_Wizard_UI_Layout(Panel):
         items=_dynamic_game_items,
         name='Game',
         description='Setup for the selected game',
+    )
+
+    bpy.types.Scene.gacha_ext_shader_override = EnumProperty(
+        items=_dynamic_ext_shader_items,
+        name='Shader',
+        description='Alternative shader registered by an extension for the selected game',
     )
 
     bpy.types.Scene.character_setup_wizard_logging_enabled = bpy.props.BoolProperty(
@@ -350,7 +378,7 @@ class CSW_PT_Unified_Character_Setup_Wizard_UI_Layout(Panel):
 
         info = game_op_map.get(selected_game)
         if not info and gdef and gdef.wizard_operator:
-            info = (gdef.wizard_operator, gdef.id, 'EXEC_DEFAULT')
+            info = (gdef.wizard_operator, gdef.id, 'INVOKE_DEFAULT')
         if not info:
             return
 
@@ -415,12 +443,32 @@ def draw_file_browser_setup_settings(layout, context, game_type=None, operator=N
         from setup_wizard.ui.gi_ui_setup_wizard_menu import draw_gi_shader_choice
         has_shader = draw_gi_shader_choice(settings_col, context.scene)
     elif selected_game == GameType.ZENLESS_ZONE_ZERO.name:
-        if bpy.app.version >= (5, 2, 0) and hasattr(context.scene, "zzz_shader_type"):
+        has_zzz_ext = False
+        try:
+            from setup_wizard.api.registries import get_registry_hub
+            has_zzz_ext = any(not s.builtin for s in get_registry_hub().shaders_for_game(selected_game))
+        except Exception:
+            pass
+        if (bpy.app.version >= (5, 2, 0) or has_zzz_ext) and hasattr(context.scene, "zzz_shader_type"):
             settings_col.prop(context.scene, "zzz_shader_type", text="Shader")
-            if getattr(context.scene, "zzz_shader_type", "LEGACY") == "KYTHERA":
+            zzz_sel = getattr(context.scene, "zzz_shader_type", "LEGACY")
+            if zzz_sel == "KYTHERA":
                 draw_shader_credit_row(settings_col, "Made by Kythera", alignment='RIGHT')
-            else:
+            elif zzz_sel == "LEGACY":
                 draw_shader_credit_row(settings_col, "Made by BonnyAnimations, Aiko, Just Scaasi", alignment='RIGHT')
+            else:
+                try:
+                    from setup_wizard.api.registries import get_registry_hub
+                    sdef = get_registry_hub().shaders.get(zzz_sel)
+                    if sdef is not None:
+                        author = str((sdef.metadata or {}).get("author") or "").strip()
+                        draw_shader_credit_row(
+                            settings_col,
+                            f"Made by {author}" if author else sdef.display_name,
+                            alignment='RIGHT',
+                        )
+                except Exception:
+                    pass
         else:
             draw_shader_credit_row(settings_col, "Shader made by BonnyAnimations, Aiko, Just Scaasi", alignment='LEFT')
         has_shader = True
@@ -430,9 +478,35 @@ def draw_file_browser_setup_settings(layout, context, game_type=None, operator=N
         if not has_shader:
             draw_shader_credit_row(settings_col, "Shader made by Zutomi, Gladius Tyrfing", alignment='LEFT')
             has_shader = True
-    elif selected_game in STATIC_SHADER_CREDITS:
-        draw_shader_credit_row(settings_col, STATIC_SHADER_CREDITS[selected_game], alignment='LEFT')
-        has_shader = True
+    else:
+        ext_shaders = []
+        try:
+            from setup_wizard.api.registries import get_registry_hub
+            ext_shaders = [s for s in get_registry_hub().shaders_for_game(selected_game) if not s.builtin]
+        except Exception:
+            pass
+        if ext_shaders and hasattr(context.scene, "gacha_ext_shader_override"):
+            settings_col.prop(context.scene, "gacha_ext_shader_override", text="Shader")
+            ov = getattr(context.scene, "gacha_ext_shader_override", "DEFAULT")
+            if ov != "DEFAULT":
+                try:
+                    from setup_wizard.api.registries import get_registry_hub
+                    sdef = get_registry_hub().shaders.get(ov)
+                    if sdef is not None:
+                        author = str((sdef.metadata or {}).get("author") or "").strip()
+                        draw_shader_credit_row(
+                            settings_col,
+                            f"Made by {author}" if author else sdef.display_name,
+                            alignment='RIGHT',
+                        )
+                except Exception:
+                    pass
+            elif selected_game in STATIC_SHADER_CREDITS:
+                draw_shader_credit_row(settings_col, STATIC_SHADER_CREDITS[selected_game], alignment='RIGHT')
+            has_shader = True
+        elif selected_game in STATIC_SHADER_CREDITS:
+            draw_shader_credit_row(settings_col, STATIC_SHADER_CREDITS[selected_game], alignment='LEFT')
+            has_shader = True
     if has_shader:
         settings_col.separator(factor=0.6)
 

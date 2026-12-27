@@ -103,7 +103,8 @@ class OperatorFactory:
 
         if op_item is not None:
             for key, value in kwargs.items():
-                setattr(op_item, key, value)
+                if hasattr(op_item, key):
+                    setattr(op_item, key, value)
 
     @staticmethod
     def create_rig_character_ui(
@@ -1998,31 +1999,62 @@ def _on_character_selection_change(scene, depsgraph=None):
 
 
 
+_GI_SHADER_ITEMS_CACHE = []
+
+
+def _gi_shader_enum_items(self, context):
+    global _GI_SHADER_ITEMS_CACHE
+    items = [
+        ('NEW', 'Quality', 'PrimoToon v4.0 by Festivity'),
+        ('OLD', 'Performance', 'Festivity and starriia v3.4 for better performance'),
+    ]
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        hub = get_registry_hub()
+        for sdef in hub.shaders_for_game("GENSHIN_IMPACT"):
+            if sdef.builtin or sdef.id in ("gi_primotoon_v4", "gi_starriia_v34"):
+                continue
+            author = str((sdef.metadata or {}).get("author") or "").strip()
+            desc = f"{sdef.display_name} by {author}" if author else sdef.display_name
+            items.append((sdef.id, sdef.display_name, desc))
+    except Exception:
+        pass
+    _GI_SHADER_ITEMS_CACHE = items
+    return items
+
+
 def draw_gi_shader_choice(layout, scene):
     """Draw the Genshin Impact shader selector and author credit."""
     if not hasattr(scene, "gi_shader_type"):
         return False
     layout.prop(scene, "gi_shader_type", text="Shader")
-    row = layout.row(align=True)
-    row.alignment = 'RIGHT'
-    row.label(
-        text="Made by Festivity"
-        if scene.gi_shader_type == 'NEW'
-        else "Made by Festivity and starriia"
-    )
+    sel = scene.gi_shader_type
+    if sel == 'NEW':
+        credit = "Made by Festivity"
+    elif sel == 'OLD':
+        credit = "Made by Festivity and starriia"
+    else:
+        credit = ""
+        try:
+            from setup_wizard.api.registries import get_registry_hub
+            sdef = get_registry_hub().shaders.get(sel)
+            if sdef is not None:
+                author = str((sdef.metadata or {}).get("author") or "").strip()
+                credit = f"Made by {author}" if author else sdef.display_name
+        except Exception:
+            pass
+    if credit:
+        row = layout.row(align=True)
+        row.alignment = 'RIGHT'
+        row.label(text=credit)
     return True
 
 
 def register_gi_properties():
-    from setup_wizard.utils.genshin_shader_selection import default_genshin_shader
     bpy.types.Scene.gi_shader_type = bpy.props.EnumProperty(
         name="Shader",
         description="Genshin shader used when setting up a character",
-        items=[
-            ('NEW', 'Quality', 'PrimoToon v4.0 by Festivity'),
-            ('OLD', 'Performance', 'Festivity and starriia v3.4 for better performance'),
-        ],
-        default=default_genshin_shader(),
+        items=_gi_shader_enum_items,
     )
     from setup_wizard.utils import genshin_weapon_elements
     genshin_weapon_elements.register()

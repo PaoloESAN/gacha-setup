@@ -98,7 +98,7 @@ def parse_games_json(data: Any, pack_dir: Path) -> List[GameDefinition]:
             GameDefinition(
                 id=game_id,
                 display_name=display_name,
-                category=str(entry.get("category", "Extensions")),
+                category=str(entry.get("category") or "Others").strip() or "Others",
                 wizard_operator=str(entry.get("wizard_operator", "")),
                 model_formats=_as_str_tuple(entry.get("model_formats"), ("fbx",)),
                 default_shader_id=str(entry.get("default_shader_id", "")),

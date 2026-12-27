@@ -28,6 +28,32 @@ from setup_wizard.materials.texture_binder import (
 )
 
 _HELPER_OBJ_PREFIXES = ("wgt", "wgts", "colorwheel", "lightpanel")
+_HELPER_OBJ_SUBSTRINGS = (
+    "color wheel",
+    "color_wheel",
+    "colorwheel",
+    "light panel",
+    "light_panel",
+    "lightpanel",
+    "lighting panel",
+    "lighting_panel",
+    "facerig",
+    "face_panel",
+    "face panel",
+    "face plate",
+    "face_plate",
+    "hue wheel",
+    "hue_wheel",
+    "fresnel",
+)
+_HELPER_COLL_SUBSTRINGS = (
+    "wgts",
+    "widget",
+    "lighting panel",
+    "lighting_panel",
+    "facerig",
+    "face rig",
+)
 _RECORDED_TEMPLATE_MATERIAL_NAMES: List[str] = []
 _RECORDED_TEMPLATE_NODE_GROUP_NAMES: List[str] = []
 
@@ -82,7 +108,18 @@ def iter_template_node_groups() -> List[Any]:
 
 def _is_helper_obj(obj: Any) -> bool:
     name_low = (getattr(obj, "name", "") or "").lower()
-    return name_low.startswith(_HELPER_OBJ_PREFIXES)
+    if name_low.startswith(_HELPER_OBJ_PREFIXES):
+        return True
+    if any(tok in name_low for tok in _HELPER_OBJ_SUBSTRINGS):
+        return True
+    parent_bone = (getattr(obj, "parent_bone", "") or "").lower()
+    if parent_bone and any(tok in parent_bone for tok in ("lighting", "light panel", "fresnel", "color wheel")):
+        return True
+    for coll in getattr(obj, "users_collection", ()) or ():
+        cname = (getattr(coll, "name", "") or "").lower()
+        if any(tok in cname for tok in _HELPER_COLL_SUBSTRINGS):
+            return True
+    return False
 
 
 def _find_armature_for_object(obj: Any) -> Any:

@@ -84,7 +84,34 @@ def collect_extension_context(
         eid for eid in target_hub.list_extensions()
         if eid not in _RESERVED_EXTENSION_IDS
     }
-    addon_modules = sorted(eid for eid in ext_ids if eid in enabled_set) if enabled_set else []
+
+    addon_modules_set = set()
+    if enabled_set:
+        for mod_name in enabled_set:
+            if mod_name in ext_ids:
+                addon_modules_set.add(mod_name)
+                continue
+            for eid in ext_ids:
+                if mod_name.endswith(f".{eid}"):
+                    addon_modules_set.add(mod_name)
+                    break
+    addon_modules = sorted(addon_modules_set)
+
+    # Also capture filesystem parent paths for loaded extension modules so
+    # --factory-startup isolated workers can import & register Blender 4.2+
+    # extensions (bl_ext.<repo>.<id>) even when user repos aren't initialized.
+    import sys as _sys
+    ext_module_paths: Dict[str, str] = {}
+    for mod_name in addon_modules:
+        mod = _sys.modules.get(mod_name)
+        if mod is None:
+            leaf = mod_name.rsplit(".", 1)[-1]
+            mod = _sys.modules.get(leaf)
+        mod_file = getattr(mod, "__file__", None) if mod is not None else None
+        if mod_file:
+            p = Path(mod_file).resolve()
+            pkg_parent = str(p.parent.parent if p.name == "__init__.py" else p.parent)
+            ext_module_paths[mod_name] = pkg_parent
 
     local_dirs: List[str] = []
     seen_dirs = set()
@@ -101,6 +128,7 @@ def collect_extension_context(
 
     return {
         "extension_addon_modules": addon_modules,
+        "extension_module_paths": ext_module_paths,
         "local_extension_dirs": local_dirs,
         "user_config_dir": str(store.config_dir),
         "rig_config": effective_rig_cfg.to_dict(),

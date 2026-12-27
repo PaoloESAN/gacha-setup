@@ -38,7 +38,7 @@ class GameDefinition:
     id: str
     display_name: str
     short_name: str = ""
-    category: str = "Extensions"
+    category: str = "Others"
     wizard_operator: str = ""
     model_formats: Tuple[str, ...] = ("fbx",)
     default_shader_id: str = ""
