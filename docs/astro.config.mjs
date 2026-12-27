@@ -154,16 +154,8 @@ export default defineConfig({
 						{ label: 'Rigging', slug: 'rigging', translations: { es: 'Rigging', id: 'Rigging', fr: 'Rigging', vi: 'Rigging', de: 'Rigging' } },
 						{ label: 'Utilities', slug: 'utilities', translations: { es: 'Utilidades', id: 'Utilitas', fr: 'Utilitaires', vi: 'Tiện ích', de: 'Dienstprogramme' } },
 						{ label: 'Developers', slug: 'developers', translations: { es: 'Desarrolladores', id: 'Pengembang', fr: 'Développeurs', vi: 'Nhà phát triển', de: 'Entwickler' } },
+						{ label: 'Report a Bug', slug: 'report-bugs', translations: { es: 'Reportar un Bug', id: 'Laporkan Bug', fr: 'Signaler un bug', vi: 'Báo lỗi', de: 'Fehler melden' } },
 						{ label: 'Credits', slug: 'credits', translations: { es: 'Créditos', id: 'Kredit', fr: 'Crédits', vi: 'Ghi công', de: 'Danksagungen' } },
-					],
-				},
-				{
-					label: 'Bugs & Solutions',
-					translations: { es: 'Bugs y Soluciones', id: 'Masalah dan Solusi', fr: 'Bugs et solutions', vi: 'Lỗi & Giải pháp', de: 'Fehler & Lösungen' },
-					items: [
-						{ label: 'Genshin Impact', slug: 'genshin/bugs-solutions' },
-						{ label: 'Honkai: Star Rail', slug: 'hsr/bugs-solutions' },
-						{ label: 'Zenless Zone Zero', slug: 'zzz/bugs-solutions' },
 					],
 				},
 			],
