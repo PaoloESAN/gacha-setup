@@ -153,6 +153,7 @@ export default defineConfig({
 						{ label: 'Character Settings', slug: 'character-settings', translations: { es: 'Ajustes del Personaje', id: 'Pengaturan Karakter', fr: 'Paramètres du personnage', vi: 'Cài đặt nhân vật', de: 'Charaktereinstellungen' } },
 						{ label: 'Rigging', slug: 'rigging', translations: { es: 'Rigging', id: 'Rigging', fr: 'Rigging', vi: 'Rigging', de: 'Rigging' } },
 						{ label: 'Utilities', slug: 'utilities', translations: { es: 'Utilidades', id: 'Utilitas', fr: 'Utilitaires', vi: 'Tiện ích', de: 'Dienstprogramme' } },
+						{ label: 'Developers', slug: 'developers', translations: { es: 'Desarrolladores', id: 'Pengembang', fr: 'Développeurs', vi: 'Nhà phát triển', de: 'Entwickler' } },
 						{ label: 'Credits', slug: 'credits', translations: { es: 'Créditos', id: 'Kredit', fr: 'Crédits', vi: 'Ghi công', de: 'Danksagungen' } },
 					],
 				},
