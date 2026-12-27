@@ -1,7 +1,6 @@
 """Bindings for extra materials on the new UEFormat models."""
 from .dsl import G
-from .control import drive,get_control
-import bpy
+from . import glow
 
 def build_fire():
     g=G("SP Embers",[("Mask","float",0.),("Noise","float",0.5),("Fire","float",1.),
@@ -21,12 +20,8 @@ def build_fire():
 def bind_fire(c,shader):
     mask=c.image("Emissive Fire Mask")
     if not mask:return
-    control=get_control()
-    if "SP_Fire" not in control:
-        control["SP_Fire"]=1.0
-        control.id_properties_ui("SP_Fire").update(min=0.,max=3.,description="Ember intensity on the fabric, headpiece and skin")
     ember=c.group("SP Embers")
-    drive(c.nt,ember,"Fire","SP_Fire")
+    glow.drive_fire(ember.inputs["Fire"])
     sep=c.node("ShaderNodeSeparateColor")
     c.l.new(mask.outputs[0],sep.inputs[0])
     c.l.new(sep.outputs[0],ember.inputs["Mask"])
@@ -41,37 +36,28 @@ def bind_fire(c,shader):
         til=c.color("Fire_TillingRG_SpeedBA") or (6,4,.1,.1)
         mapping=c.node("ShaderNodeMapping")
         mapping.inputs["Scale"].default_value=(*til[:2],1.)
-        for k,speed in enumerate(til[2:]):
-            d=mapping.inputs["Location"].driver_add("default_value",k).driver
-            d.expression=f"frame * {speed/24:.7f}"
+        glow.scroll(c,mapping,til[2:4])
         c.l.new(c.uv.outputs[0],mapping.inputs[0])
         c.l.new(mapping.outputs[0],noise.inputs[0])
         c.l.new(noise.outputs[0],ember.inputs["Noise"])
     # Add radiance after the environmental tint. Keep the garment's cutouts.
-    emit=c.node("ShaderNodeEmission")
-    c.l.new(ember.outputs[0],emit.inputs["Color"])
-    visible=c.node("ShaderNodeMath",operation="GREATER_THAN")
-    for idx,key in enumerate(("Alpha","Clip")):
-        socket=shader.inputs[key]
-        if socket.is_linked: c.l.new(socket.links[0].from_socket,visible.inputs[idx])
-        else: visible.inputs[idx].default_value=socket.default_value
-    c.l.new(visible.outputs[0],emit.inputs["Strength"])
-    add=c.node("ShaderNodeAddShader")
-    c.l.new(shader.outputs["Shader"],add.inputs[0])
-    c.l.new(emit.outputs[0],add.inputs[1])
-    c.l.new(add.outputs[0],c.out.inputs[0])
+    glow.add_radiance(c,shader,ember.outputs[0])
 
 def glass(c,m):
     c.mat.surface_render_method="BLENDED"
     c.mat.show_transparent_back=False
-    m.inputs["Base Color"].default_value=c.color("BaseMap Color 01",(.65,.75,.9,1))
+    tint=c.color("BaseMap Color 01",(.65,.75,.9,1))
+    inside=c.color("FakeRefractionColor")
+    # The game tints this glass with what it contains.
+    if inside:tint=(*(a*.3+b*.7 for a,b in zip(tint[:3],inside[:3])),1)
+    m.inputs["Base Color"].default_value=tint
     m.inputs["MRA"].default_value=(.48,.13,1,1)
     n=c.normal_map("Normal",0.45)
     if n: c.l.new(n,m.inputs["Normal"])
     edge=c.node("ShaderNodeLayerWeight")
     factor=c.node("ShaderNodeMapRange")
-    factor.inputs[3].default_value=c.scalar("OpacityMax",.3)*.65
-    factor.inputs[4].default_value=c.scalar("Edge Opacity Max",1.)*.86
+    factor.inputs[3].default_value=c.scalar("OpacityMax",.3)*(.12 if inside else .65)
+    factor.inputs[4].default_value=c.scalar("Edge Opacity Max",1.)*(.5 if inside else .86)
     c.l.new(edge.outputs["Facing"],factor.inputs[0])
     blend=c.node("ShaderNodeMixShader")
     c.l.new(factor.outputs[0],blend.inputs[0])

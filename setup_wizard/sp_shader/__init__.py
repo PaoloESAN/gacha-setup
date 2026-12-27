@@ -5,7 +5,7 @@ are spliced in afterwards, then layout.arrange() dresses each tree for reading.
 """
 def builders():
     from . import rain, atmosphere, lighting, surfaces, skin, face, hair, eyes, outline
-    from . import debug, effects, silk
+    from . import debug, effects, silk, glow, fur
     return (
         ("SP Atmosphere", atmosphere.build_atmosphere),
         ("SP Wet Surface", rain.build_rain),
@@ -52,6 +52,14 @@ def builders():
         ("SP Eyes", eyes.build_eyes),
         ("SP Outline", outline.build_outline),
         ("SP Gem Facets", effects.build_gems),
+        ("SP Orb", glow.build_orb),
+        ("SP Painted Light", glow.build_light),
+        ("SP Fur", fur.build_fur),
+        ("SP Energy Flow", glow.build_flow),
+        ("SP Magic Water", glow.build_water),
+        ("SP Burning Fluid", glow.build_fluid),
+        ("SP Flames", glow.build_flames),
+        ("SP Burning Hair", glow.build_hot_hair),
     )
 
 

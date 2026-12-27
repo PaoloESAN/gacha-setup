@@ -61,17 +61,16 @@ def build_opacity():
     tips = g.tag("Lit / Shaded Opacity", g.lerp(I["Lit"], I["Brow Shade"], I["Brow Light"]))
     tips = g.tag("Tip Opacity", g.mad(tips,0.65,0.31))
     coverage = g.tag("Painted Opacity", g.lerp(g.smooth(I["Alpha"],0.14,0.70), tips,1.0))
-    # A02 alpha also encodes a brow fade. Alf's pointed tips go down
-    # to 1/255. Only true holes should disappear with transparency off.
-    cutout = g.tag("Real Holes", g.gt(I["Alpha"], 0.5 / 255.0))
+    # The alpha is only a fade: the strands are modelled and none of the hair maps holds a hole.
+    # Hugin's fringe fades down to exactly 0, so any cut on it chops the ends off.
     g.section("Fringe Over the Eyes", "ALPHA")
     face = g.node("ShaderNodeAttribute",attribute_type="GEOMETRY",attribute_name="SP_Fringe").outputs["Fac"]
     fade = g.tag("Fringe Fade", g.mul(face,I["Fringe"]))
     coverage = g.tag("With Fringe Fade", g.mul(coverage,g.inv(g.sat(g.mul(fade,g.lerp(I["Lit"],1.05,0.84))))))
     g.section("Camera & Shadow", "SHADOW")
-    coverage = g.tag("Camera Opacity", g.mul(cutout, g.lerp(I["Transparency"], 1.0, coverage)))
+    coverage = g.tag("Camera Opacity", g.lerp(I["Transparency"], 1.0, coverage))
     shadow = g.node("ShaderNodeLightPath").outputs["Is Shadow Ray"]
-    opacity = g.tag("Final Opacity", g.lerp(shadow,coverage,g.lerp(I["Transparency"],cutout,g.gt(I["Alpha"], I["Clip"]))))
+    opacity = g.tag("Final Opacity", g.lerp(shadow,coverage,g.lerp(I["Transparency"],1.0,g.gt(I["Alpha"], I["Clip"]))))
     g.out(Opacity=opacity)
     return g.ng
 

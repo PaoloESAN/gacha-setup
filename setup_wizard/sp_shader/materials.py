@@ -7,7 +7,8 @@ KINDS = {SHADER: "SHADING", OUTPUT: "OUTPUT", "Coordinates": "INPUT", "Base Colo
          "Normal": "RIM", "Face Shadow Map": "SHADOW", "Head Direction": "LIGHT", "Rain Mask": "WEATHER",
          "Strand Details": "SPECULAR", "Eye Light Maps": "LIGHT", "Matcap": "METAL", "Iris Parallax": "INPUT",
          "Silk Weave": "SPECULAR", "Embers": "METAL", "Gems": "SPECULAR", "Gem Core": "LIGHT",
-         "Boot Leather": "SKIN", "Equipment Visibility": "ALPHA", "Material Setup": "INPUT"}
+         "Boot Leather": "SKIN", "Equipment Visibility": "ALPHA", "Material Setup": "INPUT",
+         "Animated Effect": "LIGHT", "Fur": "ALPHA"}
 TEXTURES = {"BaseMap": "Base Color", "Noise Map": "Base Color",
             "MRA Map": "Surface Masks", "Skin Mask": "Surface Masks", "Lighting Blend Mask": "Surface Masks",
             "SpecularMask": "Surface Masks", "PromotionMask": "Surface Masks", "DynamicallyAO": "Surface Masks",
@@ -15,20 +16,24 @@ TEXTURES = {"BaseMap": "Base Color", "Noise Map": "Base Color",
             "Detail NormalMap": "Silk Weave", "SDF Shadow Map": "Face Shadow Map", "SDF Flipped": "Face Shadow Map",
             "Wet Mask": "Rain Mask", "Jitter K1/K2a": "Strand Details", "Jitter2": "Strand Details", "Lines": "Strand Details",
             "EmissiveMap": "Eye Light Maps", "Caustic Texture": "Eye Light Maps", "Matcap": "Matcap", "Central Tex": "Gem Core",
-            "Emissive Fire Mask": "Embers", "Distortion Map": "Embers", "Crystal Mask": "Gems", "Crystal Sparkle Map": "Gems"}
-GROUPS = {"SP Embers": "Embers", "SP Gem Facets": "Gems", "SP Eye Parallax": "Iris Parallax"}
+            "Emissive Fire Mask": "Embers", "Distortion Map": "Embers", "Crystal Mask": "Gems", "Crystal Sparkle Map": "Gems", "Fur Pattern": "Fur", "Base Texture": "Fur",
+            "Energy Mask": "Animated Effect", "Energy Pattern": "Animated Effect"}
+GROUPS = {"SP Embers": "Embers", "SP Gem Facets": "Gems", "SP Eye Parallax": "Iris Parallax", "SP Fur": "Fur",
+          **{"SP " + name: "Animated Effect" for name in ("Orb", "Energy Flow", "Painted Light", "Magic Water", "Burning Fluid", "Flames", "Burning Hair")}}
 ATTRIBUTES = {"SP_HeadFwd": "Head Direction", "SP_HeadRight": "Head Direction",
-              "SP_RestMeters": "Boot Leather", "SP_KeepGlove": "Equipment Visibility"}
+              "SP_RestMeters": "Boot Leather", "SP_KeepGlove": "Equipment Visibility", "SP_ArmGear": "Equipment Visibility"}
 # Labels written by early versions, translated when an older scene is upgraded.
 ENGLISH = {"Munin • cuir des bottines": "Boot Leather Mask", "Cuir noir violacé": "Dark Purple Leather",
            "Bottines • Satin": "Boots · Satin", "Bottines • Spec Strength": "Boots · Spec Strength",
            "Bottines • Roughness Bias": "Boots · Roughness Bias", "Densité du tissage": "Weave Density",
            "Face projection • UV1": "Face UV (UV1)"}
 NAMES = {"SP_HeadFwd": "Head Forward", "SP_HeadRight": "Head Right", "SP_RestMeters": "Rest Position",
-         "SP_KeepGlove": "Left Glove Mask"}
+         "SP_KeepGlove": "Left Glove Mask", "SP_ArmGear": "Arm Gear Mask"}
 
 
 def _seed(node):
+    if node.get("sp_follow_clip") or node.type == "EMISSION":
+        return OUTPUT
     if node.type == "TEX_IMAGE":
         return TEXTURES.get(node.label, "Base Color" if node.name == "SP_BaseMap" else None)
     if node.type == "GROUP" and node.node_tree:

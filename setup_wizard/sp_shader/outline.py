@@ -19,6 +19,6 @@ def build_outline():
     lp = g.node("ShaderNodeLightPath")
     mask = g.node("ShaderNodeAttribute",attribute_type="GEOMETRY",attribute_name="SP_Fringe").outputs["Fac"]
     visible=g.tag("Fringe Fade", g.mul(I["Visible"],g.inv(g.smooth(g.mul(g.mul(mask,I["Fringe"]),I["Transparency"]),0.008,0.12))))
-    mix = g.node("ShaderNodeMixShader"); g.set(mix.inputs[0], g.mul(g.mul(g.gt(I["Alpha"], I["Clip"]), visible), g.sub(1.0, lp.outputs["Is Shadow Ray"])))
+    mix = g.node("ShaderNodeMixShader"); g.set(mix.inputs[0], g.mul(g.mul(g.lerp(I["Transparency"],1.0,g.gt(I["Alpha"], I["Clip"])), visible), g.sub(1.0, lp.outputs["Is Shadow Ray"])))
     g.ng.links.new(tr.outputs[0], mix.inputs[1]); g.ng.links.new(em.outputs[0], mix.inputs[2])
     g.out(Shader=mix.outputs[0]); return g.ng

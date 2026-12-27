@@ -13,6 +13,7 @@ from setup_wizard.ui.character_settings_utils import (
     resolve_settings_armature,
     _iter_rig_meshes,
 )
+from setup_wizard.sp_shader import special_parts
 from setup_wizard.utilities.new_lights import draw_lights_plus
 
 
@@ -367,11 +368,10 @@ class SP_OT_UpdateShadows(Operator):
         configure_goo(context.scene, arm)
         meshes = list(source_meshes(context, arm))
         count = setup_neck(ctrl, meshes)
-        if ctrl.get("_sp_character") == "Munin":
-            from ..sp_shader.boots import apply
-            for mat in {s.material for o in meshes for s in o.material_slots}:
-                if mat and mat.get("_sp_control") == ctrl:
-                    apply(mat)
+        from ..sp_shader.boots import apply
+        for mat in {s.material for o in meshes for s in o.material_slots}:
+            if mat and mat.get("_sp_control") == ctrl:
+                apply(mat)
         if not count:
             self.report({"WARNING"}, "Preview updated. No matching SP face and skin boundary found")
         else:
@@ -449,7 +449,7 @@ def _draw_sp_shader(layout, arm, ctrl, is_anim):
     slider(light, "Cast_Shadows", "Cast Shadows")
     if ctrl.get("_sp_sun"):
         light.prop(ctrl["_sp_sun"].data, "angle", text="Shadow Softness")
-    label = "Update Shadows, Neck & Boots" if ctrl["_sp_character"] == "Munin" else "Update Shadows & Neck"
+    label = "Update Shadows & Neck"
     light.operator("silver_palace.update_shadows", text=label, icon="SHADING_RENDERED")
 
     face = col.box()
@@ -496,12 +496,22 @@ def _draw_sp_shader(layout, arm, ctrl, is_anim):
             outline.prop(arm, "sp_outline_thickness", text="Thickness", slider=True)
             slider(outline, "Power_State", "Power Tint")
 
-    for key, label in (("Silk", "Silk"), ("Fire", "Embers")):
-        if "SP_" + key in ctrl:
-            slider(col, key, label)
-    if ctrl["_sp_character"] == "Munin":
-        for key in ("Mask", "Equip", "Gauntlet"):
-            slider(col, "Show_" + key, key)
+    if "SP_Silk" in ctrl:
+        slider(col, "Silk", "Silk")
+    if "SP_Effect_Speed" in ctrl:
+        effects = col.box()
+        effects.label(text="Animated Effects", icon="LIGHT")
+        for key, label in (("Fire", "Fire"), ("Glow", "Orbs & Energy")):
+            if f"SP_{key}_On" in ctrl:
+                effects.prop(ctrl, f'["SP_{key}_On"]', text=label)
+                row = effects.row()
+                row.enabled = bool(ctrl[f"SP_{key}_On"])
+                slider(row, key, label + " Strength")
+        slider(effects, "Effect_Speed", "Animation Speed")
+    elif "SP_Fire" in ctrl:
+        slider(col, "Fire", "Embers")
+    for key in special_parts.shown(ctrl):
+        slider(col, "Show_" + key, key)
     col.operator("silver_palace.reset_character_settings", icon="LOOP_BACK")
 
 
@@ -530,6 +540,8 @@ class SP_OT_ResetCharacterSettings(Operator):
             for key in ("SP_Fire", "SP_Silk"):
                 if key in ctrl:
                     ctrl[key] = 1.0
+            from ..sp_shader import glow
+            glow.initialize(ctrl, [key for key in glow.PROPS if key in ctrl], reset=True)
             ctrl.update_tag()
             arm.sp_outlines_visible = True
             arm.sp_face_hair_shadows = True

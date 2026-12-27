@@ -471,12 +471,19 @@ def setup_sp_outlines(context, arm=None):
     # so they stay rigged and toggleable in the Outliner without clipping through hats or z-fighting on import!
     scene_meshes = meshes
     mesh_names_low = [o.name.lower() for o in scene_meshes]
-    has_hair01 = any("hair01" in n for n in mesh_names_low)
     has_hat01 = any("hat01" in n for n in mesh_names_low)
     has_body01 = any("body01" in n and "state01" not in n for n in mesh_names_low)
+    hair01 = next((o for o in scene_meshes if "hair01" in o.name.lower()), None)
+
+    def same_hairstyle(other):
+        """Hair02 is an alternative of Hair01 when a good part of it sits exactly on the same points."""
+        points = {tuple(round(v, 4) for v in p.co) for p in hair01.data.vertices}
+        shared = sum(tuple(round(v, 4) for v in p.co) in points for p in other.data.vertices)
+        return shared > 0.25 * len(other.data.vertices)
+
     for o in scene_meshes:
         low = o.name.lower()
-        if (has_hair01 and has_hat01 and "hair02" in low) or (has_body01 and "state01_" in low):
+        if (hair01 and "hair02" in low and (has_hat01 or same_hairstyle(o))) or (has_body01 and "state01_" in low):
             o.hide_viewport = True
             o.hide_render = True
             print(f"[SP VARIANTS] Auto-hid alternate variant mesh '{o.name}' (toggleable in Outliner).")

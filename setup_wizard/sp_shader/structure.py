@@ -131,6 +131,7 @@ TIPS = {
     "Rim Exponent": "Higher = thinner rim light",
     "Rim Color": "Color of the rim light",
     "Spec Strength": "Highlight on cloth and leather",
+    "Highlight Tint": "0 = white highlights, 1 = highlights in the color of the cloth",
     "Satin": "Extra shine of smooth fabrics. Rough wool stays matte",
     "Metal Reflection": "Brightness of the metal reflections",
     "Volume": "How much the folds and shapes stand out",

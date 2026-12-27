@@ -1,10 +1,11 @@
 """Rain on character surfaces. Channel assignments are inferred from the exported masks."""
 from .dsl import G
+from . import glow
 
 SOCKETS = [
     ("Wet Mask","color",(0,0,0,1)), ("Wet Alpha","float",0.0),
     ("Drop Scale","float",0.14), ("Drop Seed","float",0.3),
-    ("Drop Random Mask","float",0.35), ("Wet Roughness","float",0.52),
+    ("Drop Random Mask","float",0.35), ("Wet Roughness","float",0.52), ("Run Speed","float",0.3),
 ]
 
 def build_rain():
@@ -17,7 +18,12 @@ def build_rain():
     i = g.inp
     g.section("Wet Areas", "INPUT")
     weather = g.sub_group("SP Atmosphere").outputs
-    wet = weather["Wetness"]
+    rest = g.node("ShaderNodeAttribute",attribute_type="GEOMETRY",attribute_name="SP_RestMeters").outputs["Vector"]
+    time = glow._clock(g)
+    # Water spreads from random spots while the slider goes up. At 1 everything is wet.
+    spots = g.node("ShaderNodeTexNoise","Wet Spots")
+    for key,value in (("Vector",rest),("Scale",13.0),("Detail",2.0)): g.set(spots.inputs[key],value)
+    wet = g.tag("Spreading Water", g.sat(g.sub(g.mul(weather["Wetness"],1.75),g.mul(spots.outputs[0],0.75))))
     r,green,b = g.sepc(i["Wet Mask"])
     # The blue channel outlines pooling along hems and seams. Green isolates
     # large fabric panels. The red channel is strongest on exposed pieces.
@@ -43,8 +49,7 @@ def build_rain():
 
     g.section("Bead Pattern", "INPUT")
     # Sample in metric rest coordinates so beads remain attached when the rig moves.
-    rest = g.node("ShaderNodeAttribute",attribute_type="GEOMETRY",attribute_name="SP_RestMeters")
-    xyz = g.tag("Stretched Position", g.vmath("MULTIPLY",rest.outputs["Vector"],(1,1,0.70)))
+    xyz = g.tag("Stretched Position", g.vmath("MULTIPLY",rest,(1,1,0.70)))
     scale = g.tag("Bead Scale", g.div(8.1,g.mx(i["Drop Scale"],0.06)))
     q = g.tag("Bead Position", g.vadd(g.vscale(xyz,scale),g.vscale((12.3,21.7,30.4),i["Drop Seed"])))
     cell = g.node("ShaderNodeTexVoronoi","Water beads",voronoi_dimensions="3D",feature="F1",distance="EUCLIDEAN")
@@ -56,17 +61,51 @@ def build_rain():
     local = g.tag("Distance / Radius", g.div(cell.outputs["Distance"],radius))
     keep = g.tag("Random Selection", g.smooth(rand,g.mul(i["Drop Random Mask"],0.76),g.mad(i["Drop Random Mask"],0.76,0.16)))
     amount = g.tag("Bead Amount", g.mul(g.mul(g.sqrt(film),keep),weather["Drops"]))
+    # Under the rain each bead grows, then leaves. After the rain they stay still.
+    life = g.tag("Bead Life", g.math("FRACT",g.add(g.mul(time,g.lerp(size,0.04,0.10)),g.mul(rand,17.0))))
+    alive = g.tag("Growing Bead", g.mul(g.smooth(life,0.0,0.22),g.smooth(life,1.0,0.86)))
+    amount = g.tag("Falling Beads", g.mul(amount,g.lerp(weather["Rain"],1.0,alive)))
     bead = g.tag("Bead Mask", g.mul(amount,g.inv(g.smooth(local,0.68,1.03))))
     g.section("Bead Highlight", "SPECULAR")
     direction = g.tag("Bead Normal", g.vnorm(g.vsub(q,cell.outputs["Position"])))
     offset = g.tag("Facing Light", g.vdot(direction,g.vnorm(g.vadd(i["Light"],(0,0,0.5)))))
     arc = g.tag("Highlight Arc", g.mul(g.smooth(local,0.14,0.75),g.smooth(offset,0.12,0.98)))
     flash = g.tag("Bead Highlight", g.mul(bead,g.mad(arc,1.15,0.047)))
+    g.section("Running Water", "WEATHER", "Drops running down, each with its own speed")
+    bend = g.node("ShaderNodeTexNoise","Crooked Path")
+    for key,value in (("Vector",rest),("Scale",38.0),("Detail",1.0)): g.set(bend.inputs[key],value)
+    path = g.tag("Path", g.vadd(rest,g.vscale(g.vsub(bend.outputs[1],(.5,.5,.5)),0.011)))
+    lane = g.node("ShaderNodeTexVoronoi","Lanes",voronoi_dimensions="2D",feature="F1",distance="EUCLIDEAN")
+    lanes = g.tag("Lane Position", g.vscale(path,95.0))
+    g.set(lane.inputs["Vector"],lanes); g.set(lane.inputs["Scale"],1.0)
+    l1,l2,l3 = g.sepc(lane.outputs["Color"])
+    height = g.sepxyz(rest)[2]
+    often = g.tag("Drops per Metre", g.lerp(l2,3.0,7.5))
+    fall = g.tag("Fallen Distance", g.mul(time,g.mul(I_speed(g,i),g.lerp(l3,0.25,1.0))))
+    trail = g.tag("Along the Trail", g.math("FRACT",g.mad(g.add(height,fall),often,g.mul(l1,23.0))))
+    head = g.tag("Drop Head", g.mul(g.smooth(trail,0.0,0.012),g.smooth(trail,0.075,0.03)))
+    tail = g.tag("Wet Trail", g.mul(g.smooth(trail,0.0,0.02),g.pw(g.inv(trail),1.6)))
+    width = g.tag("Trail Width", g.mul(g.lerp(l1,0.13,0.25),g.lerp(head,0.62,1.25)))
+    line = g.tag("Trail Shape", g.inv(g.smooth(g.div(lane.outputs["Distance"],width),0.45,1.0)))
+    # One side of the water catches the sky, the other stays dark: that is what gives it volume.
+    aside = g.vmath("DIVIDE",g.vmath("MULTIPLY",g.vsub(lanes,lane.outputs["Position"]),(1,1,0)),g.combxyz(width,width,1.0))
+    relief = g.tag("Side of the Trail", g.smooth(g.vdot(aside,g.vnorm(g.vmath("MULTIPLY",i["Light"],(1,1,0)))),-0.35,0.75))
+    steep = g.tag("Steep Enough", g.smooth(g.absv(up),0.97,0.70))
+    raining = g.tag("Still Running", g.mx(weather["Rain"],g.mul(weather["Wetness"],0.30)))
+    run = g.tag("Running Water", g.mul(g.mul(g.mul(line,steep),g.mul(g.sat(g.mul(film,4.0)),raining)),g.mul(weather["Drops"],g.lerp(i["Hair"],1.0,0.55))))
+    shine = g.tag("Trail Highlight", g.mul(g.mul(run,relief),g.add(g.mul(tail,g.mad(g.pw(ndh,3.0),0.50,0.16)),g.mul(head,g.mad(ndh,0.90,0.45)))))
+    dark = g.tag("Trail Darkening", g.inv(g.mul(run,g.mad(tail,0.45,g.mul(head,0.40)))))
+    rough = g.tag("Smooth Trail", g.mul(rough,g.inv(g.mul(run,g.mul(tail,0.55)))))
     g.section("Combine", "SHADING")
+    absorption = g.mul(absorption,dark)
     absorption = g.tag("Darkening + Beads", g.mul(absorption,g.inv(g.mul(bead,0.58))))
-    reflection = g.tag("Reflection", g.cadd(g.cscale((0.79,0.90,1.0,1),sheen),g.cscale((1.0,0.92,0.67,1),flash)))
+    reflection = g.tag("Reflection", g.cadd(g.cscale((0.79,0.90,1.0,1),sheen),g.cadd(g.cscale((1.0,0.92,0.67,1),flash),g.cscale((0.93,0.97,1.0,1),shine))))
     g.out(Roughness=rough,Absorption=absorption,Reflection=reflection,Film=film,**{"Drop Mask":bead})
     return g.ng
+
+def I_speed(g, i):
+    """Metres per second. The game gives about 0.3, with a sign for the direction of the texture."""
+    return g.tag("Speed", g.mul(g.absv(i["Run Speed"]),0.28))
 
 def layer(g, n, v, light, rough, hair=0.0, skin=0.0):
     args = {k:g.inp[k] for k,*_ in SOCKETS}
@@ -83,6 +122,7 @@ def bind(c, inputs):
         return
     c.l.new(tex.outputs["Color"],inputs["Wet Mask"])
     c.l.new(tex.outputs["Alpha"],inputs["Wet Alpha"])
+    inputs["Run Speed"].default_value = abs(c.S.get("Drips Speed", c.S.get("Trail Speed", 0.3)))
     for key in ("Drop Scale","Drop Seed","Drop Random Mask","Wet Roughness"):
         if key in c.S:
             inputs[key].default_value = c.S[key]
