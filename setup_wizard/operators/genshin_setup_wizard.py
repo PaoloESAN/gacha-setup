@@ -329,36 +329,13 @@ def on_register():
         }
 
         for search_key, (default_module, filename) in addons_to_check.items():
-            # Bundled UEFormat supplies fallbacks for Blender 4.1's missing
-            # file-drop helpers; their absence must not disable model import.
+            # Only install bundled optional dependencies (e.g. UEFormat) if not already installed;
+            # never overwrite or downgrade/upgrade a user-installed UEFormat version.
             if is_addon_enabled_or_installed(search_key):
                 if search_key == 'rigify':
                     import addon_utils
                     from setup_wizard.utils.optional_addons import find_addon
                     addon_utils.enable(find_addon('rigify'), default_set=True)
-                    continue
-                if search_key == 'ueformat' and filename:
-                    bundled_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'dependencies', filename)
-                    bundled_ver = _get_bundled_addon_version(bundled_path)
-                    matches = _get_all_installed_addon_infos(search_key)
-                    outdated = [
-                        (m_name, m_ver, m_obj)
-                        for m_name, m_ver, m_obj in matches
-                        if bundled_ver and (m_ver is None or m_ver < bundled_ver)
-                    ]
-                    if outdated:
-                        for m_name, m_ver, m_obj in outdated:
-                            print(f'[SETUP WIZARD] Replacing {m_name} version {m_ver} with bundled {bundled_ver}...')
-                            _uninstall_addon_module(m_name, m_obj)
-                        remaining = _get_all_installed_addon_infos(search_key)
-                        has_current = any(
-                            m_ver is not None and m_ver >= bundled_ver
-                            for _, m_ver, _ in remaining
-                        )
-                        if not has_current:
-                            name = install_addon(default_module, filename, search_key, overwrite=True)
-                            if name:
-                                installed.append(name)
                 continue
             if filename:
                 name = install_addon(default_module, filename, search_key)
