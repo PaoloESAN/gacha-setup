@@ -25,6 +25,42 @@ def _is_mutable_group(name: str, keywords: Sequence[str]) -> bool:
     return any(k in low for k in keywords)
 
 
+def _read_gn_modifier_socket(mod, identifier: str):
+    """Read a Geometry Nodes modifier input socket across Blender 4.x (IDProperty) and 5.x (mod.properties.inputs)."""
+    props = getattr(mod, "properties", None)
+    if props is not None:
+        inputs = getattr(props, "inputs", None)
+        if inputs is None:
+            try:
+                inputs = props["inputs"]
+            except Exception:
+                inputs = None
+        if inputs is not None:
+            sock = getattr(inputs, identifier, None)
+            if sock is None:
+                try:
+                    sock = inputs[identifier]
+                except Exception:
+                    sock = None
+            if sock is not None:
+                if hasattr(sock, "value"):
+                    try:
+                        return sock.value
+                    except Exception:
+                        pass
+                try:
+                    return sock["value"]
+                except Exception:
+                    pass
+    try:
+        return mod.get(identifier)
+    except Exception:
+        try:
+            return mod[identifier]
+        except Exception:
+            return None
+
+
 def _collect_character_materials(meshes: Sequence[object]) -> List[object]:
     seen = set()
     mats: List[object] = []
@@ -41,10 +77,7 @@ def _collect_character_materials(meshes: Sequence[object]) -> List[object]:
                 iface = getattr(mod.node_group, "interface", None)
                 for item in getattr(iface, "items_tree", ()) or ():
                     if getattr(item, "in_out", None) == "INPUT" and getattr(item, "socket_type", None) == "NodeSocketMaterial":
-                        try:
-                            mat = mod.get(item.identifier)
-                        except Exception:
-                            mat = None
+                        mat = _read_gn_modifier_socket(mod, item.identifier)
                         if mat is not None and id(mat) not in seen:
                             seen.add(id(mat))
                             mats.append(mat)

@@ -574,9 +574,60 @@ for side in ("L", "R"):
     hands_verified += 1
 assert hands_verified == 2, f"Expected both L and R hands verified for rotation, got {hands_verified}"
 
+# Universal Geometry Nodes Outlines & Outline Lightmap integrity check (catches Blender 4.x & 5.x socket regressions!)
+def _read_gn_mat(mod, ident):
+    props = getattr(mod, "properties", None)
+    if props is not None:
+        inps = getattr(props, "inputs", None)
+        if inps is not None:
+            sock = getattr(inps, ident, None)
+            if sock is not None and hasattr(sock, "value"):
+                return sock.value
+    try:
+        return mod.get(ident)
+    except Exception:
+        return None
+
+outlines_checked = 0
+for obj in bpy.data.objects:
+    if obj.type != "MESH" or obj.hide_viewport or obj.display_type == "WIRE":
+        continue
+    for mod in obj.modifiers:
+        if mod.type != "NODES" or not mod.node_group or "outline" not in mod.name.lower():
+            continue
+        iface = getattr(mod.node_group, "interface", None)
+        if not iface:
+            continue
+        for item in iface.items_tree:
+            if getattr(item, "in_out", None) != "INPUT" or getattr(item, "socket_type", None) != "NodeSocketMaterial":
+                continue
+            if "outline" not in item.name.lower():
+                continue
+            ol_mat = _read_gn_mat(mod, item.identifier)
+            if ol_mat is None or not getattr(ol_mat, "use_nodes", False) or not ol_mat.node_tree:
+                continue
+            ol_low = ol_mat.name.lower()
+            if "face" in ol_low or "night soul" in ol_low:
+                continue
+            lm_node = ol_mat.node_tree.nodes.get("Main_Lightmap")
+            if lm_node is not None and lm_node.type == "TEX_IMAGE":
+                base_name = ol_mat.name.replace(" Outlines", "").replace(" outlines", "")
+                base_mat = bpy.data.materials.get(base_name)
+                base_lm = base_mat.node_tree.nodes.get("Main_Lightmap") if (base_mat and base_mat.use_nodes and base_mat.node_tree) else None
+                if base_lm and getattr(base_lm, "image", None) is not None:
+                    assert lm_node.image is not None, (
+                        f"Outline material '{ol_mat.name}' on '{obj.name}' has Main_Lightmap=None "
+                        f"even though base material '{base_mat.name}' has '{base_lm.image.name}'!"
+                    )
+                    assert lm_node.image.colorspace_settings.name == "Non-Color", (
+                        f"Outline lightmap '{lm_node.image.name}' on '{ol_mat.name}' has colorspace "
+                        f"'{lm_node.image.colorspace_settings.name}' instead of 'Non-Color'"
+                    )
+                    outlines_checked += 1
+
 print(
     f"ROOTSHAPES_AUDIT_PASS rig={rig.name} checked={checked} fingers={finger_verified} "
-    f"center={center_checked} sym={sym_checked} hands={hands_verified}"
+    f"center={center_checked} sym={sym_checked} hands={hands_verified} outlines={outlines_checked}"
 )
 """
     audit_script = tmp_path / "audit_rootshapes.py"

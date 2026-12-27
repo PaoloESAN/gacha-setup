@@ -65,8 +65,9 @@ def _hide_galbrena_back_eye_ol(ctx: CharacterSetupContext) -> None:
                     iface = getattr(mod.node_group, "interface", None)
                     for item in getattr(iface, "items_tree", ()) or ():
                         if getattr(item, "in_out", None) == 'INPUT' and getattr(item, "socket_type", None) == 'NodeSocketMaterial':
+                            from setup_wizard.utils.modifier_utils import get_modifier_property
                             try:
-                                mat = mod.get(item.identifier)
+                                mat = get_modifier_property(mod, item.identifier)
                             except Exception:
                                 mat = None
                             if mat and mat not in seen:

@@ -600,10 +600,135 @@ def _fix_milastra_missing_mat_json_defaults():
                         pass
 
 
-def _fix_milastra_alpha_cutout_materials():
-    """Enable PrimoToon alpha cutout on Milastra materials whose Diffuse has transparent black cutout regions (e.g. ArmAcc flower petals)."""
+def _get_milastra_shader_node(nt):
+    """Return PrimoToon or Starriia/Festivity Genshin shader group node on a material."""
+    if not nt:
+        return None
+    for name in ("PrimoToon", "HoYoverse - Genshin Body", "HoYoverse - Genshin Face", "HoYoverse - Genshin Hair"):
+        n = nt.nodes.get(name)
+        if n:
+            return n
+    for n in nt.nodes:
+        if n.type == "GROUP" and n.node_tree:
+            low = n.node_tree.name.lower()
+            if any(k in low for k in ("primotoon", "genshin", "hoyoverse")):
+                return n
+    return None
+
+
+def _get_milastra_diffuse_node(nt, is_face: bool = False):
+    """Return the Diffuse image texture node on PrimoToon or Starriia/Festivity materials."""
+    if not nt:
+        return None
+    prefs = (
+        ("Face_Diffuse", "Main_Diffuse", "Body_Diffuse_UV0")
+        if is_face
+        else ("Main_Diffuse", "Body_Diffuse_UV0", "Hair_Diffuse_UV0", "Face_Diffuse")
+    )
+    for name in prefs:
+        n = nt.nodes.get(name)
+        if n and n.type == "TEX_IMAGE":
+            return n
+    return None
+
+
+def _load_milastra_mat_json_alpha_info(extract_dir: str):
+    """Return dict[stem_lower -> (keywords_upper_set, floats_dict)] from *_Mat.json files."""
+    info = {}
+    if not extract_dir or not os.path.isdir(extract_dir):
+        return info
+    import json
+    for jp in glob.glob(os.path.join(extract_dir, "**", "*.json"), recursive=True):
+        bn = os.path.basename(jp)
+        if bn.startswith("._"):
+            continue
+        try:
+            with open(jp, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            continue
+        if not isinstance(data, dict) or "m_SavedProperties" not in data:
+            continue
+        saved = data.get("m_SavedProperties") or {}
+        raw_f = saved.get("m_Floats") or {}
+        if isinstance(raw_f, dict):
+            floats = {k: float(v) for k, v in raw_f.items() if isinstance(v, (int, float))}
+        elif isinstance(raw_f, list):
+            floats = {}
+            for item in raw_f:
+                if isinstance(item, dict):
+                    for k, v in item.items():
+                        if isinstance(v, (int, float)):
+                            floats[k] = float(v)
+        else:
+            floats = {}
+        kws = {str(k).upper() for k in (data.get("m_ValidKeywords") or data.get("m_ShaderKeywords") or [])}
+        info[os.path.splitext(bn)[0].lower()] = (kws, floats)
+    return info
+
+
+def _json_declares_alpha_cutout(img_name: str, mat_json_info: dict):
+    """Return True if matching *_Mat.json explicitly requests alpha cutout/blend, False if opaque, None if no JSON."""
+    if not mat_json_info or not img_name:
+        return None
+    stem = os.path.splitext(img_name)[0].lower()
+    base = re.sub(r"_tex_diffuse.*$", "", stem)
+    matched = None
+    for jkey, val in mat_json_info.items():
+        if base and (base in jkey or jkey.replace("_mat", "") in base):
+            matched = val
+            break
+    if matched is None:
+        return None
+    kws, floats = matched
+    if floats.get("_MainTexAlphaUse", 0.0) == 2.0:
+        return True
+    if floats.get("_AlphaClipToggle", 0.0) >= 0.5:
+        return True
+    if floats.get("_DstBlend", 0.0) > 0.0 or floats.get("_DstBlendMode", 0.0) > 0.0:
+        return True
+    if any(k in kw for kw in kws for k in ("ALPHATEST", "ALPHA_TEST", "ALPHABLEND", "ALPHA_BLEND", "ALPHA_CLIP")):
+        return True
+    return False
+
+
+def _uv_clipped_fraction(mat, px_hwc, clip_thresh: float):
+    """Sample Diffuse alpha at the UV centroids of polygons using `mat`. Returns fraction in [0, 1] or None."""
+    import numpy as np
+    h, w, _ = px_hwc.shape
+    alphas = []
+    for obj in bpy.data.objects:
+        if obj.type != "MESH" or not obj.data:
+            continue
+        mat_indices = {i for i, s in enumerate(obj.material_slots) if s.material == mat}
+        if not mat_indices:
+            continue
+        uv_layer = obj.data.uv_layers.active
+        if not uv_layer:
+            continue
+        uv_data = uv_layer.data
+        for poly in obj.data.polygons:
+            if poly.material_index not in mat_indices:
+                continue
+            n = len(poly.loop_indices)
+            if n == 0:
+                continue
+            u = sum(uv_data[li].uv.x for li in poly.loop_indices) / n
+            v = sum(uv_data[li].uv.y for li in poly.loop_indices) / n
+            xi = min(w - 1, max(0, int((u % 1.0) * w)))
+            yi = min(h - 1, max(0, int((v % 1.0) * h)))
+            alphas.append(float(px_hwc[yi, xi, 3]))
+    if not alphas:
+        return None
+    arr = np.array(alphas, dtype=np.float32)
+    return float((arr < clip_thresh).mean())
+
+
+def _fix_milastra_alpha_cutout_materials(extract_dir: str = ""):
+    """Enable PrimoToon alpha cutout ONLY on Milastra materials that genuinely use alpha cutout (never opaque/emissive masks)."""
     import numpy as np
 
+    mat_json_info = _load_milastra_mat_json_alpha_info(extract_dir)
     skip_tokens = ("face", "basebody body", "eyebrow", "pupil", "hair", "outlines")
     for mat in list(bpy.data.materials):
         if not getattr(mat, "use_nodes", False) or not mat.node_tree:
@@ -619,10 +744,18 @@ def _fix_milastra_alpha_cutout_materials():
         img = diff_node.image
         if img.size[0] <= 0 or img.size[1] <= 0:
             continue
+
+        # 1. Authoritative check: if matching Unity *_Mat.json explicitly says opaque, NEVER enable alpha cutout!
+        json_alpha = _json_declares_alpha_cutout(img.name, mat_json_info)
+        if json_alpha is False:
+            continue
+
         try:
-            px = np.array(img.pixels[:], dtype=np.float32).reshape(-1, 4)
+            w, h = int(img.size[0]), int(img.size[1])
+            px_hwc = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)
         except Exception:
             continue
+        px = px_hwc.reshape(-1, 4)
         alpha = px[:, 3]
         zero_mask = alpha < 0.02
         zero_cnt = int(zero_mask.sum())
@@ -631,7 +764,22 @@ def _fix_milastra_alpha_cutout_materials():
             continue
 
         max_alpha = float(alpha.max())
+        # Low-max alpha channels (e.g. 0.0..0.25) are Fresnel/material masks, NOT alpha cutout!
+        if json_alpha is not True and max_alpha < 0.5:
+            continue
+
         clip_thresh = 0.05 if max_alpha < 0.5 else 0.5
+
+        # 2. When no JSON explicitly requested alpha cutout, verify cutout semantics:
+        #    - Transparent pixels must be black cutout background (not colored cloth with alpha=0 emission mask)
+        #    - Clipping must NOT make the vast majority (>=75%) of the mesh's UV-mapped polygons disappear!
+        if json_alpha is not True:
+            zero_rgb_mean = float(px[zero_mask, :3].mean())
+            if zero_rgb_mean > 0.08:
+                continue
+            uv_clipped = _uv_clipped_fraction(mat, px_hwc, clip_thresh)
+            if uv_clipped is not None and uv_clipped >= 0.75:
+                continue
 
         targets = [mat]
         outline_mat = bpy.data.materials.get(f"{mat.name} Outlines")
@@ -1269,6 +1417,33 @@ def _find_texture_by_stem(extract_dir: str, stem: str):
     return None
 
 
+def _is_image_already_skin_baked(img, skin_srgb, is_face: bool = False) -> bool:
+    """Return True if a Body/Face diffuse image already has the target skin tone baked in (avoid double-tinting!)."""
+    if not img:
+        return False
+    if "skintone" in img.name.lower():
+        return True
+    if _is_orange_mask_image(img):
+        return False
+    try:
+        w, h = int(img.size[0]), int(img.size[1])
+        if w <= 0 or h <= 0 or not img.pixels:
+            return False
+        y = int(h * 0.30) if is_face else (h // 2)
+        idx = (y * w + (w // 2)) * 4
+        r, g, b = float(img.pixels[idx]), float(img.pixels[idx + 1]), float(img.pixels[idx + 2])
+        # Near-white neutral diffuse (e.g. Face_P0294 / Face_P0313 / BaseBody_Common_01) needs tinting!
+        if r > 0.93 and g > 0.91 and b > 0.88:
+            return False
+        # Already matches target _SkinTintColor (sRGB) -> already baked!
+        sr, sg, sb = float(skin_srgb[0]), float(skin_srgb[1]), float(skin_srgb[2])
+        if max(abs(r - sr), abs(g - sg), abs(b - sb)) < 0.12:
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _apply_milastra_override_jsons(extract_dir: str) -> bool:
     """Apply skin tone and facial makeup override JSONs (e.g. Cream White.json, Citrus Juice.json)."""
     if not extract_dir or not os.path.isdir(extract_dir):
@@ -1301,7 +1476,7 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
             and m.node_tree
             and "outlines" not in m.name.lower()
             and m.name.lower().endswith(f" {t_low}")
-            and m.node_tree.nodes.get("PrimoToon")
+            and _get_milastra_shader_node(m.node_tree) is not None
         ]
 
     # Pass 1: Skin Tone overrides
@@ -1319,7 +1494,8 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
             if "_SkinTintColor" not in colours:
                 continue
             targets = [str(t).lower() for t in entry.get("targets", [])]
-            skin_lin = _srgb_to_linear_rgba(colours["_SkinTintColor"])
+            skin_srgb = colours["_SkinTintColor"]
+            skin_lin = _srgb_to_linear_rgba(skin_srgb)
             warm_lin = _srgb_to_linear_rgba(colours["_FirstShadowMultColor"]) if "_FirstShadowMultColor" in colours else None
             cold_lin = _srgb_to_linear_rgba(colours["_CoolShadowMultColor"]) if "_CoolShadowMultColor" in colours else None
 
@@ -1328,8 +1504,8 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
                     continue
                 for mat in _find_target_mats(t):
                     nt = mat.node_tree
-                    pt = nt.nodes.get("PrimoToon")
-                    diff_in = pt.inputs.get("Diffuse Color")
+                    pt = _get_milastra_shader_node(nt)
+                    diff_in = pt.inputs.get("Diffuse Color") or pt.inputs.get("Base Color") or pt.inputs.get("Color")
                     if not diff_in:
                         continue
                     if warm_lin and "Warm Shadow Color" in pt.inputs and not pt.inputs["Warm Shadow Color"].links:
@@ -1337,7 +1513,7 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
                     if cold_lin and "Cold Shadow Color" in pt.inputs and not pt.inputs["Cold Shadow Color"].links:
                         pt.inputs["Cold Shadow Color"].default_value = cold_lin
 
-                    tex_node = nt.nodes.get("Face_Diffuse" if t == "face" else "Main_Diffuse")
+                    tex_node = _get_milastra_diffuse_node(nt, is_face=(t == "face"))
                     if not tex_node or not getattr(tex_node, "image", None):
                         continue
                     if t == "body" and skintone_body_img is not None:
@@ -1346,6 +1522,16 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
                             nt.links.remove(l)
                         nt.links.new(tex_node.outputs["Color"], diff_in)
                         for old_name in ("Milastra_Skin_RGB", "Milastra_Body_Skin_Color", "Milastra_Body_Skin_Mult"):
+                            old_node = nt.nodes.get(old_name)
+                            if old_node:
+                                nt.nodes.remove(old_node)
+                        applied_skin_tone = True
+                        continue
+                    if _is_image_already_skin_baked(tex_node.image, skin_srgb, is_face=(t == "face")):
+                        for l in list(diff_in.links):
+                            nt.links.remove(l)
+                        nt.links.new(tex_node.outputs["Color"], diff_in)
+                        for old_name in ("Milastra_Skin_RGB", "Milastra_Body_Skin_Color", "Milastra_Body_Skin_Mult", "Milastra_Face_Skin_Mult"):
                             old_node = nt.nodes.get(old_name)
                             if old_node:
                                 nt.nodes.remove(old_node)
@@ -1383,8 +1569,8 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
 
             for mat in _find_target_mats("face"):
                 nt = mat.node_tree
-                pt = nt.nodes.get("PrimoToon")
-                diff_in = pt.inputs.get("Diffuse Color")
+                pt = _get_milastra_shader_node(nt)
+                diff_in = pt.inputs.get("Diffuse Color") or pt.inputs.get("Base Color") or pt.inputs.get("Color")
                 if not diff_in or not diff_in.links:
                     continue
 
@@ -1582,7 +1768,7 @@ def _fix_milastra_outfit_bottom_texture(extract_dir):
     )
     if not bottom_mat or not bottom_mat.node_tree:
         return
-    diff_n = bottom_mat.node_tree.nodes.get("Main_Diffuse")
+    diff_n = _get_milastra_diffuse_node(bottom_mat.node_tree, is_face=False)
     if not diff_n or not getattr(diff_n, "image", None) or "s0063" not in diff_n.image.name.lower():
         return
     outfit_diffs = [
@@ -1611,10 +1797,10 @@ def _fix_milastra_outfit_bottom_texture(extract_dir):
     for m in (bottom_mat, bpy.data.materials.get(f"{bottom_mat.name} Outlines")):
         if not m or not getattr(m, "use_nodes", False) or not m.node_tree:
             continue
-        dn = m.node_tree.nodes.get("Main_Diffuse")
+        dn = _get_milastra_diffuse_node(m.node_tree, is_face=False)
         if dn:
             dn.image = new_diff
-        ln = m.node_tree.nodes.get("Main_Lightmap")
+        ln = m.node_tree.nodes.get("Main_Lightmap") or m.node_tree.nodes.get("Body_Lightmap_UV0")
         if ln and new_lm:
             ln.image = new_lm
 
@@ -1628,7 +1814,7 @@ def apply_milastra_face_skin_tint():
     _fix_milastra_sub_materials(extract_dir)
     _fix_milastra_outfit_bottom_texture(extract_dir)
     _fix_milastra_missing_mat_json_defaults()
-    _fix_milastra_alpha_cutout_materials()
+    _fix_milastra_alpha_cutout_materials(extract_dir)
     applied_override_skin = _apply_milastra_override_jsons(extract_dir)
     if not applied_override_skin:
         _fix_milastra_basebody_real_skin_diffuse(extract_dir)

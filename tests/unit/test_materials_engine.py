@@ -401,3 +401,36 @@ def test_scoped_outline_materials_and_template_node_groups():
         assert "WW - Outlines" in _RECORDED_TEMPLATE_NODE_GROUP_NAMES
     finally:
         _RECORDED_TEMPLATE_NODE_GROUP_NAMES[:] = saved
+
+
+@pytest.mark.unit
+def test_collect_character_materials_reads_blender5_properties_inputs():
+    """Regression guard: Blender 5.0+ stores GN modifier material sockets in mod.properties.inputs.<id>.value (not mod.get())."""
+    from types import SimpleNamespace
+    from setup_wizard.materials.isolation import _collect_character_materials
+
+    body_mat = SimpleNamespace(name="HoYoverse - Furina Hair")
+    ol_mat = SimpleNamespace(name="HoYoverse - Furina Hair Outlines")
+    iface_item = SimpleNamespace(in_out="INPUT", socket_type="NodeSocketMaterial", identifier="Socket_9")
+    gn_tree = SimpleNamespace(name="HoYoverse - Outlines", interface=SimpleNamespace(items_tree=[iface_item]))
+
+    class _Blender5Mod:
+        type = "NODES"
+        node_group = gn_tree
+        # In Blender 5.x, mod.get(identifier) returns None; real value lives on mod.properties.inputs.<id>.value
+        properties = SimpleNamespace(
+            inputs=SimpleNamespace(Socket_9=SimpleNamespace(value=ol_mat))
+        )
+
+        def get(self, key, default=None):
+            return default
+
+    mesh = SimpleNamespace(
+        name="Hair",
+        type="MESH",
+        modifiers=[_Blender5Mod()],
+        material_slots=[SimpleNamespace(material=body_mat)],
+    )
+    mats = _collect_character_materials([mesh])
+    assert body_mat in mats
+    assert ol_mat in mats, "Blender 5.x Geometry Nodes outline material must be discovered by _collect_character_materials()"

@@ -7,6 +7,8 @@ def parse_milastra_part_name(name: str):
     Examples:
         'Beyd_Avatar_Girl_BaseBody_Common_01_Mat.001' -> 'Body'
         'Beyd_Avatar_Girl_Top_S0053_01_Mat' -> 'Top'
+        'Beyd_Avatar_Girl_Top_S0126_Sub01_01_Mat' -> 'Top_Sub01'
+        'Beyd_Avatar_Girl_Top_S0126_Sub02_01_Tex_Diffuse.png' -> 'Top_Sub02'
         'Beyd_Avatar_Girl_Hair_P0126_01_Tex_Diffuse.png' -> 'Hair'
     """
     if not name or not name.startswith("Beyd_Avatar_"):
@@ -18,6 +20,9 @@ def parse_milastra_part_name(name: str):
     part = parts[3]
     if part == "BaseBody":
         return "Body"
+    for tok in parts[4:]:
+        if len(tok) >= 4 and tok[:3].lower() == "sub" and tok[3:].isdigit():
+            return f"{part}_Sub{tok[3:]}"
     return part
 
 
