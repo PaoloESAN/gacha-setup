@@ -172,7 +172,7 @@ def _parse_folder_name(folder):
     "Perlica" -> Perlica. Walks up to parent directory if basename is a
     generic asset folder (e.g. "Default" inside "elysia-miss-pink-elf").
     """
-    norm_folder = os.path.normpath(str(folder or ""))
+    norm_folder = os.path.normpath(str(folder or "").replace("\\", "/"))
     base = os.path.basename(norm_folder)
     if not base:
         return ""
@@ -330,7 +330,7 @@ def resolve_rig_character_name(original_name, arm_obj=None, mesh_names=None, act
         for key in ("setup_wizard_imported_fbx_path", "setup_wizard_imported_uemodel_path"):
             model_file = (scene.get(key) if scene else "") or ""
             if model_file:
-                stem = os.path.splitext(os.path.basename(model_file))[0]
+                stem = os.path.splitext(os.path.basename(str(model_file).replace("\\", "/")))[0]
                 stem_hit = _parse_stem_name(stem)
                 if stem_hit and not _is_generic_rig_name(stem_hit):
                     return stem_hit

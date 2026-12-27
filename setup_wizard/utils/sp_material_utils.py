@@ -36,7 +36,7 @@ def resolve_sp_character_dir(context=None, fallback_dir=None):
     if fallback_dir and os.path.isdir(fallback_dir):
         return fallback_dir
     if context and getattr(context, "scene", None):
-        from ..sp_operations import _find_sp_armature
+        from ..operators.sp_operations import _find_sp_armature
         arm = _find_sp_armature(context)
         ctrl = arm.get("_sp_control") if arm else None
         folder = (ctrl or arm).get("_sp_dir") if arm else None
@@ -122,7 +122,7 @@ def replace_sp_materials(context, directory=None):
     tex_index = index_sp_textures(char_dir) if char_dir else {}
 
     replaced_map = {}
-    from ..sp_operations import _find_sp_armature
+    from ..operators.sp_operations import _find_sp_armature
     from ..sp_shader.integration import source_meshes
     meshes = list(source_meshes(context, _find_sp_armature(context)))
 
@@ -503,7 +503,7 @@ def import_sp_textures(context, directory=None):
     json_index = index_sp_material_jsons(char_dir)
     tex_index = index_sp_textures(char_dir)
 
-    from ..sp_operations import _find_sp_armature
+    from ..operators.sp_operations import _find_sp_armature
     from .sp_shader_selection import character_sp_shader
     arm = _find_sp_armature(context)
     shader = character_sp_shader(context, arm)

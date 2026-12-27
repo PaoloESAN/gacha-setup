@@ -162,3 +162,38 @@ def test_character_settings_panels_have_no_synchronous_pull_in_draw():
                 _scan_body(node.body, f"{py_file.name}:{node.name}")
 
     assert not offenders, "Synchronous pull/patch calls inside Panel.draw:\n" + "\n".join(offenders)
+
+
+@pytest.mark.unit
+def test_all_internal_setup_wizard_imports_resolve_to_existing_modules():
+    """Every absolute or relative internal import inside setup_wizard/ must resolve to an existing file/package."""
+    broken = []
+    for py_file in sorted(SETUP_WIZARD.rglob("*.py")):
+        rel_parts = list(py_file.relative_to(REPO_ROOT).with_suffix("").parts)
+        pkg_parts = rel_parts[:-1]
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            mod = node.module or ""
+            if node.level > 0:
+                if node.level - 1 > len(pkg_parts):
+                    broken.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}: relative level {node.level} escapes package")
+                    continue
+                base = pkg_parts[: len(pkg_parts) - (node.level - 1)]
+                target_parts = base + ([p for p in mod.split(".") if p] if mod else [])
+            elif mod.startswith("setup_wizard."):
+                target_parts = mod.split(".")
+            else:
+                continue
+
+            if not target_parts or target_parts[0] != "setup_wizard":
+                continue
+
+            target_path = REPO_ROOT.joinpath(*target_parts)
+            # Valid if target is a .py module, a package (__init__.py), or a namespace dir (like setup_wizard/ui)
+            if target_path.with_suffix(".py").is_file() or target_path.is_dir():
+                continue
+            broken.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}: unresolved import '{'.'.join(target_parts)}'")
+
+    assert not broken, "Broken internal imports inside setup_wizard/:\n" + "\n".join(broken)

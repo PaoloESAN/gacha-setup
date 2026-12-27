@@ -134,7 +134,7 @@ def setup_sp_head_driver(context, arm=None):
                 seen.add(s.material.name)
                 mats.append(s.material)
 
-    from .sp_shader.integration import controller, setup_light
+    from ..sp_shader.integration import controller, setup_light
     ctrl = controller(mats)
     if not ctrl:
         from setup_wizard.ui.sp_character_settings import prepare_sp_character_settings
@@ -255,7 +255,7 @@ def setup_sp_head_driver(context, arm=None):
 
     if ctrl:
         setup_light(context, arm, meshes, light_dir, ctrl)
-        from .sp_shader.shadows import configure_goo
+        from ..sp_shader.shadows import configure_goo
         configure_goo(context.scene, arm)
 
     # Clean any stale Z-axis finger curl drivers injected when LightingPanel is joined into the rig!
@@ -413,7 +413,7 @@ def setup_sp_outlines(context, arm=None):
         def _get_or_make_outline_mat(src_mat, suffix):
             om_name = f"SP - Outlines - {suffix}"
             if src_mat.get("_sp_control"):
-                from .sp_shader.integration import set_outline
+                from ..sp_shader.integration import set_outline
                 om = next((m for m in bpy.data.materials if m.get("_sp_source_mat") == src_mat), None)
                 if om is None:
                     om = outline_tpl.copy()
@@ -607,7 +607,7 @@ class SP_OT_FinishSetup(Operator, CustomOperatorProperties):
                 print(f"[SP FINISH] Notice preparing character settings: {exc}")
 
         if arm and arm.get("_sp_control"):
-            from .sp_shader.shadows import configure_goo, configure_preview
+            from ..sp_shader.shadows import configure_goo, configure_preview
             configure_preview(context.scene, context.screen)
             configure_goo(context.scene, arm)
 

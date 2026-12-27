@@ -10,7 +10,7 @@ from setup_wizard.importing.format_registry import FormatHandler, ImportRequest,
 def _import_pmx(ctx, model_path: Path, request: ImportRequest) -> ImportResult:
     import bpy
     from setup_wizard.character_rig_setup.mmd_rig import import_pmx
-    from setup_wizard.utils.addon_utils import temporary_addon
+    from setup_wizard.utils.optional_addons import temporary_addon
     from setup_wizard.utils.mmd_model_adapter import prepare_pmx_for_setup
 
     bctx = ctx.blender_context if ctx.blender_context is not None else bpy.context
