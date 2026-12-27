@@ -9,6 +9,19 @@ def new_shader_available():
 
 
 def default_sp_shader():
+    try:
+        from setup_wizard.core.user_store import UserConfigStore
+        pref = UserConfigStore().get_preferred_shader("SILVER_PALACE")
+        if pref:
+            if pref in ("NEW", "sp_quality"):
+                return "NEW" if new_shader_available() else "OLD"
+            if pref in ("OLD", "sp_performance"):
+                return "OLD"
+            from setup_wizard.api.registries import get_registry_hub
+            if get_registry_hub().shaders.get(pref) is not None:
+                return pref
+    except Exception:
+        pass
     return 'NEW' if new_shader_available() else 'OLD'
 
 

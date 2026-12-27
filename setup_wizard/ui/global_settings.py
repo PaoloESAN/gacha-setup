@@ -251,6 +251,7 @@ if bpy is not None:
     _GAME_ENUM_CACHE: List[Tuple[str, str, str]] = []
     _GI_SHADER_ENUM_CACHE: List[Tuple[str, str, str]] = []
     _ZZZ_SHADER_ENUM_CACHE: List[Tuple[str, str, str]] = []
+    _SP_SHADER_ENUM_CACHE: List[Tuple[str, str, str]] = []
     _ACTIVE_GLOBAL_SETTINGS_DIALOG = None
 
     def _sync_active_dialog_fields(fields: Mapping[str, Any], keys) -> bool:
@@ -327,6 +328,22 @@ if bpy is not None:
         _GI_SHADER_ENUM_CACHE = items
         return _GI_SHADER_ENUM_CACHE
 
+    def _sp_shader_items(self, context):
+        global _SP_SHADER_ENUM_CACHE
+        from setup_wizard.utils.sp_shader_selection import new_shader_available
+        items = []
+        if new_shader_available():
+            items.append(("sp_quality", "Quality (ShikiKaizer_)", "ShikiKaizer_'s Silver Palace shader"))
+        items.append(("sp_performance", "Performance (Zutomi & Gladius Tyrfing)", "Zutomi and Gladius Tyrfing's Silver Palace shader"))
+        hub = get_registry_hub()
+        for s in hub.shaders_for_game("SILVER_PALACE"):
+            if s.builtin or s.id in ("sp_shader", "sp_quality", "sp_performance"):
+                continue
+            if _shader_is_compatible(s):
+                items.append((s.id, s.display_name, f"Silver Palace shader: {s.display_name}"))
+        _SP_SHADER_ENUM_CACHE = items
+        return _SP_SHADER_ENUM_CACHE
+
     def _zzz_shader_items(self, context):
         global _ZZZ_SHADER_ENUM_CACHE
         hub = get_registry_hub()
@@ -390,6 +407,11 @@ if bpy is not None:
             name="Zenless Zone Zero",
             description="Default shader used when setting up Zenless Zone Zero characters",
             items=_zzz_shader_items,
+        )
+        sp_default_shader: EnumProperty(
+            name="Silver Palace",
+            description="Default shader used when setting up Silver Palace characters",
+            items=_sp_shader_items,
         )
 
         # Rig tab
@@ -536,6 +558,16 @@ if bpy is not None:
                     self.zzz_default_shader = zzz_pref
                 except Exception:
                     pass
+            sp_pref = store.get_preferred_shader("SILVER_PALACE")
+            if sp_pref:
+                if sp_pref == "NEW":
+                    sp_pref = "sp_quality"
+                elif sp_pref == "OLD":
+                    sp_pref = "sp_performance"
+                try:
+                    self.sp_default_shader = sp_pref
+                except Exception:
+                    pass
             global _ACTIVE_GLOBAL_SETTINGS_DIALOG
             _ACTIVE_GLOBAL_SETTINGS_DIALOG = self
             return context.window_manager.invoke_props_dialog(self, width=540)
@@ -594,6 +626,19 @@ if bpy is not None:
                         context.scene.zzz_shader_type = "KYTHERA"
                     elif self.zzz_default_shader.startswith("zzz_legacy"):
                         context.scene.zzz_shader_type = "LEGACY"
+
+            if self.sp_default_shader:
+                store.set_preferred_shader("SILVER_PALACE", self.sp_default_shader)
+                if hasattr(context.scene, "sp_shader_type"):
+                    try:
+                        if self.sp_default_shader == "sp_quality":
+                            context.scene.sp_shader_type = "NEW"
+                        elif self.sp_default_shader == "sp_performance":
+                            context.scene.sp_shader_type = "OLD"
+                        else:
+                            context.scene.sp_shader_type = self.sp_default_shader
+                    except Exception:
+                        pass
 
             self.report({"INFO"}, "Saved Gacha Setup global defaults.")
             return {"FINISHED"}
@@ -717,11 +762,13 @@ if bpy is not None:
             zzz_compat = [s for s in hub.shaders_for_game("ZENLESS_ZONE_ZERO") if _shader_is_compatible(s)]
             if len(zzz_compat) > 1:
                 box_shd.prop(self, "zzz_default_shader", text="Zenless Zone Zero")
+            if len(_sp_shader_items(self, None)) > 1:
+                box_shd.prop(self, "sp_default_shader", text="Silver Palace")
 
             # Show additional games only if extensions added extra shaders for them
             extra_games = [
                 g for g in hub.games.values()
-                if g.id not in ("GENSHIN_IMPACT", "ZENLESS_ZONE_ZERO")
+                if g.id not in ("GENSHIN_IMPACT", "ZENLESS_ZONE_ZERO", "SILVER_PALACE")
                 and len([s for s in hub.shaders_for_game(g.id) if _shader_is_compatible(s)]) > 1
             ]
             if extra_games:
