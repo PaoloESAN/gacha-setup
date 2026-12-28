@@ -1342,7 +1342,6 @@ class HonkaiStarRailGeometryNodesSetup(GameGeometryNodesSetup):
 
         face_meshes = [mesh for mesh_name, mesh in bpy.data.meshes.items() if 'Face' in mesh_name and 'Face_Mask' not in mesh_name]
         self.fix_face_outlines_by_reordering_material_slots(face_meshes)
-        self.apply_hsr_hair_cleanup_and_vertex_paint()
         self.configure_hair_outlines_transparency()
 
     def configure_hair_outlines_transparency(self):
@@ -1380,141 +1379,73 @@ class HonkaiStarRailGeometryNodesSetup(GameGeometryNodesSetup):
         except Exception as ex:
             print(f"[HSR outlines] Notice: could not scale outline depth offset on {mesh.name}: {ex}")
 
-    def apply_hsr_hair_cleanup_and_vertex_paint(self):
-        hair_objs = [
-            obj for obj in bpy.context.scene.objects
-            if obj.type == 'MESH'
-            and 'hair' in obj.name.lower()
-            and not any(k in obj.name.lower() for k in ("lightpanel", "colorwheel", "wgt"))
-            and not obj.name.startswith("WGT-")
-        ]
-        for obj in hair_objs:
-            mesh = obj.data
+    @staticmethod
+    def _ensure_outline_uses_smooth_geometric_normals(outlines_node_group):
+        """Strip custom/sharp normals ONLY on the extruded outline shell branch.
 
-            col_layer = mesh.color_attributes.get('Col') or mesh.color_attributes.get('Color')
-            original_colors_by_pos = {}
-            
-            if col_layer and hasattr(col_layer, "data"):
-                if col_layer.domain == 'POINT':
-                    for v_idx, el in enumerate(col_layer.data):
-                        if v_idx < len(mesh.vertices):
-                            v_co = mesh.vertices[v_idx].co
-                            pos_key = (round(v_co.x, 3), round(v_co.y, 3), round(v_co.z, 3))
-                            original_colors_by_pos[pos_key] = (el.color[0], el.color[1], el.color[2], el.color[3])
-                elif col_layer.domain == 'CORNER':
-                    for loop_idx, el in enumerate(col_layer.data):
-                        if loop_idx < len(mesh.loops):
-                            v_idx = mesh.loops[loop_idx].vertex_index
-                            v_co = mesh.vertices[v_idx].co
-                            pos_key = (round(v_co.x, 3), round(v_co.y, 3), round(v_co.z, 3))
-                            original_colors_by_pos[pos_key] = (el.color[0], el.color[1], el.color[2], el.color[3])
+        Preserving authored ``custom_normal`` on HSR hair meshes keeps anime
+        shading transitions smooth, but ``Set Position`` in the outline node
+        group evaluates ``Normal`` on the merged outline shell — if authored
+        shading normals remain on that shell, hair tips split and collapse.
+        Removing ``custom_normal`` / ``sharp_edge`` / ``sharp_face`` and
+        enabling smooth shading between ``Merge by Distance`` and
+        ``Set Position`` gives watertight geometric outlines while leaving
+        the base mesh's custom shading normals untouched.
+        """
+        if not outlines_node_group or outlines_node_group.get("_gacha_smooth_outline_normals"):
+            return
+        nodes = outlines_node_group.nodes
+        links = outlines_node_group.links
+        # Idempotency guard if already patched in a saved .blend
+        for n in nodes:
+            if n.type == 'REMOVE_ATTRIBUTE':
+                name_in = n.inputs.get('Name')
+                if name_in and getattr(name_in, 'default_value', None) == 'custom_normal':
+                    outlines_node_group["_gacha_smooth_outline_normals"] = True
+                    return
 
-            if bpy.context.mode != 'OBJECT':
-                bpy.ops.object.mode_set(mode='OBJECT')
+        set_pos = next((n for n in nodes if n.type == 'SET_POSITION'), None)
+        if not set_pos:
+            return
+        geom_in = set_pos.inputs.get('Geometry')
+        if not geom_in or not geom_in.links:
+            return
 
+        geom_link = geom_in.links[0]
+        cur_socket = geom_link.from_socket
+        links.remove(geom_link)
+
+        base_x = set_pos.location.x - 420
+        base_y = set_pos.location.y
+        step = 0
+        for attr_name in ('custom_normal', 'sharp_edge', 'sharp_face'):
             try:
-                bpy.ops.object.select_all(action='DESELECT')
-                obj.select_set(True)
-                bpy.context.view_layer.objects.active = obj
+                rm = nodes.new('GeometryNodeRemoveAttribute')
+                rm.label = f'Clear {attr_name} (Outline)'
+                rm.location = (base_x + step * 80, base_y)
+                rm.inputs['Name'].default_value = attr_name
+                links.new(cur_socket, rm.inputs['Geometry'])
+                cur_socket = rm.outputs['Geometry']
+                step += 1
             except Exception:
                 pass
 
+        for domain in ('FACE', 'EDGE'):
             try:
-                bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+                sm = nodes.new('GeometryNodeSetShadeSmooth')
+                sm.label = f'Smooth {domain.title()} (Outline)'
+                sm.location = (base_x + step * 80, base_y)
+                if hasattr(sm, 'domain'):
+                    sm.domain = domain
+                sm.inputs['Shade Smooth'].default_value = True
+                links.new(cur_socket, sm.inputs['Geometry'])
+                cur_socket = sm.outputs['Geometry']
+                step += 1
             except Exception:
                 pass
 
-            try:
-                bpy.context.view_layer.objects.active = obj
-                bpy.ops.object.mode_set(mode='EDIT')
-                bpy.ops.mesh.select_all(action='SELECT')
-                try:
-                    bpy.ops.mesh.remove_doubles(threshold=0.0001)
-                except Exception:
-                    pass
-                try:
-                    bpy.ops.mesh.clear_sharp()
-                except Exception:
-                    pass
-                try:
-                    bpy.ops.mesh.delete_loose()
-                    bpy.ops.mesh.dissolve_degenerate()
-                except Exception:
-                    pass
-                try:
-                    bpy.ops.mesh.normals_make_consistent(inside=False)
-                except Exception:
-                    pass
-                bpy.ops.object.mode_set(mode='OBJECT')
-            except Exception:
-                if bpy.context.mode != 'OBJECT':
-                    bpy.ops.object.mode_set(mode='OBJECT')
-
-            attr_names_to_remove = []
-            for attr in list(mesh.attributes):
-                aname = attr.name
-                if (aname in ["N", "custom_normals", "corner_normal", "split_normals"] or "normal" in aname.lower()) and not getattr(attr, "is_internal", False):
-                    attr_names_to_remove.append(aname)
-
-            for name in attr_names_to_remove:
-                target_attr = mesh.attributes.get(name)
-                if target_attr:
-                    try:
-                        mesh.attributes.remove(target_attr)
-                    except Exception:
-                        pass
-
-            if hasattr(mesh, "clear_custom_normals"):
-                try:
-                    mesh.clear_custom_normals()
-                except Exception:
-                    pass
-
-            for e in mesh.edges:
-                e.use_edge_sharp = False
-
-            for p in mesh.polygons:
-                p.use_smooth = True
-
-            if len(mesh.vertices) > 0:
-                world_verts_z = [(obj.matrix_world @ v.co).z for v in mesh.vertices]
-                min_z = min(world_verts_z)
-                max_z = max(world_verts_z)
-                height_range = max_z - min_z
-                cutoff_z = min_z + (height_range * 0.45)
-
-                col_layer = mesh.color_attributes.get('Col') or mesh.color_attributes.get('Color')
-                if not col_layer:
-                    col_layer = mesh.color_attributes.new(name='Col', type='FLOAT_COLOR', domain='POINT')
-
-                if hasattr(col_layer, "data"):
-                    if col_layer.domain == 'POINT':
-                        for i, el in enumerate(col_layer.data):
-                            if i < len(mesh.vertices):
-                                v_co = mesh.vertices[i].co
-                                v_z = (obj.matrix_world @ v_co).z
-                                pos_key = (round(v_co.x, 3), round(v_co.y, 3), round(v_co.z, 3))
-                                
-                                if v_z >= cutoff_z and pos_key in original_colors_by_pos:
-                                    el.color = (*original_colors_by_pos[pos_key][:3], el.color[3])
-                                else:
-                                    # StellarToon reads alpha as the outline width mask.
-                                    # Cleaning the shading RGB must preserve authored width.
-                                    el.color = (1.0, 1.0, 1.0, el.color[3])
-                    elif col_layer.domain == 'CORNER':
-                        for i, el in enumerate(col_layer.data):
-                            if i < len(mesh.loops):
-                                v_idx = mesh.loops[i].vertex_index
-                                v_co = mesh.vertices[v_idx].co
-                                v_z = (obj.matrix_world @ v_co).z
-                                pos_key = (round(v_co.x, 3), round(v_co.y, 3), round(v_co.z, 3))
-                                
-                                if v_z >= cutoff_z and pos_key in original_colors_by_pos:
-                                    el.color = (*original_colors_by_pos[pos_key][:3], el.color[3])
-                                else:
-                                    el.color = (1.0, 1.0, 1.0, el.color[3])
-
-            mesh.update()
+        links.new(cur_socket, geom_in)
+        outlines_node_group["_gacha_smooth_outline_normals"] = True
 
     def create_geometry_nodes_modifier(self, mesh_name):
         if any(ign in mesh_name.lower() for ign in ['eyestar', 'eye_star', 'eye star', 'eyespecular', 'eye_specular']):
@@ -1535,6 +1466,8 @@ class HonkaiStarRailGeometryNodesSetup(GameGeometryNodesSetup):
 
             if not outlines_node_group or outlines_node_group.bl_idname != 'GeometryNodeTree':
                 continue
+
+            self._ensure_outline_uses_smooth_geometric_normals(outlines_node_group)
 
             if not geometry_nodes_modifier:
                 geometry_nodes_modifier = mesh.modifiers.new(f'{NAME_OF_GEOMETRY_NODES_MODIFIER} {mesh_name}', 'NODES')
@@ -1609,7 +1542,6 @@ class StellarToonGeometryNodesSetup(HonkaiStarRailGeometryNodesSetup):
 
         face_meshes = [mesh for mesh_name, mesh in bpy.data.meshes.items() if 'Face' in mesh_name and 'Face_Mask' not in mesh_name]
         self.fix_face_outlines_by_reordering_material_slots(face_meshes)
-        self.apply_hsr_hair_cleanup_and_vertex_paint()
         self.configure_hair_outlines_transparency()
 
     def __setup_hsr_light_panel_modifier(self, obj, lp_gn, mod_name):

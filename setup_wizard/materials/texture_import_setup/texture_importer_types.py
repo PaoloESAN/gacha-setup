@@ -3412,6 +3412,8 @@ class HonkaiStarRailTextureImporter(GenshinTextureImporter):
         ramp_texture_node = bpy.data.node_groups.get(self.texture_node_names.BODY_WARM_RAMP_NODE_GROUP).nodes[ramp_node_name] if \
             type is TextureType.BODY else bpy.data.node_groups.get(self.texture_node_names.HAIR_WARM_RAMP_NODE_GROUP).nodes[ramp_node_name]
         ramp_texture_node.image = img
+        if type is TextureType.HAIR and getattr(ramp_texture_node, "interpolation", None) == "Closest":
+            ramp_texture_node.interpolation = "Linear"
 
     def set_cool_shadow_ramp_texture(self, type: TextureType, img):
         if type is TextureType.WEAPON:
@@ -3427,6 +3429,8 @@ class HonkaiStarRailTextureImporter(GenshinTextureImporter):
         ramp_texture_node = bpy.data.node_groups.get(self.texture_node_names.BODY_COOL_RAMP_NODE_GROUP).nodes[ramp_node_name] if \
             type is TextureType.BODY else bpy.data.node_groups.get(self.texture_node_names.HAIR_COOL_RAMP_NODE_GROUP).nodes[ramp_node_name]
         ramp_texture_node.image = img
+        if type is TextureType.HAIR and getattr(ramp_texture_node, "interpolation", None) == "Closest":
+            ramp_texture_node.interpolation = "Linear"
 
     def set_weapon_ramp_texture(self, img, override=False):
         weapon_ramp_node = bpy.data.node_groups[f'{self.texture_node_names.WEAPON_RAMP_NODE_GROUP}'].nodes[
