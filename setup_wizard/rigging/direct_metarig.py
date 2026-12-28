@@ -462,10 +462,29 @@ def extract_direct_rigify_metarig(
         met_names = [f"{fprefix}.{idx:02d}.{side}" for idx in (1, 2, 3)]
         src_names = [_src_name(n) for n in met_names]
 
+        first_met = met_armature.edit_bones.get(met_names[0])
+        first_src = src_armature.bones.get(src_names[0])
+
+        # If this finger does not exist on the source skeleton (e.g. 3-fingered NPCs/monsters
+        # missing f_ring / f_pinky), remove the unmatched default metarig finger + its palm bone
+        # so Rigify does not leave floating finger controls in mid-air.
+        if first_src is None:
+            palm_bone = (
+                first_met.parent
+                if (fprefix != "thumb" and first_met is not None and first_met.parent is not None
+                    and first_met.parent.name.startswith("palm."))
+                else None
+            )
+            for mn in reversed(met_names):
+                eb = met_armature.edit_bones.get(mn)
+                if eb is not None:
+                    met_armature.edit_bones.remove(eb)
+            if palm_bone is not None and not palm_bone.children:
+                met_armature.edit_bones.remove(palm_bone)
+            return
+
         if fprefix != "thumb":
-            first_met = met_armature.edit_bones.get(met_names[0])
-            first_src = src_armature.bones.get(src_names[0])
-            if first_met is not None and first_src is not None and first_met.parent is not None:
+            if first_met is not None and first_met.parent is not None:
                 palm_bone = first_met.parent
                 palm_bone.tail = first_src.head_local
                 hand_bone = palm_bone.parent
@@ -476,7 +495,12 @@ def extract_direct_rigify_metarig(
         for met_name, src_name in zip(met_names, src_names):
             met_bone = met_armature.edit_bones.get(met_name)
             src_bone = src_armature.bones.get(src_name)
-            if met_bone is None or src_bone is None:
+            if met_bone is None:
+                continue
+            if src_bone is None:
+                # 2-phalanx finger (e.g. Fatui mobs missing .03): remove unmatched trailing
+                # phalanx bone so its default human metarig tail does not stretch 40+ cm into air.
+                met_armature.edit_bones.remove(met_bone)
                 continue
 
             met_bone.head = src_bone.head_local

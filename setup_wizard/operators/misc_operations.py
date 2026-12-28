@@ -175,9 +175,11 @@ class GI_OT_DeleteSpecificObjects(Operator, CustomOperatorProperties):
             'HairVat',  # Mavuika
             'HairEffect_Vat',  # Mavuika
             'EffectMesh',  # Also, Mavuika: HairEffectMesh
+            'Body_Transparent',  # Fatui Pyro Agent stealth/distortion overlay mesh
         ]  # be extremely careful, we will be deleting anything that contains these object names
         delete_objects_that_start_with = [
             'AO_',  # Furina (Default)
+            'Eff_Distortion',  # Separated distortion VFX meshes
         ]
 
         for object in scene.objects:

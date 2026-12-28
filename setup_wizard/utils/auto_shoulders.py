@@ -8,6 +8,51 @@ AUTO_SHOULDER_BONES = (
     'MCH-shoulder_hand.L', 'MCH-shoulder_hand.R',
 )
 
+_SHOULDER_PARENT_NAMES = frozenset({
+    'DEF-shoulder.L', 'DEF-shoulder.R',
+    'ORG-shoulder.L', 'ORG-shoulder.R',
+})
+_CLOAK_BONE_KEYWORDS = ('cloak', 'cape', 'mantle', 'coat', 'cloth')
+_CLOAK_CHILD_KEYWORDS = ('cloak', 'cape', 'mantle', 'coat', 'cloth', 'collar', 'sleeve')
+
+
+def reparent_shoulder_cloak_bones_to_chest(edit_bones):
+    """Reparent draped cape/cloak/coat root bones from shoulder/clavicle to chest.
+
+    With Auto-Shoulder enabled, ``DEF-shoulder.L/R`` rotates automatically when
+    ``hand_ik.L/R`` moves. Long capes/cloaks/coats parented under the clavicle
+    (e.g. Pantalone's ``Bone_ClavicleA01_L/R`` coat or Valeriy's ``Bone_CloakA01_R``)
+    would otherwise swing widely with IK hand movement. Pauldrons/armour pads
+    (``Bone_Armour*``, ``Bone_Shoulder*``) are intentionally left on the shoulder.
+    """
+    chest = (
+        edit_bones.get('DEF-spine.003')
+        or edit_bones.get('DEF-spine.002')
+        or edit_bones.get('ORG-spine.003')
+        or edit_bones.get('ORG-Spine2')
+    )
+    if chest is None:
+        return []
+    reparented = []
+    for eb in edit_bones:
+        parent = eb.parent
+        if parent is None or parent.name not in _SHOULDER_PARENT_NAMES:
+            continue
+        name_low = eb.name.lower()
+        if name_low.startswith(('def-', 'org-', 'mch-', 'vis_', 'upper_arm', 'shoulder')):
+            continue
+        is_cloak = any(k in name_low for k in _CLOAK_BONE_KEYWORDS)
+        if not is_cloak and 'clavicle' in name_low:
+            is_cloak = any(
+                any(ck in child.name.lower() for ck in _CLOAK_CHILD_KEYWORDS)
+                for child in eb.children
+            )
+        if is_cloak:
+            eb.use_connect = False
+            eb.parent = chest
+            reparented.append(eb.name)
+    return reparented
+
 
 def assign_auto_shoulders_to_other(rig):
     if rig is None or rig.type != 'ARMATURE' or not getattr(rig, 'data', None):
@@ -139,6 +184,7 @@ def setup_auto_shoulders(rig):
         follow.use_connect = follow.use_deform = False
         shoulder.use_connect = False
         shoulder.parent = follow
+    reparent_shoulder_cloak_bones_to_chest(bones)
     bpy.ops.object.mode_set(mode='OBJECT')
     if 'Toggle Shoulder Constraints' not in plate:
         plate['Toggle Shoulder Constraints'] = 1.0

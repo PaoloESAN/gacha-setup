@@ -458,3 +458,14 @@ def test_unrigged_lighting_panel_disconnect_contract():
     # 3. misc_operations guards ZZZ connect_zzz_lighting_panel with a live-panel check
     assert "has_live_panel" in misc_src
     assert "setup_unrigged_zzz_lighting(" in misc_src
+
+
+@pytest.mark.unit
+def test_reliquary_flat_textures_json_contract():
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[2]
+    tex_src = (repo / "setup_wizard/materials/texture_import_setup/texture_importer_types.py").read_text(encoding="utf-8")
+    assert "raw_textures = d.get('textures')" in tex_src
+    assert "def is_related_tex(" in tex_src
+

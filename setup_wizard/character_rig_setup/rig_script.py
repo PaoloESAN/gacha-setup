@@ -2140,6 +2140,8 @@ def rig_character(
     armature.edit_bones["shoulder.R"].parent = armature.edit_bones[
         "MCH-shoulder_follow.R"
     ]
+    from setup_wizard.utils.auto_shoulders import reparent_shoulder_cloak_bones_to_chest
+    reparent_shoulder_cloak_bones_to_chest(armature.edit_bones)
 
     # RENAME imported bones
     rename_bones_list = list(STANDARD_RENAME_BONES_LIST)

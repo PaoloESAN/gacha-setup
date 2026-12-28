@@ -2381,7 +2381,7 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
                     object.data.uv_layers.new(name="UV1")
 
             for object in bpy.data.objects:
-                if "EffectMesh" in object.name or "EyeStar" in object.name or "eyestar" in object.name.lower():
+                if "EffectMesh" in object.name or "EyeStar" in object.name or "eyestar" in object.name.lower() or object.name.lower() == "body_transparent":
                     try:
                         object.hide_set(True)
                     except Exception:
@@ -2431,9 +2431,13 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
             model_id = uuid.uuid4().hex
             imported_objects = [o for o in bpy.data.objects if o.name not in existing_objects]
             if not is_rigging_disabled(bpy.context):
-                from setup_wizard.utils.genshin_scene_coordinates import normalize_cutscene_coordinates
+                from setup_wizard.utils.genshin_scene_coordinates import (
+                    normalize_crooked_codex_rest_pose,
+                    normalize_cutscene_coordinates,
+                )
                 for imported in imported_objects:
                     if imported.type == 'ARMATURE':
+                        normalize_crooked_codex_rest_pose(imported, imported_objects)
                         normalize_cutscene_coordinates(imported, imported_objects)
             for imported in bpy.data.objects:
                 if imported.name not in existing_objects:
@@ -2445,7 +2449,7 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
         # Quick-fix, just want to shove this in here for now...
         # Hide EffectMesh (gets deleted later on) and EyeStar
         for object in bpy.data.objects:
-            if "EffectMesh" in object.name or "EyeStar" in object.name or "eyestar" in object.name.lower():
+            if "EffectMesh" in object.name or "EyeStar" in object.name or "eyestar" in object.name.lower() or object.name.lower() == "body_transparent":
                 try:
                     object.hide_set(True)
                 except Exception:

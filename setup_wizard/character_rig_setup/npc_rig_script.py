@@ -871,6 +871,11 @@ def rig_character(
             bpy.context.active_object.pose.bones[bone].bone.layers[1] = True
         
     char_name = resolve_rig_character_name(original_name)
+    # Prevent mesh/object name collisions (e.g. Fatui Pyro Agent mesh named "Fire")
+    # from forcing Blender to rename the rig to "<char_name>.001".
+    _existing_non_arm = bpy.data.objects.get(char_name)
+    if _existing_non_arm is not None and _existing_non_arm.type != 'ARMATURE':
+        _existing_non_arm.name = f"{char_name}_Mesh"
     try:
         if "rigify" in bpy.data.objects and bpy.data.objects["rigify"].users_collection:
             bpy.data.objects["rigify"].users_collection[0].name = char_name
@@ -1095,7 +1100,9 @@ def rig_character(
 
     # Going into pose mode with our character selected.
     bpy.ops.object.select_all(action='DESELECT')
-    our_char =  bpy.data.objects.get(char_name)
+    our_char = bpy.data.objects.get(char_name)
+    if our_char and our_char.type != 'ARMATURE':
+        our_char = next((o for o in bpy.data.objects if o.type == 'ARMATURE' and 'rig_id' in o.data), None)
     if our_char:
         our_char.select_set(True)
         bpy.context.view_layer.objects.active = our_char
@@ -1397,6 +1404,8 @@ def rig_character(
     armature.edit_bones['MCH-shoulder_follow.R'].parent = armature.edit_bones['DEF-spine.002']
     armature.edit_bones['shoulder.L'].parent = armature.edit_bones['MCH-shoulder_follow.L']
     armature.edit_bones['shoulder.R'].parent = armature.edit_bones['MCH-shoulder_follow.R']
+    from setup_wizard.utils.auto_shoulders import reparent_shoulder_cloak_bones_to_chest
+    reparent_shoulder_cloak_bones_to_chest(armature.edit_bones)
     armature.edit_bones['ORG-shoulder.L'].parent = armature.edit_bones['DEF-spine.002']
     armature.edit_bones['ORG-shoulder.R'].parent = armature.edit_bones['DEF-spine.002']
 
@@ -1855,7 +1864,9 @@ def rig_character(
 
     # Going into pose mode with our character selected.
     bpy.ops.object.select_all(action='DESELECT')
-    our_char =  bpy.data.objects.get(char_name)
+    our_char = bpy.data.objects.get(char_name)
+    if our_char and our_char.type != 'ARMATURE':
+        our_char = next((o for o in bpy.data.objects if o.type == 'ARMATURE' and 'rig_id' in o.data), None)
     if our_char:
         our_char.select_set(True)
         bpy.context.view_layer.objects.active = our_char

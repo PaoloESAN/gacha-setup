@@ -1182,8 +1182,12 @@ class GenshinTextureImporter:
             f_low = fname.lower()
             return f_low.startswith('avatar_tex_') or f_low.startswith('tex_')
 
-        # Prioritize character-specific textures over generic ones
-        image_files.sort(key=lambda item: (is_generic_tex(item[0]), item[0].casefold(), item[1].casefold()))
+        def is_related_tex(fpath):
+            rel = os.path.relpath(fpath, directory).lower().replace('\\', '/')
+            return '/related/' in f'/{rel}'
+
+        # Prioritize primary character textures over generic and related/ fallback textures
+        image_files.sort(key=lambda item: (is_related_tex(item[1]), is_generic_tex(item[0]), item[0].casefold(), item[1].casefold()))
 
         def resolve_img(tex_name, category=None):
             if not tex_name:
@@ -1327,9 +1331,9 @@ class GenshinTextureImporter:
 
             def _get_normalized_tex_envs(d):
                 raw = d.get('m_SavedProperties', {}).get('m_TexEnvs', {})
-                if isinstance(raw, dict):
+                if isinstance(raw, dict) and raw:
                     return raw
-                if isinstance(raw, list):
+                if isinstance(raw, list) and raw:
                     res = {}
                     for entry in raw:
                         if isinstance(entry, dict):
@@ -1337,7 +1341,27 @@ class GenshinTextureImporter:
                             v = entry.get('Value') or entry.get('second')
                             if k:
                                 res[k] = v if isinstance(v, dict) else {}
-                    return res
+                    if res:
+                        return res
+                # Flat Reliquary / HJT Studio JSON format: {"textures": [{"slot": "_MainTex", "name": "...", "file": "...", "empty": false}, ...]}
+                raw_textures = d.get('textures')
+                if isinstance(raw_textures, list):
+                    res = {}
+                    for entry in raw_textures:
+                        if not isinstance(entry, dict) or entry.get('empty'):
+                            continue
+                        slot = entry.get('slot')
+                        tex_name = entry.get('name') or ''
+                        tex_file = entry.get('file') or ''
+                        if slot and (tex_name or tex_file):
+                            res[slot] = {
+                                'm_Texture': {
+                                    'Name': tex_name or os.path.splitext(os.path.basename(tex_file))[0],
+                                    'File': tex_file,
+                                }
+                            }
+                    if res:
+                        return res
                 return {}
 
             tex_envs = _get_normalized_tex_envs(data)
