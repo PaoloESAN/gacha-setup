@@ -738,6 +738,7 @@ def setup_standard_bone_collections(armature_obj, is_version_4):
     # Initial visibility: Face, Torso (IK), Fingers, Arm.L/R (IK), Leg.L/R (IK), Root, Lighting visible (Weapon visible only if model has weapon)
     visible_by_default = {
         "Face",
+        "Face (Detail)",
         "Torso (IK)",
         "Fingers",
         "Arm.L (IK)",

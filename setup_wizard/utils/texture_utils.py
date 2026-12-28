@@ -267,6 +267,11 @@ def fix_missing_textures(directory=None, images=None):
             if c_stem in stem_map:
                 matched_path = stem_map[c_stem]
                 break
+            # Handle FBX channel-split suffixes (e.g. *_Diffuse_rgb.png -> *_Diffuse.png)
+            stripped_stem = re.sub(r'_rgba?$', '', c_stem)
+            if stripped_stem != c_stem and stripped_stem in stem_map:
+                matched_path = stem_map[stripped_stem]
+                break
 
         # Never repair a missing color image using the first substring match:
         # a same-prefix lightmap/mask is a different asset, not a moved image.

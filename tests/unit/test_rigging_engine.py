@@ -704,7 +704,7 @@ def test_ik_limb_arrows_and_heels_assigned_to_ik_collections_not_other():
             return iter(self.values())
 
     expected_by_coll = {
-        "Torso (IK)": ["torso", "hips", "chest", "neck", "head"],
+        "Torso (IK)": ["torso", "hips", "chest", "neck", "head", "breast.L", "breast.R"],
         "Arm.L (IK)": ["shoulder.L", "upper_arm_parent.L", "upper_arm_ik.L", "hand_ik.L", "upper_arm_ik_target.L"],
         "Arm.R (IK)": ["shoulder.R", "upper_arm_parent.R", "upper_arm_ik.R", "hand_ik.R", "upper_arm_ik_target.R"],
         "Arm.L (FK)": ["shoulder.L", "upper_arm_parent.L", "upper_arm_fk.L", "forearm_fk.L", "hand_fk.L"],
@@ -728,8 +728,8 @@ def test_ik_limb_arrows_and_heels_assigned_to_ik_collections_not_other():
         name: _FakeColl(name)
         for name in (
             "Other", "Arm.L (IK)", "Arm.R (IK)", "Leg.L (IK)", "Leg.R (IK)",
-            "Root", "Props", "Face", "Torso (IK)", "Torso (Tweak)", "Fingers",
-            "Arm.L (FK)", "Arm.R (FK)", "Leg.L (FK)", "Leg.R (FK)", "Lighting",
+            "Root", "Props", "Face", "Torso (IK)", "Torso (Tweak)", "Tweaks", "Fingers",
+            "Arm.L (FK)", "Arm.R (FK)", "Leg.L (FK)", "Leg.R (FK)", "Lighting", "Hair", "Clothes",
         )
     })
     arm_obj = SimpleNamespace(data=SimpleNamespace(bones=bones, collections=colls), pose=SimpleNamespace(bones={}))
@@ -760,6 +760,8 @@ def test_ik_limb_arrows_and_heels_assigned_to_ik_collections_not_other():
         for bname in b_list:
             assert bname in colls[coll_name].bones, f"Expected '{bname}' in '{coll_name}'"
             assert bname not in colls["Other"].bones, f"Control bone '{bname}' leaked into 'Other'"
+            assert bname not in colls["Clothes"].bones, f"Control bone '{bname}' leaked into 'Clothes'"
+            assert bname not in colls["Tweaks"].bones, f"Control bone '{bname}' leaked into 'Tweaks'"
 
     for bname in expected_other:
         assert bname in colls["Other"].bones, f"Internal bone '{bname}' missing from 'Other'"

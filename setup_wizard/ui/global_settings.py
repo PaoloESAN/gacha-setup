@@ -505,7 +505,7 @@ if bpy is not None:
         coll_weapon: BoolProperty(name="Weapon", default=False)
         coll_props: BoolProperty(name="Props", default=True)
         coll_face: BoolProperty(name="Face", default=True)
-        coll_face_detail: BoolProperty(name="Face (Detail)", default=False)
+        coll_face_detail: BoolProperty(name="Face (Detail)", default=True)
         coll_torso_ik: BoolProperty(name="Torso (IK)", default=True)
         coll_torso_fk: BoolProperty(name="Torso (FK)", default=False)
         coll_fingers: BoolProperty(name="Fingers", default=True)

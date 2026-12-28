@@ -120,3 +120,51 @@ class UABEMaterialDataJsonParser(MaterialDataJsonParser):
         b = material_json_value.get(f'{prefix} b')
         a = material_json_value.get(f'{prefix} a')
         return (r, g, b, a)
+
+
+class FlatMaterialDataJsonParser(MaterialDataJsonParser):
+    """Parser for flat material JSONs (top-level 'floats', 'colors', 'textures')."""
+
+    def __init__(self, json_material_data):
+        super().__init__(json_material_data)
+
+    def parse(self):
+        if not isinstance(self.json_material_data, dict):
+            raise ValueError("Expected dict for flat material JSON")
+        raw_floats = self.json_material_data.get('floats')
+        raw_colors = self.json_material_data.get('colors')
+        if not isinstance(raw_floats, dict) or not isinstance(raw_colors, dict):
+            raise ValueError("Missing top-level 'floats'/'colors' dicts")
+
+        m_colors_dict = {}
+        for key, val in raw_colors.items():
+            if isinstance(val, (list, tuple)) and len(val) >= 3:
+                r, g, b = float(val[0]), float(val[1]), float(val[2])
+                a = float(val[3]) if len(val) >= 4 else 1.0
+                m_colors_dict[key] = (r, g, b, a)
+            elif isinstance(val, dict):
+                r = val.get('R') if val.get('R') is not None else val.get('r', 0.0)
+                g = val.get('G') if val.get('G') is not None else val.get('g', 0.0)
+                b = val.get('B') if val.get('B') is not None else val.get('b', 0.0)
+                a = val.get('A') if val.get('A') is not None else val.get('a', 1.0)
+                m_colors_dict[key] = (r, g, b, a)
+
+        m_tex_envs_dict = {}
+        raw_textures = self.json_material_data.get('textures')
+        if isinstance(raw_textures, list):
+            for entry in raw_textures:
+                if not isinstance(entry, dict) or not entry.get('slot'):
+                    continue
+                tiling = entry.get('tiling') or [1.0, 1.0]
+                offset = entry.get('offset') or [0.0, 0.0]
+                m_tex_envs_dict[entry['slot']] = {
+                    'm_Scale': {'X': float(tiling[0]), 'Y': float(tiling[1])},
+                    'm_Offset': {'X': float(offset[0]), 'Y': float(offset[1])},
+                    'm_Texture': {'Name': entry.get('name', '')},
+                }
+        elif isinstance(raw_textures, dict):
+            m_tex_envs_dict = dict(raw_textures)
+
+        self.m_floats = MaterialData(dict(raw_floats))
+        self.m_colors = MaterialData(m_colors_dict)
+        self.m_texEnvs = MaterialData(m_tex_envs_dict)

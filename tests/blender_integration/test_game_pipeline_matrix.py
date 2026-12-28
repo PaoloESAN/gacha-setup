@@ -186,9 +186,49 @@ if "head" in rig.pose.bones:
     assert abs(nrm.z) > 0.98, f"head: expected flat horizontal nrm.z > 0.98, got {tuple(round(c,3) for c in nrm)}"
     assert 0.22 <= sp.x <= 0.24, f"head: span.x={sp.x:.3f}, expected ~0.231"
 
-if "chest" in rig.pose.bones:
-    colls = [c.name for c in rig.pose.bones["chest"].bone.collections]
-    assert colls == ["Torso (IK)"], f"chest collections={colls}, expected=['Torso (IK)']"
+# Complete canonical bone-collection audit for ALL standard rig controls (prevents any bone leaking to Clothes/Tweaks/Other!)
+expected_control_collections = {
+    "Torso (IK)": ("head", "neck", "chest", "torso", "hips", "breast.L", "breast.R"),
+    "Torso (FK)": ("spine_fk", "spine_fk.001", "spine_fk.002", "spine_fk.003"),
+    "Arm.L (IK)": ("shoulder.L", "upper_arm_parent.L", "upper_arm_ik.L", "hand_ik.L", "upper_arm_ik_target.L"),
+    "Arm.R (IK)": ("shoulder.R", "upper_arm_parent.R", "upper_arm_ik.R", "hand_ik.R", "upper_arm_ik_target.R"),
+    "Arm.L (FK)": ("shoulder.L", "upper_arm_parent.L", "upper_arm_fk.L", "forearm_fk.L", "hand_fk.L"),
+    "Arm.R (FK)": ("shoulder.R", "upper_arm_parent.R", "upper_arm_fk.R", "forearm_fk.R", "hand_fk.R"),
+    "Leg.L (IK)": ("thigh_parent.L", "thigh_ik.L", "foot_ik.L", "foot_heel_ik.L", "foot_spin_ik.L", "toe_ik.L", "thigh_ik_target.L"),
+    "Leg.R (IK)": ("thigh_parent.R", "thigh_ik.R", "foot_ik.R", "foot_heel_ik.R", "foot_spin_ik.R", "toe_ik.R", "thigh_ik_target.R"),
+    "Leg.L (FK)": ("thigh_parent.L", "thigh_fk.L", "shin_fk.L", "foot_fk.L", "toe_fk.L"),
+    "Leg.R (FK)": ("thigh_parent.R", "thigh_fk.R", "shin_fk.R", "foot_fk.R", "toe_fk.R"),
+    "Fingers": (
+        "thumb.01_master.L", "f_index.01_master.L", "f_middle.01_master.L", "f_ring.01_master.L", "f_pinky.01_master.L",
+        "thumb.01_master.R", "f_index.01_master.R", "f_middle.01_master.R", "f_ring.01_master.R", "f_pinky.01_master.R",
+    ),
+    "Root": ("root", "root.001", "root.002", "plate-settings"),
+    ("Props", "Weapon"): ("prop.L", "prop.R"),
+}
+forbidden_leak_colls = {"Clothes", "Hair", "Tweaks", "Cage", "Other"}
+coll_checked = 0
+for exp_coll, bnames in expected_control_collections.items():
+    allowed_colls = exp_coll if isinstance(exp_coll, tuple) else (exp_coll,)
+    for bn in bnames:
+        pb = rig.pose.bones.get(bn)
+        if pb is None:
+            continue
+        colls = {c.name for c in pb.bone.collections}
+        assert colls & set(allowed_colls), f"Control bone '{bn}' missing from {allowed_colls} (got {sorted(colls)})"
+        leaked = colls & forbidden_leak_colls
+        assert not leaked, f"Control bone '{bn}' leaked into forbidden collection(s) {sorted(leaked)} (all={sorted(colls)})"
+        coll_checked += 1
+assert coll_checked >= 25, f"Expected >=25 standard control bones verified across collections, got {coll_checked}"
+
+# Verify default collection visibility (main IK/Torso/Fingers/Root/Face/Face (Detail) visible; Clothes/Hair/FK/Other hidden)
+for vis_name in ("Torso (IK)", "Arm.L (IK)", "Arm.R (IK)", "Leg.L (IK)", "Leg.R (IK)", "Fingers", "Root", "Face", "Face (Detail)"):
+    c = rig.data.collections.get(vis_name)
+    if c is not None:
+        assert c.is_visible, f"Default-visible collection '{vis_name}' is unexpectedly hidden!"
+for hid_name in ("Other", "Clothes", "Hair", "Tweaks", "Torso (FK)", "Arm.L (FK)", "Arm.R (FK)", "Leg.L (FK)", "Leg.R (FK)"):
+    c = rig.data.collections.get(hid_name)
+    if c is not None:
+        assert not c.is_visible, f"Default-hidden collection '{hid_name}' is unexpectedly visible!"
 
 for bn in ("thigh_parent.L", "thigh_parent.R"):
     pb = rig.pose.bones.get(bn)

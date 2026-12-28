@@ -458,6 +458,8 @@ def configure_initial_layer_visibility(
         colls["Light Panel"].is_visible = True
     if "Face" in colls:
         colls["Face"].is_visible = True
+    if "Face (Detail)" in colls:
+        colls["Face (Detail)"].is_visible = True
 
 
 def assign_bone_to_collection(
@@ -558,7 +560,6 @@ def assign_standard_bone_collections(
         "upper_arm_tweak.R", "upper_arm_tweak.R.001", "forearm_tweak.R", "forearm_tweak.R.001",
         "hand_tweak.L", "hand_tweak.R",
         "tweak_spine", "tweak_spine.001", "tweak_spine.002", "tweak_spine.003", "tweak_spine.004",
-        "breast.L", "breast.R",
     ):
         bone_to_layer(bname, 18, "Tweaks")
 
@@ -589,7 +590,7 @@ def assign_standard_bone_collections(
             plate_pb.bone.hide_select = True
 
     # Torso
-    for bname in ("head", "neck", "chest", "torso", "hips"):
+    for bname in ("head", "neck", "chest", "torso", "hips", "breast.L", "breast.R"):
         bone_to_layer(bname, 3, "Torso (IK)")
     for bname in ("torso.001", "torso.002"):
         bone_to_layer(bname, 26, "Offsets")
@@ -749,7 +750,7 @@ def assign_standard_bone_collections(
             continue
         if any(k in b_low for k in skip_prefixes) or (include_eyetrack_in_face and "eyetrack" in b_low):
             continue
-        if skip_main_breast_in_physics and b_name in main_breast_controls:
+        if b_name in main_breast_controls or b_name in ("prop.L", "prop.R"):
             continue
         if any(rk in b_low for rk in rigify_keywords) and not (
             b_name.startswith("+") or any(k in b_low for k in hair_keywords + ("skirt", "dress", "cloth", "ribbon", "tail", "amice"))
