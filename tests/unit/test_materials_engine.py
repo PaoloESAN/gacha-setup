@@ -434,3 +434,27 @@ def test_collect_character_materials_reads_blender5_properties_inputs():
     mats = _collect_character_materials([mesh])
     assert body_mat in mats
     assert ol_mat in mats, "Blender 5.x Geometry Nodes outline material must be discovered by _collect_character_materials()"
+
+
+@pytest.mark.unit
+def test_unrigged_lighting_panel_disconnect_contract():
+    """Regression guard: unrigged GI/ZZZ props & monsters must disconnect Lighting Panel & clear unlinked ColorWheel refs."""
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[2]
+    lp_src = (repo / "setup_wizard/character_rig_setup/lighting_panel_setup.py").read_text(encoding="utf-8")
+    op_src = (repo / "setup_wizard/character_rig_setup/character_rigger_operator.py").read_text(encoding="utf-8")
+    misc_src = (repo / "setup_wizard/operators/misc_operations.py").read_text(encoding="utf-8")
+
+    # 1. lighting_panel_setup checks scene membership and clears unlinked ColorWheel/ColorPicker refs
+    assert "def _clear_unlinked_light_panel_refs(" in lp_src
+    assert "def setup_unrigged_zzz_lighting(" in lp_src
+    assert "scene_obj_names" in lp_src
+    assert "to_sock.default_value = (0.0, 0.0, 0.0)" in lp_src
+
+    # 2. character_rigger_operator calls _finalize_unrigged_lighting on all 4 unrigged paths
+    assert op_src.count("self._finalize_unrigged_lighting(") >= 4
+
+    # 3. misc_operations guards ZZZ connect_zzz_lighting_panel with a live-panel check
+    assert "has_live_panel" in misc_src
+    assert "setup_unrigged_zzz_lighting(" in misc_src

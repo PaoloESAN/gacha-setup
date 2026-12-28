@@ -473,3 +473,97 @@ print(f"MMD_AUDIT_PASS meshes={len(meshes)} mats={len(mats)}")
         pass_marker="MMD_AUDIT_PASS",
         label=f"mmd ({char_dir.name})",
     )
+
+
+@pytest.mark.blender_integration
+@pytest.mark.parametrize(
+    "case_id,game_enum,rel_dir",
+    [
+        ("gi_buckler", "GENSHIN_IMPACT", "well-worn-buckler-default"),
+        ("zzz_blastcrawler", "ZENLESS_ZONE_ZERO", "Blastcrawler/Monster_Spider (Blastcrawler)"),
+    ],
+)
+def test_unrigged_models_reopen_without_orphaned_lighting_panel_e2e(
+    repo_root: Path,
+    blender_exe: Path,
+    tmp_path: Path,
+    case_id: str,
+    game_enum: str,
+    rel_dir: str,
+):
+    """Unrigged props/monsters must stay clean after append -> save -> reopen (no orphaned ColorWheels or neon rim)."""
+    asset_dir = repo_root / "chars" / rel_dir
+    if not asset_dir.is_dir():
+        pytest.skip(f"Fixture not found under chars/{rel_dir}")
+
+    result_blend, env = _run_isolated_setup(
+        repo_root=repo_root,
+        blender_exe=blender_exe,
+        tmp_path=tmp_path,
+        game_enum=game_enum,
+        char_dir=asset_dir,
+    )
+    status_path = tmp_path / "status.json"
+    saved_blend = tmp_path / f"{case_id}_reopened.blend"
+
+    inspect_code = f"""
+import json, os, sys
+sys.path.insert(0, {str(repo_root)!r})
+import bpy
+import setup_wizard
+setup_wizard.register()
+from setup_wizard.services.isolation.isolation_service import append_result
+
+result_blend = sys.argv[sys.argv.index("--") + 1]
+status = json.loads(open({str(status_path)!r}, encoding="utf-8").read())
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+append_result(
+    result_blend,
+    manifest_collections=status.get("collections"),
+    manifest_loose_objects=status.get("loose_objects"),
+    game_type=status.get("game_type", ""),
+)
+bpy.ops.wm.save_as_mainfile(filepath={str(saved_blend)!r})
+bpy.ops.wm.open_mainfile(filepath={str(saved_blend)!r})
+
+scene_names = set(bpy.context.scene.objects.keys())
+panel_prefixes = ("colorwheel-", "colorpicker-", "origin-rim", "slider-rim")
+
+# 1. Zero unlinked ColorWheel / ColorPicker / Rim objects left behind
+unlinked_panel_objs = [
+    o.name for o in bpy.data.objects
+    if o.name not in scene_names and o.name.lower().startswith(panel_prefixes)
+]
+assert not unlinked_panel_objs, f"Unlinked panel objects survive reopen: {{unlinked_panel_objs}}"
+
+# 2. Zero Global Material Properties links to ZZZLightPanelAttr or GI panel color sockets
+for ng in bpy.data.node_groups:
+    if "global material properties" not in ng.name.lower():
+        continue
+    # ZZZ Legacy: ZZZLightPanelAttr must have 0 outgoing links
+    for n in ng.nodes:
+        if n.type == "GROUP" and n.node_tree and "zzzlightpanelattr" in n.node_tree.name.lower():
+            out_links = [l for s in n.outputs for l in s.links]
+            assert not out_links, f"ZZZLightPanelAttr still connected in {{ng.name}}: {{out_links}}"
+    # GI: Ambient Colour / Sharp Lit Colour / Sharp Shadow Colour must not be linked to panel
+    out_n = ng.nodes.get("Global Properties") or ng.nodes.get("Group Output")
+    if out_n:
+        for sock_name in ("Ambient Colour", "Ambient Color", "Sharp Lit Colour", "Sharp Shadow Colour"):
+            sock = out_n.inputs.get(sock_name)
+            if sock:
+                assert not sock.links, f"GI {{ng.name}}.{{sock_name}} still linked after reopen"
+
+print("UNRIGGED_REOPEN_AUDIT_PASS case={case_id}")
+"""
+    _run_blend_audit(
+        repo_root=repo_root,
+        blender_exe=blender_exe,
+        tmp_path=tmp_path,
+        env=env,
+        result_blend=result_blend,
+        script_name=f"audit_{case_id}_reopen.py",
+        inspect_code=inspect_code,
+        pass_marker=f"UNRIGGED_REOPEN_AUDIT_PASS case={case_id}",
+        label=f"unrigged reopen ({case_id})",
+    )

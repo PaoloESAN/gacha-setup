@@ -92,6 +92,7 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
         props = getattr(context.scene, "character_rigger_props", None)
         disable_rigging = getattr(props, "disable_rigging", getattr(context.scene, "disable_rigging", False))
         if disable_rigging:
+            self._finalize_unrigged_lighting(context, self.game_type)
             self.report(
                 {'INFO'},
                 'Rigging skipped. Disable Rigging is enabled in Setup Settings.'
@@ -119,6 +120,7 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                 )
 
         if is_equip:
+            self._finalize_unrigged_lighting(context, self.game_type)
             self.report(
                 {'INFO'},
                 'Rigging skipped for weapon / equipment (Equip_ / EquipSkin_ detected).'
@@ -213,27 +215,16 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                         props.disable_rigging = True
                     except Exception:
                         pass
-                if self.game_type == GameType.GENSHIN_IMPACT.name:
-                    try:
-                        from setup_wizard.character_rig_setup.lighting_panel_setup import (
-                            setup_unrigged_genshin_lighting,
-                        )
-                        active_obj = context.view_layer.objects.active
-                        target_obj = (
-                            active_obj
-                            if active_obj and active_obj.type in {'ARMATURE', 'MESH'}
-                            else next(
-                                (o for o in context.scene.objects if o.type == 'MESH'),
-                                None,
-                            )
-                        )
-                        setup_unrigged_genshin_lighting(
-                            context,
-                            only_if_panel_missing=False,
-                            target_object=target_obj,
-                        )
-                    except Exception as light_ex:
-                        print(f"[SETUP WIZARD] Notice disconnecting Lighting Panel on no-bones fallback: {light_ex}")
+                active_obj = context.view_layer.objects.active
+                target_obj = (
+                    active_obj
+                    if active_obj and active_obj.type in {'ARMATURE', 'MESH'}
+                    else next(
+                        (o for o in context.scene.objects if o.type == 'MESH'),
+                        None,
+                    )
+                )
+                self._finalize_unrigged_lighting(context, self.game_type, target_object=target_obj)
                 self.invoke_next_step()
                 super().clear_custom_properties()
                 return {'FINISHED'}
@@ -305,22 +296,11 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                         props.disable_rigging = True
                     except Exception:
                         pass
-                if self.game_type == GameType.GENSHIN_IMPACT.name:
-                    try:
-                        from setup_wizard.character_rig_setup.lighting_panel_setup import (
-                            setup_unrigged_genshin_lighting,
-                        )
-                        target_arm = next(
-                            (a for a in pre_armatures if a and a.name in bpy.data.objects),
-                            context.view_layer.objects.active,
-                        )
-                        setup_unrigged_genshin_lighting(
-                            context,
-                            only_if_panel_missing=False,
-                            target_object=target_arm,
-                        )
-                    except Exception as light_ex:
-                        print(f"[SETUP WIZARD] Notice disconnecting Lighting Panel after failed rig: {light_ex}")
+                target_arm = next(
+                    (a for a in pre_armatures if a and a.name in bpy.data.objects),
+                    context.view_layer.objects.active,
+                )
+                self._finalize_unrigged_lighting(context, self.game_type, target_object=target_arm)
             self.invoke_next_step()
         finally:
             try:
@@ -330,6 +310,37 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                 pass
             super().clear_custom_properties()
         return {'FINISHED'}
+
+    @staticmethod
+    def _finalize_unrigged_lighting(context, game_type, target_object=None):
+        """Disconnect Lighting Panel shader links when rigging is skipped or fails."""
+        try:
+            if game_type in (GameType.GENSHIN_IMPACT.name, GameType.MILASTRA_WONDERLAND.name):
+                from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                    setup_unrigged_genshin_lighting,
+                )
+                setup_unrigged_genshin_lighting(
+                    context,
+                    only_if_panel_missing=False,
+                    target_object=target_object,
+                )
+            elif game_type == GameType.ZENLESS_ZONE_ZERO.name:
+                from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                    setup_unrigged_zzz_lighting,
+                )
+                setup_unrigged_zzz_lighting(context, target_object=target_object)
+            elif game_type == GameType.HONKAI_STAR_RAIL.name:
+                from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                    disconnect_hsr_lighting_panel,
+                )
+                disconnect_hsr_lighting_panel()
+            elif game_type in (GameType.NEVERNESS_TO_EVERNESS.name, GameType.SILVER_PALACE.name):
+                from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                    disconnect_nte_lighting_panel,
+                )
+                disconnect_nte_lighting_panel()
+        except Exception as light_ex:
+            print(f"[SETUP WIZARD] Notice disconnecting Lighting Panel ({game_type}): {light_ex}")
 
     @staticmethod
     def _recover_from_failed_rig(context, pre_objects, pre_collections, pre_armatures, pre_arm_mods):

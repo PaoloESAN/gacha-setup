@@ -847,18 +847,27 @@ class ZZZ_OT_MoveLightingPanelToCharacterCollection(Operator, CustomOperatorProp
         try:
             ctrl_type = getattr(context.scene, "zzz_lighting_control_type", "PANEL")
             from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                armature_has_lighting_panel,
                 connect_zzz_lighting_panel,
                 disconnect_zzz_lighting_panel,
                 set_lighting_panel_visibility,
+                setup_unrigged_zzz_lighting,
             )
-            if ctrl_type == "PANEL":
+            scene_obj_names = set(context.scene.objects.keys())
+            has_live_panel = (
+                bool(main_rig and armature_has_lighting_panel(main_rig))
+                and any(n.lower().startswith("colorwheel-ambient") for n in scene_obj_names)
+            )
+            if ctrl_type == "PANEL" and has_live_panel:
                 connect_zzz_lighting_panel()
                 if main_rig:
                     set_lighting_panel_visibility(main_rig, True)
-            else:
+            elif has_live_panel:
                 disconnect_zzz_lighting_panel()
                 if main_rig:
                     set_lighting_panel_visibility(main_rig, False)
+            else:
+                setup_unrigged_zzz_lighting(context, target_object=main_rig)
         except Exception as e:
             print(f"[ZZZ] Lighting panel connection notice: {e}")
 

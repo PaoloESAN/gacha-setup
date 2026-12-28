@@ -449,7 +449,9 @@ def setup_unrigged_genshin_lighting(context, only_if_panel_missing=False, target
     if only_if_panel_missing:
         # Enabling rigging does not guarantee a panel was installed: rigging
         # can be skipped for missing dependencies, or the panel can be disabled.
-        # Unbound lightPanel attributes evaluate to black in classic EEVEE.
+        # Unbound or unlinked (not in scene) lightPanel objects evaluate to
+        # black or corrupted rainbow values after saving and reopening a .blend.
+        scene_obj_names = set(context.scene.objects.keys())
         for obj in context.scene.objects:
             if obj.type != 'MESH':
                 continue
@@ -459,10 +461,14 @@ def setup_unrigged_genshin_lighting(context, only_if_panel_missing=False, target
             for modifier in obj.modifiers:
                 if modifier.type != 'NODES' or 'Light Vectors' not in modifier.name:
                     continue
-                if all(get_modifier_property(modifier, key) is not None for key in (
-                    LightingPanelNames.GeometryNodeInputs.AMBIENT_COLOR_WHEEL,
-                    LightingPanelNames.GeometryNodeInputs.AMBIENT_COLOR_PICKER,
-                )):
+                vals = [
+                    get_modifier_property(modifier, key)
+                    for key in (
+                        LightingPanelNames.GeometryNodeInputs.AMBIENT_COLOR_WHEEL,
+                        LightingPanelNames.GeometryNodeInputs.AMBIENT_COLOR_PICKER,
+                    )
+                ]
+                if all(v is not None and getattr(v, 'name', '') in scene_obj_names for v in vals):
                     return
     _, materials = get_character_materials(context, arm=target)
     materials = set(materials)
@@ -489,6 +495,50 @@ def setup_unrigged_genshin_lighting(context, only_if_panel_missing=False, target
     from setup_wizard.ui.character_settings_utils import ensure_character_node_trees_isolated
     ensure_character_node_trees_isolated(target, materials)
     disconnect_lighting_panel_nodes_from_global_material_properties(target_materials=materials)
+    _clear_unlinked_light_panel_refs(context, target_object=target)
+
+
+def _clear_unlinked_light_panel_refs(context, target_object=None):
+    """Clear Light Vectors modifier references to panel objects not linked in the scene.
+
+    Objects referenced by a Geometry Nodes modifier but not linked in any scene
+    collection keep cached transforms during the current session, then evaluate
+    to uninitialized/zero transforms after saving and reopening the .blend
+    (causing saturated neon/magenta color-wheel output).
+    """
+    scene = getattr(context, "scene", None)
+    if not scene:
+        return
+    scene_obj_names = set(scene.objects.keys())
+    model_id = target_object.get('_setup_wizard_model_id') if target_object else None
+    panel_prefixes = ('colorwheel-', 'colorpicker-', 'origin-rim', 'slider-rim')
+
+    for obj in scene.objects:
+        if obj.type != 'MESH':
+            continue
+        if target_object is not None and not (
+            obj == target_object
+            or obj.find_armature() == target_object
+            or (model_id and obj.get('_setup_wizard_model_id') == model_id)
+        ):
+            continue
+        for mod in obj.modifiers:
+            if mod.type != 'NODES' or 'light vector' not in mod.name.lower() or not mod.node_group:
+                continue
+            for item in getattr(mod.node_group.interface, 'items_tree', ()):
+                if getattr(item, 'item_type', None) != 'SOCKET' or getattr(item, 'in_out', None) != 'INPUT':
+                    continue
+                if getattr(item, 'socket_type', None) != 'NodeSocketObject':
+                    continue
+                val = get_modifier_property(mod, item.identifier)
+                if val is None:
+                    continue
+                vname = getattr(val, 'name', '')
+                if vname not in scene_obj_names and vname.lower().startswith(panel_prefixes):
+                    try:
+                        set_modifier_property(mod, item.identifier, None)
+                    except Exception:
+                        pass
 
 
 def is_lighting_panel_connected(target_materials=None) -> bool:
@@ -826,15 +876,95 @@ def disconnect_zzz_lighting_panel(target_materials=None):
                         if extra_node:
                             mat.node_tree.nodes.remove(extra_node)
 
-    # 2. Legacy shader node groups
-    for ng in bpy.data.node_groups:
-        ng_low = ng.name.lower()
-        if "global material properties" in ng_low:
-            lp_node = next((n for n in ng.nodes if n.type == 'GROUP' and n.node_tree and "zzzlightpanelattr" in n.node_tree.name.lower()), None)
-            if lp_node:
-                for out_sock in lp_node.outputs:
-                    for l in list(out_sock.links):
-                        ng.links.remove(l)
+    # 2. Legacy shader node groups (scoped to target_materials when supplied)
+    if target_materials:
+        grouped_nodes = {}
+        for mat in mats_set:
+            if not getattr(mat, "use_nodes", False) or not mat.node_tree:
+                continue
+            for node in mat.node_tree.nodes:
+                if node.type == 'GROUP' and node.node_tree and "global material properties" in node.node_tree.name.lower():
+                    grouped_nodes.setdefault(node.node_tree, []).append(node)
+        legacy_groups = []
+        for ng, group_nodes in grouped_nodes.items():
+            if ng.users - int(ng.use_fake_user) > len(group_nodes):
+                ng = ng.copy()
+                for gnode in group_nodes:
+                    gnode.node_tree = ng
+            legacy_groups.append(ng)
+    else:
+        legacy_groups = [
+            ng for ng in bpy.data.node_groups
+            if "global material properties" in ng.name.lower()
+        ]
+
+    for ng in legacy_groups:
+        lp_node = next(
+            (n for n in ng.nodes if n.type == 'GROUP' and n.node_tree and "zzzlightpanelattr" in n.node_tree.name.lower()),
+            None,
+        )
+        if lp_node:
+            for out_sock in lp_node.outputs:
+                for l in list(out_sock.links):
+                    to_sock = l.to_socket
+                    ng.links.remove(l)
+                    # Reset unlinked defaults so disconnected ZZZ materials never
+                    # fall back to the shader template's debug red/cyan rim colors.
+                    try:
+                        if out_sock.name in ("Ambient", "Lit", "Shad", "RimLit", "RimShad") and hasattr(to_sock, "default_value") and len(to_sock.default_value) >= 3:
+                            if len(to_sock.default_value) == 4:
+                                to_sock.default_value = (1.0, 1.0, 1.0, 1.0)
+                            else:
+                                to_sock.default_value = (1.0, 1.0, 1.0)
+                        elif out_sock.name == "RimScale" and hasattr(to_sock, "default_value") and len(to_sock.default_value) == 3:
+                            to_sock.default_value = (0.0, 0.0, 0.0)
+                    except Exception:
+                        pass
+
+
+def setup_unrigged_zzz_lighting(context, target_object=None):
+    """Switch ZZZ materials to static lighting when no 3D Lighting Panel is active."""
+    from setup_wizard.ui.character_settings_utils import (
+        get_character_materials,
+        ensure_character_node_trees_isolated,
+    )
+
+    scene = getattr(context, "scene", None)
+    if not scene:
+        return
+    target = target_object
+    if target is None:
+        active = context.view_layer.objects.active
+        if active and active.type in {'ARMATURE', 'MESH'}:
+            target = active
+        else:
+            target = next((o for o in scene.objects if o.type == 'ARMATURE'), None) or next(
+                (o for o in scene.objects if o.type == 'MESH'), None
+            )
+
+    arm = target if (target and target.type == 'ARMATURE') else (target.find_armature() if target and target.type == 'MESH' else None)
+    _, mats = get_character_materials(context, arm=arm or target)
+    materials = set(mats or [])
+    if not materials:
+        for o in scene.objects:
+            if o.type == 'MESH':
+                materials.update(s.material for s in o.material_slots if s.material)
+
+    if arm and materials:
+        ensure_character_node_trees_isolated(arm, materials)
+    disconnect_zzz_lighting_panel(target_materials=materials or None)
+    _clear_unlinked_light_panel_refs(context, target_object=arm or target)
+
+    if arm:
+        try:
+            arm["zzz_lighting_control_type"] = "THIS_PANEL"
+        except Exception:
+            pass
+    try:
+        if hasattr(scene, "zzz_lighting_control_type"):
+            scene.zzz_lighting_control_type = "THIS_PANEL"
+    except Exception:
+        pass
 
 
 def is_zzz_lighting_panel_connected(target_materials=None) -> bool:
