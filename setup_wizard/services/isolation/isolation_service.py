@@ -909,9 +909,15 @@ def sync_scene_environment(target_scene=None, game_type=""):
             scene.render.fps = 60
         if gt in ("GENSHIN_IMPACT", "NEVERNESS_TO_EVERNESS"):
             scene.render.film_transparent = False
-        if gt == "SILVER_PALACE" and any(o.get("_sp_control") for o in scene.objects if o.type == "ARMATURE"):
-            from ...sp_shader.shadows import configure_preview
-            configure_preview(scene, bpy.context.screen)
+        if gt == "SILVER_PALACE":
+            from ...sp_shader import rescue
+            rescue.restore_all()
+            for o in scene.objects:
+                if o.type == "ARMATURE" and o.get("_sp_control"):
+                    rescue.protect(o["_sp_control"])
+            if any(o.get("_sp_control") for o in scene.objects if o.type == "ARMATURE"):
+                from ...sp_shader.shadows import configure_preview
+                configure_preview(scene, bpy.context.screen)
     except Exception as ex:
         print(f"[GACHA SETUP] Render settings notice: {ex}")
 

@@ -548,6 +548,11 @@ else:
             pass
         addon_icon_manager.register_icons()
         addon_updater_ops.register(bl_info)
+        try:
+            from setup_wizard.sp_shader import rescue as _sp_rescue
+            _sp_rescue.register()
+        except Exception as e:
+            print(f"[GACHA SETUP] SP rescue register notice: {e}")
 
 
     def unregister():
@@ -578,6 +583,11 @@ else:
         unregister_nte_properties()
         unregister_hna_properties()
         unregister_sp_properties()
+        try:
+            from setup_wizard.sp_shader import rescue as _sp_rescue
+            _sp_rescue.unregister()
+        except Exception:
+            pass
         unregister_hi3_properties()
         addon_icon_manager.unregister_icons()
         if gacha_rig_ui_load_post_handler in bpy.app.handlers.load_post:

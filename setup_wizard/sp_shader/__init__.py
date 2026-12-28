@@ -70,3 +70,8 @@ def build_groups():
     for name, builder in builders():
         if name not in groups:
             builder()
+
+
+# The add-on imports this package when it starts: the control object is then checked at each save and load.
+from . import rescue
+rescue.register()

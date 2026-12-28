@@ -88,8 +88,11 @@ def bind(context, arm, meshes, json_index, tex_index, legacy):
     ctrl = controller(materials)
     if not ctrl:
         ctrl = bpy.data.objects.new("SP_Control", None)
+        ctrl.use_fake_user = True
         collection = arm.users_collection[0] if arm and arm.users_collection else context.scene.collection
         collection.objects.link(ctrl)
+    else:
+        ctrl.use_fake_user = True
     character = _character([name for _, name, _, _ in jobs])
     control.initialize(ctrl, character)
     ctrl["_sp_parts"] = ",".join(special_parts.parts(character, [name for _, name, _, _ in jobs]))
@@ -121,6 +124,7 @@ def bind(context, arm, meshes, json_index, tex_index, legacy):
         layers.tidy_tights(meshes, {mat for mat, _, data, _ in jobs if "Silk Strength 1" in data["scalars"]})
         doubles.hide_backs(meshes, {mat for mat, _, _, kind in jobs
                                     if kind not in ("hair", "face") and kind not in matbuild.EYE_MODE})
+        doubles.separate_linings(meshes, {mat for mat, _, _, kind in jobs if kind == "body"})
         fur.shells(meshes)
         glow.install_clock(ctrl, meshes)
         glow.flames(ctrl, empty, jobs, meshes)
@@ -169,11 +173,28 @@ def set_outline(mat, source):
         layout.arrange(tree)
 
 
+def _control_collection(context, arm):
+    """Prefer the character's WGTS_* subcollection so SP_Control stays tucked away."""
+    char_coll = arm.users_collection[0] if (arm and arm.users_collection) else context.scene.collection
+    for child in getattr(char_coll, "children", ()):
+        if child.name.upper().startswith("WGTS"):
+            return child
+    return char_coll
+
+
 def setup_light(context, arm, meshes, empty, ctrl):
     """Light only this character, leaving the user's existing scene lights intact."""
     arm["_sp_control"] = ctrl
-    if not any(o == ctrl for o in context.scene.objects):
-        arm.users_collection[0].objects.link(ctrl)
+    ctrl.use_fake_user = True
+    target_coll = _control_collection(context, arm)
+    if ctrl.name not in target_coll.objects:
+        target_coll.objects.link(ctrl)
+    for coll in list(ctrl.users_collection):
+        if coll != target_coll:
+            try:
+                coll.objects.unlink(ctrl)
+            except Exception:
+                pass
     if ctrl.get("_sp_sun"):
         return
     pose = arm.pose.bones.get("Light Direction")

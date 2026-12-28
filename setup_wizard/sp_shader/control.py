@@ -41,7 +41,9 @@ def initialize(ob, character, reset=False):
             limits = dict(min=-5.0 if k == "SP_Exposure" else 0.0, max=maximum)
         ob.id_properties_ui(k).update(description=doc, default=v, **limits)
     ob["_sp_character"] = character
+    ob.hide_viewport = True
     ob.hide_render = True
+    ob.use_fake_user = True      # losing this object turns the character dark purple
     ob.empty_display_size = 0.05
 
 def drive(nt, node, input_name, prop, scale=1.0, offset=0.0, expr=None):

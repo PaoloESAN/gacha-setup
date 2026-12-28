@@ -258,6 +258,14 @@ def build_hair(mat, mi_name, mi):
     for sock, (nm, fn) in P.items():
         v = c.color(nm)
         if v: I[sock].default_value = v
+    # A narrow base band in a bright color burns into white patches (Feys, Ashley's assistant outfit).
+    # Wide bands are left alone: they carry the overall tone of pale hair (Ashley, Munin, Hugin).
+    if S("BaseKajiya_Width", 0.2056) <= 0.3:
+        r, g, b, a = I["Base Color K"].default_value
+        lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        if lum > 0.17:
+            k = 0.17 / lum
+            I["Base Color K"].default_value = (r * k, g * k, b * k, a)
     _second_hair_color(c, I, {sock: nm for sock, (nm, _) in P.items()})
     SC = {"Base Width": "BaseKajiya_Width", "Base Smooth": "BaseKajiya_Smooth", "Base Shift": "BaseKajiya_SpecularShift",
           "K1 On": "Kajiya1 ON-OFF", "K1 Width": "Kajiya1_Total Width", "K1 Smooth": "Kajiya1_Total_Smooth", "K1 Shift": "Kajiya1_Specular Shift",
