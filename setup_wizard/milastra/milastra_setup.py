@@ -821,7 +821,8 @@ def _fix_milastra_alpha_cutout_materials(extract_dir: str = ""):
 
 def _add_weighted_shapekey(obj, name: str, terms, side_filter=None, filter_verts=None):
     """Create a shapekey on obj as Basis + sum(weight * (key[i] - Basis[i])), with value=0.0.
-    If filter_verts is provided, side_filter is only applied to vertices in filter_verts (e.g. outer skin, never teeth/tongue).
+    If filter_verts is provided, ONLY vertices in filter_verts are displaced (non-member
+    vertices such as teeth/tongue stay cleanly at Basis).
     """
     sk = obj.data.shape_keys
     kbs = sk.key_blocks
@@ -834,15 +835,15 @@ def _add_weighted_shapekey(obj, name: str, terms, side_filter=None, filter_verts
     resolved = [(kbs[k], float(w)) for k, w in terms if k in kbs]
     for i in range(n_verts):
         b_co = basis.data[i].co
+        if filter_verts is not None and i not in filter_verts:
+            new_kb.data[i].co = b_co
+            continue
         co = b_co.copy()
-        for src_kb, w in resolved:
-            delta = src_kb.data[i].co - b_co
-            if side_filter is not None and (filter_verts is None or i in filter_verts):
-                mult = side_filter(b_co)
-                if mult == 0.0:
-                    continue
-                delta = delta * mult
-            co += delta * w
+        mult = side_filter(b_co) if side_filter is not None else 1.0
+        if mult != 0.0:
+            for src_kb, w in resolved:
+                delta = src_kb.data[i].co - b_co
+                co += delta * (w * mult)
         new_kb.data[i].co = co
     return new_kb
 
@@ -1010,7 +1011,7 @@ def _standardize_milastra_face_shapekeys():
         "Eye_Sad": "Eye_Wail",
         "Eye_Angry": "Eye_Hostility",
         "Mouth_A": "Mouth_A01",
-        "Mouth_Small": "Mouth_Open01",
+        "Mouth_Small": "Mouth_Line02",
         "Mouth_Smile": "Mouth_Smile01",
         "Mouth_Angry": "Mouth_Angry01",
         "Mouth_Fury": "Mouth_Fury01",
@@ -1080,90 +1081,106 @@ def _standardize_milastra_face_shapekeys():
             mouth_mid_up = 0.0
             mouth_half_w = 0.02
 
-        # --- FULL GENSHIN MOUTH SHAPEKEYS (matched to Amber reference) ---
+        # --- FULL GENSHIN MOUTH SHAPEKEYS (matched to Jean reference) ---
         _add_weighted_shapekey(obj, "Mouth_Default", [])
-        # Mouth_Smile02: Big happy open laugh (D-shape)
-        _add_weighted_shapekey(obj, "Mouth_Smile02", [("Mouth_Smile01", 0.95), ("Mouth_A01", 0.80)])
-        # Mouth_Angry02: Grit teeth (lips open on skin_verts ONLY; teeth clenched, tongue dropped back & down like Amber!)
+        # Mouth_Open01 (Mouth-Control +Y): parted lips showing clenched teeth (skin_verts ONLY; teeth stay at Basis!)
+        kb_open1 = _add_weighted_shapekey(
+            obj,
+            "Mouth_Open01",
+            [("Mouth_A01", 0.30)],
+            filter_verts=skin_verts,
+        )
+        if tongue_verts:
+            for vi in tongue_verts:
+                kb_open1.data[vi].co += local_fwd * (-0.0012) + local_up * (-0.0018)
+
+        # Mouth_Smile02: Big happy open laugh (D-shape; full mesh so teeth & tongue open naturally like Jean)
+        _add_weighted_shapekey(obj, "Mouth_Smile02", [("Mouth_Smile01", 0.95), ("Mouth_A01", 0.85)])
+
+        # Mouth_Angry02: Grit teeth (Jean: lip_up=+5.6mm, lip_dn=-5.0mm, teeth clenched at Basis, tongue tucked)
         kb_ang2 = _add_weighted_shapekey(
             obj,
             "Mouth_Angry02",
-            [("Mouth_Angry01", 0.50), ("Mouth_A01", 0.48)],
-            side_filter=lambda co: 1.0,
+            [("Mouth_Angry01", 0.55), ("Mouth_A01", 0.46)],
             filter_verts=skin_verts,
         )
-        # Mouth_Angry03: Wider snarling grit teeth
+        # Mouth_Angry03: Wider snarling grit teeth (Jean: clenched teeth framed tightly, zero bottom gap)
         kb_ang3 = _add_weighted_shapekey(
             obj,
             "Mouth_Angry03",
-            [("Mouth_Angry01", 0.85), ("Mouth_A01", 0.62)],
-            side_filter=lambda co: 1.0,
+            [("Mouth_Angry01", 0.90), ("Mouth_A01", 0.52)],
             filter_verts=skin_verts,
         )
-        # Drop & pull tongue back on grit-teeth keys, and bring clenched teeth slightly forward so white teeth show like Jean!
+        # Tuck tongue slightly back & down on grit-teeth keys so clenched white teeth show cleanly like Jean
         if tongue_verts:
-            for kb in (kb_ang2, kb_ang3):
+            for kb, fwd_d, up_d in ((kb_ang2, -0.0015, -0.0022), (kb_ang3, -0.0020, -0.0022)):
                 for vi in tongue_verts:
-                    kb.data[vi].co += local_fwd * (-0.0045) + local_up * (-0.0065)
-        if teeth_verts:
-            for kb in (kb_ang2, kb_ang3):
-                for vi in teeth_verts:
-                    kb.data[vi].co += local_fwd * 0.0028 + local_up * (-0.0012)
-        # Dip center upper lip slightly on Mouth_Angry03 for classic snarl curve
+                    kb.data[vi].co += local_fwd * fwd_d + local_up * up_d
+        # Widen corners slightly & dip center upper lip on Mouth_Angry03 for Jean's classic snarl curve
         for vi in mouth_skin_verts:
             b_co = basis.data[vi].co
-            if b_co.dot(local_up) >= mouth_mid_up - 0.001 and abs(b_co.x) < mouth_half_w * 0.45:
-                w = 1.0 - abs(b_co.x) / (mouth_half_w * 0.45)
-                kb_ang3.data[vi].co += local_up * (-0.0022 * w)
+            ax = abs(b_co.x)
+            if ax < mouth_half_w:
+                kb_ang3.data[vi].co += local_right * (b_co.x * 0.14)
+            if b_co.dot(local_up) >= mouth_mid_up - 0.001 and ax < mouth_half_w * 0.45:
+                w = 1.0 - ax / (mouth_half_w * 0.45)
+                kb_ang3.data[vi].co += local_up * (-0.0020 * w)
 
         # Mouth_Doya01: Closed smug asymmetric smirk (smooth left-to-right ramp on skin_verts ONLY)
         _add_weighted_shapekey(
             obj,
             "Mouth_Doya01",
-            [("Mouth_Smile01", 1.0)],
-            side_filter=lambda co: 0.15 + 0.85 * max(0.0, min(1.0, (co.x / mouth_half_w + 1.0) * 0.5)),
+            [("Mouth_Smile01", 1.05)],
+            side_filter=lambda co: 0.05 + 0.95 * max(0.0, min(1.0, (co.x / mouth_half_w + 1.0) * 0.5)),
             filter_verts=skin_verts,
         )
-        # Mouth_Doya02: Open smug teeth-grin (smooth asymmetric ramp, teeth clenched, tongue tucked!)
+        # Mouth_Doya02: Open smug asymmetric teeth-grin (Jean: lifted right corner, clenched teeth at Basis!)
         kb_doya2 = _add_weighted_shapekey(
             obj,
             "Mouth_Doya02",
             [("Mouth_Doya01", 1.0), ("Mouth_A01", 0.36)],
-            side_filter=lambda co: 0.30 + 0.70 * max(0.0, min(1.0, (co.x / mouth_half_w + 1.0) * 0.5)),
+            side_filter=lambda co: 0.12 + 0.88 * max(0.0, min(1.0, (co.x / mouth_half_w + 1.0) * 0.5)),
             filter_verts=skin_verts,
         )
         if tongue_verts:
             for vi in tongue_verts:
-                kb_doya2.data[vi].co += local_fwd * (-0.0035) + local_up * (-0.0055)
-        if teeth_verts:
-            for vi in teeth_verts:
-                kb_doya2.data[vi].co += local_fwd * 0.0024 + local_up * (-0.0008)
+                kb_doya2.data[vi].co += local_fwd * (-0.0012) + local_up * (-0.0018)
 
-        # Mouth_Neko01: True cat mouth ':3' (center dips down, mid-lips arch up cleanly, corners lifted)
-        kb_neko = _add_weighted_shapekey(obj, "Mouth_Neko01", [("Mouth_Smile01", 0.75)], filter_verts=skin_verts)
+        # Mouth_Neko01: True cat mouth ':3' (strong center dip, rounded twin arches like Jean)
+        kb_neko = _add_weighted_shapekey(obj, "Mouth_Neko01", [("Mouth_Smile01", 0.70)], filter_verts=skin_verts)
         for vi in mouth_skin_verts:
             b_co = basis.data[vi].co
             ax = abs(b_co.x)
             if ax < mouth_half_w * 0.95:
                 nx = ax / mouth_half_w
-                wave = (-0.0022 * max(0.0, 1.0 - nx / 0.28)) + (0.0026 * max(0.0, 1.0 - abs(nx - 0.48) / 0.30))
+                wave = (-0.0032 * max(0.0, 1.0 - nx / 0.30)) + (0.0032 * max(0.0, 1.0 - abs(nx - 0.50) / 0.32))
                 kb_neko.data[vi].co += local_up * wave
 
-        # Mouth_Pero01: Cute side tongue lick (Amber: closed smile + tongue tip out right corner +15.8mm fwd, +14mm right!)
-        kb_pero1 = _add_weighted_shapekey(obj, "Mouth_Pero01", [("Mouth_Smile01", 0.95), ("Mouth_Open01", 0.35)])
-        # Mouth_Pero02: Cute center tongue blep (Amber: closed smile + tongue tip out center +14.5mm fwd, -2mm down!)
-        kb_pero2 = _add_weighted_shapekey(obj, "Mouth_Pero02", [("Mouth_Smile01", 0.90), ("Mouth_Open01", 0.40)])
+        # Mouth_Pero01: Cute side tongue lick (parted smile + tongue tip out right corner like Jean)
+        kb_pero1 = _add_weighted_shapekey(
+            obj,
+            "Mouth_Pero01",
+            [("Mouth_Smile01", 0.90), ("Mouth_Open01", 0.55)],
+            filter_verts=skin_verts,
+        )
+        # Mouth_Pero02: Cute center tongue blep (parted smile + tongue tip out center like Jean)
+        kb_pero2 = _add_weighted_shapekey(
+            obj,
+            "Mouth_Pero02",
+            [("Mouth_Smile01", 0.85), ("Mouth_Open01", 0.65)],
+            filter_verts=skin_verts,
+        )
         # Mouth_BigTongue01: Wide open mouth with big tongue out
         kb_bigt = _add_weighted_shapekey(obj, "Mouth_BigTongue01", [("Mouth_A01", 1.0), ("Mouth_Fury01", 0.15)])
 
         if tongue_verts:
-            # Weight displacement from tongue root (t=0.2) to tongue tip (t=1.0) along local_fwd, matching Amber's real tongue stretch!
+            # Weight displacement from tongue root (t=0.2) to tongue tip (t=1.0) along local_fwd, matching Jean's tongue stretch
             t_fwds = [basis.data[vi].co.dot(local_fwd) for vi in tongue_verts]
             t_min_f, t_max_f = min(t_fwds), max(t_fwds)
             t_span_f = max(t_max_f - t_min_f, 1e-4)
             for kb, fwd_d, up_d, right_d, tip_narrow in (
-                (kb_pero1, 0.0155, 0.0018, 0.0145, 0.35),
-                (kb_pero2, 0.0145, -0.0022, 0.0, 0.25),
+                (kb_pero1, 0.0155, 0.0020, 0.0135, 0.35),
+                (kb_pero2, 0.0145, -0.0020, 0.0, 0.25),
                 (kb_bigt, 0.0110, -0.0035, 0.0, -0.15),
             ):
                 for vi in tongue_verts:
@@ -1178,7 +1195,7 @@ def _standardize_milastra_face_shapekeys():
                         + local_right * (right_d * w_t + x_taper)
                     )
 
-        # Mouth_Line01: Wide flat straight mouth (smooth falloff inside lip region only — zero cheek pinch!)
+        # Mouth_Line01 (Mouth-Control +X): Wide flat straight mouth (smooth falloff inside lip region only)
         kb_line1 = _add_weighted_shapekey(obj, "Mouth_Line01", [])
         lip_limit = min(mouth_half_w, 0.026)
         for vi in mouth_skin_verts:
@@ -1186,19 +1203,20 @@ def _standardize_milastra_face_shapekeys():
             ax = abs(b_co.x)
             if ax < lip_limit:
                 falloff = 1.0 - (ax / lip_limit) ** 2
-                dx = b_co.x * 0.22 * falloff
+                dx = b_co.x * 0.24 * falloff
                 kb_line1.data[vi].co = b_co + local_right * dx
 
-        # Mouth_Line02: Small puckered/pursed mouth (smooth falloff inside lip region only)
-        kb_line2 = _add_weighted_shapekey(obj, "Mouth_Line02", [("Mouth_Open01", 0.25)], filter_verts=skin_verts)
-        for vi in mouth_skin_verts:
-            b_co = basis.data[vi].co
-            ax = abs(b_co.x)
-            if ax < lip_limit:
-                falloff = 1.0 - (ax / lip_limit) ** 2
-                dx = -b_co.x * 0.36 * falloff
-                purse = 0.0018 * falloff
-                kb_line2.data[vi].co += local_right * dx + local_fwd * purse
+        # Mouth_Line02 (Mouth-Control -X): Renamed directly from native Mouth_Small; fallback if absent
+        if "Mouth_Line02" not in kbs:
+            kb_line2 = _add_weighted_shapekey(obj, "Mouth_Line02", [], filter_verts=skin_verts)
+            for vi in mouth_skin_verts:
+                b_co = basis.data[vi].co
+                ax = abs(b_co.x)
+                if ax < lip_limit:
+                    falloff = 1.0 - (ax / lip_limit) ** 2
+                    dx = -b_co.x * 0.36 * falloff
+                    purse = 0.0018 * falloff
+                    kb_line2.data[vi].co += local_right * dx + local_fwd * purse
 
         # --- FULL GENSHIN EYE SHAPEKEYS (matched to Amber reference) ---
         _add_weighted_shapekey(obj, "Eye_Default", [])
