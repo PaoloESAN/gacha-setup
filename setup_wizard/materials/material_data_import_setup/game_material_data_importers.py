@@ -26,7 +26,7 @@ from setup_wizard.exceptions import UnsupportedMaterialDataJsonFormatException, 
 from setup_wizard.import_order import CHARACTER_MODEL_FOLDER_FILE_PATH, get_cache, get_active_character_directory
 from setup_wizard.materials.material_data_import_setup.material_data_applier import MaterialDataApplier, MaterialDataAppliersFactory
 from setup_wizard.materials.scope import iter_scoped_materials
-from setup_wizard.importing.parsers.material_data_json_parsers import MaterialDataJsonParser, HoyoStudioMaterialDataJsonParser, \
+from setup_wizard.importing.parsers.material_data_json_parsers import MaterialDataJsonParser, FlatMaterialDataJsonParser, HoyoStudioMaterialDataJsonParser, \
     UABEMaterialDataJsonParser, UnknownHoyoStudioMaterialDataJsonParser
 from setup_wizard.utils.genshin_body_part_deducer import get_monster_body_part_name, get_npc_mesh_body_part_name, \
     get_body_part
@@ -270,6 +270,7 @@ class GenshinImpactMaterialDataImporter(GameMaterialDataImporter):
             HoyoStudioMaterialDataJsonParser,
             UnknownHoyoStudioMaterialDataJsonParser,
             UABEMaterialDataJsonParser,
+            FlatMaterialDataJsonParser,
         ]
         self.material = outline_material_group.material
         self.outlines_material = outline_material_group.outlines_material
@@ -666,6 +667,7 @@ class HonkaiStarRailMaterialDataImporter(GameMaterialDataImporter):
             HoyoStudioMaterialDataJsonParser,
             UnknownHoyoStudioMaterialDataJsonParser,
             UABEMaterialDataJsonParser,
+            FlatMaterialDataJsonParser,
         ]
         self.material = outline_material_group.material
         self.outlines_material = outline_material_group.outlines_material
@@ -1013,6 +1015,7 @@ class PunishingGrayRavenMaterialDataImporter(GameMaterialDataImporter):
             HoyoStudioMaterialDataJsonParser,
             UnknownHoyoStudioMaterialDataJsonParser,
             UABEMaterialDataJsonParser,
+            FlatMaterialDataJsonParser,
         ]
         self.material = outline_material_group.material
         self.outlines_material = outline_material_group.outlines_material
@@ -1031,6 +1034,7 @@ class ZenlessZoneZeroMaterialDataImporter(GameMaterialDataImporter):
             HoyoStudioMaterialDataJsonParser,
             UnknownHoyoStudioMaterialDataJsonParser,
             UABEMaterialDataJsonParser,
+            FlatMaterialDataJsonParser,
         ]
         self.material = outline_material_group.material
         self.outlines_material = outline_material_group.outlines_material

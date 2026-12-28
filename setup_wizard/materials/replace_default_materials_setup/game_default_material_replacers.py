@@ -952,19 +952,34 @@ class GenshinImpactDefaultMaterialReplacer(GameDefaultMaterialReplacer):
 
                 is_pupil_part = ('pupil' in material_name.lower() or 'pupila' in material_name.lower()) or (mesh_body_part_name and ('pupil' in mesh_body_part_name.lower() or 'pupila' in mesh_body_part_name.lower()))
 
+                has_numbered_pupil_textures = None
                 if not is_numbered_pupil and is_pupil_part:
                     char_dir = get_active_character_directory() or bpy.context.scene.get("setup_wizard_imported_fbx_path", "")
                     if char_dir:
                         folder = char_dir if os.path.isdir(char_dir) else os.path.dirname(char_dir)
                         if os.path.isdir(folder):
                             try:
-                                files_in_dir = [f for f in os.listdir(folder) if not f.startswith("._") and not f.startswith(".")]
-                                if any(('pupil01' in f.lower() or 'pupil_01' in f.lower() or 'pupil 01' in f.lower() or 'pupil02' in f.lower()) for f in files_in_dir):
+                                found_num_pup = False
+                                for _, _, fnames in os.walk(folder):
+                                    for f in fnames:
+                                        if f.startswith(".") or f.startswith("._"):
+                                            continue
+                                        f_low = f.lower()
+                                        if any(tok in f_low for tok in ('pupil01', 'pupil_01', 'pupil 01', 'pupil02', 'pupil_02', 'pupil03', 'pupil04')):
+                                            found_num_pup = True
+                                            break
+                                    if found_num_pup:
+                                        break
+                                has_numbered_pupil_textures = found_num_pup
+                                if found_num_pup:
                                     is_numbered_pupil = True
                             except Exception:
                                 pass
 
-                if not is_numbered_pupil and is_pupil_part and mesh and mesh.type == 'MESH':
+                # Only fall back to the face-count heuristic when no character folder was inspected
+                # (never force New Pupil / PupilaTodo when the folder has zero Pupil01..04 textures,
+                # as PupilaTodo renders pitch-black without numbered pupil textures, e.g. Alice/Columbina).
+                if not is_numbered_pupil and is_pupil_part and has_numbered_pupil_textures is not False and mesh and mesh.type == 'MESH':
                     try:
                         o_faces, _ = classify_pupil_faces(mesh)
                         if len(o_faces) >= 100:
