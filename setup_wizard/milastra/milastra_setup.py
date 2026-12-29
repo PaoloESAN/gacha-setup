@@ -513,6 +513,7 @@ def _fix_milastra_missing_mat_json_defaults():
         if "outlines" in m_low and pt:
             diff_node = nt.nodes.get("Main_Diffuse")
             is_face_outline = "face" in m_low
+            is_hair_outline = "hair" in m_low
             is_basebody_outline = "basebody body" in m_low
             is_basebody_mask = (
                 is_basebody_outline
@@ -527,8 +528,33 @@ def _fix_milastra_missing_mat_json_defaults():
             )
             darken_node = nt.nodes.get("Milastra_Outline_Darken")
 
+            # Milastra hair is customizable/dyable: base Hair Mat.json often keeps a placeholder
+            # warm brown _OutlineColor (e.g. 0.55, 0.39, 0.25) that renders bright orange on dark/dyed hair.
+            # Derive Hair Outlines directly from darkened Main_Diffuse.Color so outlines match any hair dye.
+            hair_dark_out_sock = None
+            if is_hair_outline and has_diffuse_color:
+                hair_mult = nt.nodes.get("Milastra_Hair_Outline_Mult")
+                if hair_mult is None:
+                    hair_mult = nt.nodes.new("ShaderNodeMix")
+                    hair_mult.name = "Milastra_Hair_Outline_Mult"
+                    hair_mult.data_type = "RGBA"
+                    hair_mult.blend_type = "MULTIPLY"
+                    hair_mult.inputs[0].default_value = 1.0
+                    hair_mult.inputs[7].default_value = (0.35, 0.35, 0.35, 1.0)
+                    hair_mult.location = (diff_node.location.x + 220, diff_node.location.y - 180)
+                    nt.links.new(diff_node.outputs["Color"], hair_mult.inputs[6])
+                hair_dark_out_sock = hair_mult.outputs[2]
+
             for inp in pt.inputs:
                 if not inp.name.startswith("Outline Color"):
+                    continue
+                if hair_dark_out_sock is not None:
+                    try:
+                        for l in list(inp.links):
+                            nt.links.remove(l)
+                        nt.links.new(hair_dark_out_sock, inp)
+                    except Exception:
+                        pass
                     continue
                 # Case A: Already linked — bypass legacy Milastra_Outline_Darken back to raw Main_Diffuse.Color
                 if inp.links:
@@ -1823,6 +1849,156 @@ def _fix_milastra_outfit_bottom_texture(extract_dir):
             ln.image = new_lm
 
 
+def _apply_milastra_body_sock_overlays(extract_dir: str):
+    """Composite Milastra BaseBody UV overlays (stockings & skin-tight gloves: *SockDiffuse*.png)
+    onto HoYoverse - BaseBody Body so LegAcc/ArmAcc overlays render over the skin."""
+    if not extract_dir or not os.path.isdir(extract_dir):
+        return
+
+    overlay_paths = []
+    seen = set()
+
+    # 1. Read explicit _ClothDiffuseTex* layer entries from custom outfit JSONs (e.g.
+    #    "Feathers of Justice Stockings.json", "Whimsical Spectacle Gloves.json").
+    tex_index = {}
+    for root, _, files in os.walk(extract_dir):
+        for fn in files:
+            if fn.lower().endswith((".png", ".tga", ".dds", ".webp")):
+                stem = os.path.splitext(fn)[0].lower()
+                tex_index.setdefault(stem, os.path.join(root, fn))
+
+    mat_dir = os.path.join(extract_dir, "Materials")
+    if os.path.isdir(mat_dir):
+        for jf in sorted(os.listdir(mat_dir)):
+            if not jf.lower().endswith(".json") or jf.startswith("._"):
+                continue
+            try:
+                with open(os.path.join(mat_dir, jf), "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except Exception:
+                continue
+            if not isinstance(data, dict) or not isinstance(data.get("layers"), list):
+                continue
+            for layer in data["layers"]:
+                if not isinstance(layer, dict):
+                    continue
+                tex_map = layer.get("textures") or {}
+                for slot_key in sorted(tex_map.keys()):
+                    if "diffuse" not in slot_key.lower():
+                        continue
+                    tex_name = str(tex_map[slot_key] or "").strip()
+                    if not tex_name:
+                        continue
+                    stem = os.path.splitext(os.path.basename(tex_name))[0].lower()
+                    fpath = tex_index.get(stem)
+                    if fpath and fpath not in seen:
+                        seen.add(fpath)
+                        overlay_paths.append(fpath)
+
+    # 2. Fallback scan for any *SockDiffuse*.png not listed in a custom JSON.
+    for fpath in sorted(glob.glob(os.path.join(extract_dir, "**", "*SockDiffuse*.png"), recursive=True)):
+        if fpath not in seen:
+            seen.add(fpath)
+            overlay_paths.append(fpath)
+
+    if not overlay_paths:
+        return
+
+    for mat in bpy.data.materials:
+        if not getattr(mat, "use_nodes", False) or not mat.node_tree:
+            continue
+        m_low = mat.name.lower()
+        if "basebody body" not in m_low or "outlines" in m_low:
+            continue
+        nt = mat.node_tree
+        primotoon = nt.nodes.get("PrimoToon")
+        if not primotoon:
+            continue
+        diff_in = primotoon.inputs.get("Diffuse Color")
+        if not diff_in or not diff_in.links:
+            continue
+
+        current_color_sock = diff_in.links[0].from_socket
+        base_x = getattr(current_color_sock.node, "location", (0, 0))[0]
+        base_y = getattr(current_color_sock.node, "location", (0, 0))[1]
+
+        # Milastra SockDiffuse (stockings & skin-tight gloves) are authored in UV1 space
+        # (arms/hands in corners, legs in center, torso/chest collapsed to transparent (0, 0)).
+        uv1_node = nt.nodes.get("Milastra_Body_SockUV1")
+        if uv1_node is None:
+            uv1_node = nt.nodes.new("ShaderNodeUVMap")
+            uv1_node.name = "Milastra_Body_SockUV1"
+            uv1_node.uv_map = "UV1"
+            uv1_node.location = (base_x - 240, base_y - 300)
+
+        for idx, fpath in enumerate(overlay_paths):
+            node_name = f"Milastra_Body_SockOverlay_{idx}"
+            if nt.nodes.get(node_name):
+                continue
+            try:
+                img = bpy.data.images.load(fpath, check_existing=True)
+            except Exception:
+                continue
+            if not img:
+                continue
+            try:
+                img.pack()
+            except Exception:
+                pass
+            try:
+                img.colorspace_settings.name = "sRGB"
+                img.alpha_mode = "CHANNEL_PACKED"
+            except Exception:
+                pass
+
+            tex_node = nt.nodes.new("ShaderNodeTexImage")
+            tex_node.name = node_name
+            tex_node.label = f"Body Overlay ({os.path.basename(fpath)})"
+            tex_node.image = img
+            tex_node.extension = "CLIP"
+            tex_node.location = (base_x, base_y - 300 * (idx + 1))
+            nt.links.new(uv1_node.outputs["UV"], tex_node.inputs["Vector"])
+
+            mix_node = nt.nodes.new("ShaderNodeMix")
+            mix_node.name = f"Milastra_Body_SockMix_{idx}"
+            mix_node.data_type = "RGBA"
+            mix_node.blend_type = "MIX"
+            mix_node.clamp_factor = True
+            mix_node.location = (base_x + 280 * (idx + 1), base_y - 80 * idx)
+
+            nt.links.new(tex_node.outputs["Alpha"], mix_node.inputs[0])
+            nt.links.new(current_color_sock, mix_node.inputs[6])
+            nt.links.new(tex_node.outputs["Color"], mix_node.inputs[7])
+            current_color_sock = mix_node.outputs[2]
+
+        for link in list(diff_in.links):
+            nt.links.remove(link)
+        nt.links.new(current_color_sock, diff_in)
+        print(f"[MILASTRA] Composited {len(overlay_paths)} BaseBody overlay(s) onto '{mat.name}'")
+
+
+def _hide_milastra_particle_vfx_meshes():
+    """Hide Beyd_Eff_* / BdOnly particle-card meshes (miHoYo/Particles shaders) that render as opaque black quads."""
+    for obj in bpy.data.objects:
+        if obj.type != "MESH" or not obj.data or not obj.data.materials:
+            continue
+        mats = [m for m in obj.data.materials if m is not None]
+        if not mats:
+            continue
+        is_all_particle_vfx = all(
+            "bdonly" in m.name.lower()
+            or "beyd_eff_" in str(m.get("_original_material_name", "")).lower()
+            for m in mats
+        )
+        if is_all_particle_vfx:
+            try:
+                obj.hide_set(True)
+            except Exception:
+                pass
+            obj.hide_viewport = True
+            obj.hide_render = True
+
+
 def apply_milastra_face_skin_tint():
     """Apply Milastra post-setup material fixes (SubXX split, BaseBody skin, Face tint, Outlines)."""
     if not _is_milastra_scene():
@@ -1836,6 +2012,8 @@ def apply_milastra_face_skin_tint():
     applied_override_skin = _apply_milastra_override_jsons(extract_dir)
     if not applied_override_skin:
         _fix_milastra_basebody_real_skin_diffuse(extract_dir)
+    _apply_milastra_body_sock_overlays(extract_dir)
+    _hide_milastra_particle_vfx_meshes()
     _restore_milastra_face_shadow()
     try:
         from setup_wizard.ui.character_settings_tabs import hide_registered_rig_layers

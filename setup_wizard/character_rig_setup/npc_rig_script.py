@@ -1404,8 +1404,6 @@ def rig_character(
     armature.edit_bones['MCH-shoulder_follow.R'].parent = armature.edit_bones['DEF-spine.002']
     armature.edit_bones['shoulder.L'].parent = armature.edit_bones['MCH-shoulder_follow.L']
     armature.edit_bones['shoulder.R'].parent = armature.edit_bones['MCH-shoulder_follow.R']
-    from setup_wizard.utils.auto_shoulders import reparent_shoulder_cloak_bones_to_chest
-    reparent_shoulder_cloak_bones_to_chest(armature.edit_bones)
     armature.edit_bones['ORG-shoulder.L'].parent = armature.edit_bones['DEF-spine.002']
     armature.edit_bones['ORG-shoulder.R'].parent = armature.edit_bones['DEF-spine.002']
 
