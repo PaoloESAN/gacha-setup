@@ -133,6 +133,45 @@ def _load_config_ui():
     return data
 
 
+def _maybe_apply_extension_shader_non_isolated(game_type, file_directory=None):
+    """Apply a user-selected non-builtin extension shader at the end of a non-isolated setup."""
+    try:
+        from setup_wizard import api as sw_api
+        if sw_api.isolation.is_in_worker():
+            return
+        scene = bpy.context.scene
+        game = str(game_type or getattr(scene, "game_type_dropdown", "") or "")
+        if game in ("GENSHIN_IMPACT", "MILASTRA_WONDERLAND"):
+            selected_shader_id = str(getattr(scene, "gi_shader_type", "") or "")
+        elif game == "ZENLESS_ZONE_ZERO":
+            selected_shader_id = str(getattr(scene, "zzz_shader_type", "") or "")
+        elif game == "SILVER_PALACE":
+            selected_shader_id = str(getattr(scene, "sp_shader_type", "") or "")
+        else:
+            ext_ov = str(getattr(scene, "gacha_ext_shader_override", "") or "")
+            selected_shader_id = "" if ext_ov in ("", "DEFAULT") else ext_ov
+        if not selected_shader_id:
+            return
+        sdef = sw_api.get_registry_hub().shaders.get(selected_shader_id)
+        if sdef is None or sdef.builtin or (game and sdef.game_id != game):
+            return
+        armatures = [
+            o for o in scene.objects
+            if o.type == "ARMATURE"
+            and not any(k in o.name.lower() for k in ("lighting", "facerig", "eyerig", "metarig", "wgt"))
+        ]
+        target_arm = max(armatures, key=lambda o: len(o.data.bones), default=None)
+        if target_arm is None:
+            return
+        tex_dir = file_directory or scene.get("setup_wizard_imported_model_dir") or None
+        res = sw_api.materials.apply_shader_to_character(
+            bpy.context, target_arm, selected_shader_id, textures_dir=tex_dir
+        )
+        print(f"[GACHA SETUP] Applied extension shader '{selected_shader_id}': {res}")
+    except Exception as exc:
+        print(f"[GACHA SETUP] Extension shader apply notice: {exc!r}")
+
+
 def invoke_next_step_ui(
         high_level_step_name, 
         current_step_index, 
@@ -182,6 +221,8 @@ def invoke_next_step_ui(
 
     if not high_level_step_list or current_step_index >= len(high_level_step_list) - 1:
         print(f"[DEBUG] Reached end of step list or high_level_step_list is empty. Returning.")
+        if high_level_step_list and current_step_index >= len(high_level_step_list) - 1:
+            _maybe_apply_extension_shader_non_isolated(game_type, file_directory)
         return
 
     component_name = high_level_step_list[current_step_index + 1]

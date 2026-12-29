@@ -727,12 +727,32 @@ class MaterialsAPI:
         except Exception:
             pass
 
-        # Bind textures from textures_dir, then carry over any already-loaded images
-        # from the replaced game material (preserves JSON-resolved textures even if renamed).
+        # Carry over already-loaded images from the replaced game material FIRST
+        # (preserves exact JSON-resolved per-material textures like NTE _1_d vs _2_d),
+        # then fall back to directory detection for any still-unbound slots.
         from setup_wizard.materials.contracts import STANDARD_TEXTURE_SLOTS, get_node_name_for_slot
 
         bound_total = 0
         for new_mat, orig_name, _role, carried_imgs in replaced_map.values():
+            nt = getattr(new_mat, "node_tree", None) if getattr(new_mat, "use_nodes", False) else None
+            bound_slots: set[str] = set()
+            if nt is not None and carried_imgs:
+                for slot_id, img in carried_imgs.items():
+                    node_name = get_node_name_for_slot(slot_id, sdef.slot_to_node or None)
+                    node = nt.nodes.get(node_name)
+                    if node is None:
+                        node = nt.nodes.get(f"SW_{slot_id.capitalize()}")
+                    if node is not None and getattr(node, "type", "") == "TEX_IMAGE" and node.image is None:
+                        node.image = img
+                        spec = STANDARD_TEXTURE_SLOTS.get(slot_id)
+                        if spec is not None:
+                            try:
+                                img.colorspace_settings.name = spec.default_colorspace
+                            except Exception:
+                                pass
+                        bound_slots.add(slot_id)
+                        bound_total += 1
+
             if textures_dir is not None:
                 resolved = MaterialsAPI.detect_textures(
                     textures_dir,
@@ -741,27 +761,11 @@ class MaterialsAPI:
                     material_name=orig_name,
                     hub=target_hub,
                 )
-                bound_total += MaterialsAPI.bind_textures(
-                    new_mat, resolved, shader_id=shader_id, hub=target_hub
-                )
-
-            nt = getattr(new_mat, "node_tree", None) if getattr(new_mat, "use_nodes", False) else None
-            if nt is None or not carried_imgs:
-                continue
-            for slot_id, img in carried_imgs.items():
-                node_name = get_node_name_for_slot(slot_id, sdef.slot_to_node or None)
-                node = nt.nodes.get(node_name)
-                if node is None:
-                    node = nt.nodes.get(f"SW_{slot_id.capitalize()}")
-                if node is not None and getattr(node, "type", "") == "TEX_IMAGE" and node.image is None:
-                    node.image = img
-                    spec = STANDARD_TEXTURE_SLOTS.get(slot_id)
-                    if spec is not None:
-                        try:
-                            img.colorspace_settings.name = spec.default_colorspace
-                        except Exception:
-                            pass
-                    bound_total += 1
+                remaining = {k: v for k, v in resolved.items() if k not in bound_slots}
+                if remaining:
+                    bound_total += MaterialsAPI.bind_textures(
+                        new_mat, remaining, shader_id=shader_id, hub=target_hub
+                    )
 
         return {
             "shader_id": shader_id,
