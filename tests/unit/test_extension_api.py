@@ -313,3 +313,116 @@ def test_rig_api_run_base_rig_forwards_extension_flags_and_hook(monkeypatch):
     assert stamped == [(final_rig, "STRINOVA")]
     assert final_rig["gacha_game"] == "STRINOVA"
     assert hook_calls == [("StrinovaRig", True)]
+
+
+@pytest.mark.unit
+def test_game_definition_manual_steps_and_hide_flag():
+    from setup_wizard import api as sw_api
+
+    step = sw_api.ManualStepSpec(
+        operator="jcs.scan_library",
+        text="Scan ASBR Library",
+        icon="FILE_REFRESH",
+        kwargs={"foo": "bar"},
+    )
+    with pytest.raises(TypeError):
+        step.kwargs["foo"] = "mutated"  # type: ignore[index]
+
+    gdef_custom = sw_api.GameDefinition(
+        id="JOJO_CUSTOM",
+        display_name="JoJo Custom",
+        manual_steps=(
+            step,
+            {"operator": "jcs.import_character", "text": "Import Character", "icon": "IMPORT"},
+        ),
+    )
+    assert len(gdef_custom.manual_steps) == 2
+    assert isinstance(gdef_custom.manual_steps[1], sw_api.ManualStepSpec)
+    assert gdef_custom.manual_steps[1].operator == "jcs.import_character"
+    assert gdef_custom.show_manual_setup is True
+
+    gdef_hidden = sw_api.GameDefinition(
+        id="HIDDEN_MANUAL",
+        display_name="Hidden Manual",
+        show_manual_setup=False,
+    )
+    assert gdef_hidden.show_manual_setup is False
+    assert gdef_hidden.manual_steps is None
+
+
+@pytest.mark.unit
+def test_custom_rig_bone_collections_fallback():
+    from types import SimpleNamespace
+    import sys
+
+    prev_bpy = sys.modules.get("bpy")
+    sys.modules["bpy"] = SimpleNamespace(types=SimpleNamespace(Panel=object))
+    try:
+        import importlib
+        import setup_wizard.ui.character_settings_tabs as tabs
+        importlib.reload(tabs)
+
+        events = []
+
+        class _DummyLayout:
+            def column(self, **kw):
+                return self
+            def row(self, **kw):
+                return self
+            def separator(self):
+                events.append(("sep",))
+            def label(self, text="", **kw):
+                events.append(("label", text))
+            def prop(self, obj, prop, **kw):
+                events.append(("prop", prop, kw.get("text", "")))
+
+        arm = SimpleNamespace(
+            type="ARMATURE",
+            data=SimpleNamespace(
+                collections=[
+                    SimpleNamespace(name="01 Main", bones=[object()]),
+                    SimpleNamespace(name="02 Arms & Legs", bones=[object()]),
+                    SimpleNamespace(name="Empty Layer", bones=[]),
+                    SimpleNamespace(name="99 Internal", bones=[object()]),
+                ]
+            ),
+        )
+        tabs.draw_bone_layers(_DummyLayout(), arm)
+        visible_names = [e[2] for e in events if e[0] == "prop" and e[1] == "is_visible"]
+        assert visible_names == ["01 Main", "02 Arms & Legs", "99 Internal"]
+        assert ("sep",) in events
+    finally:
+        if prev_bpy is None:
+            sys.modules.pop("bpy", None)
+        else:
+            sys.modules["bpy"] = prev_bpy
+
+
+@pytest.mark.unit
+def test_remove_extension_by_id_local_pack_and_protected(tmp_path):
+    from setup_wizard import api as sw_api
+    from setup_wizard.ui.global_settings import remove_extension_by_id
+
+    hub = sw_api.RegistryHub()
+    # Protected IDs cannot be removed
+    ok, _ = remove_extension_by_id("builtin", extensions_dir=tmp_path, hub=hub)
+    assert not ok
+    ok, _ = remove_extension_by_id("setup_wizard", extensions_dir=tmp_path, hub=hub)
+    assert not ok
+
+    # Local extension pack is unregistered and deleted from disk
+    pack_dir = tmp_path / "my_pack"
+    pack_dir.mkdir()
+    (pack_dir / "manifest.json").write_text('{"id": "my_pack", "name": "My Pack"}', encoding="utf-8")
+    hub.games.register(
+        "MY_PACK_GAME",
+        sw_api.GameDefinition(id="MY_PACK_GAME", display_name="My Pack Game"),
+        extension_id="my_pack",
+    )
+    assert "my_pack" in hub.list_extensions()
+
+    ok, msg = remove_extension_by_id("my_pack", extensions_dir=tmp_path, hub=hub)
+    assert ok, msg
+    assert not pack_dir.exists()
+    assert "my_pack" not in hub.list_extensions()
+    assert "MY_PACK_GAME" not in hub.games

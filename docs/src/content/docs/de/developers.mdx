@@ -91,8 +91,16 @@ scope.register_game(
         # category="Others",  # Standardmäßig "Others" (empfohlen)
         wizard_operator="my_game.setup",
         model_formats=("fbx", "uemodel"),
+        # Optional: eigene Manual-Schritte (oder show_manual_setup=False zum Ausblenden)
+        manual_steps=(
+            sw_api.ManualStepSpec("my_game.import_model", "Import Model", "IMPORT"),
+            sw_api.ManualStepSpec("my_game.setup_rig", "Build Rig", "OUTLINER_OB_ARMATURE"),
+        ),
     )
 )
+
+# Eigene Nicht-Rigify-Rigs mit Blender-4+-Bone-Collections werden im Rig-Layers-Tab automatisch gerendert
+# sobald sw_api.character.stamp_game(rig, "MY_GAME", char_name) aufgerufen wird.
 
 rig = sw_api.rig.run_base_rig(
     context,

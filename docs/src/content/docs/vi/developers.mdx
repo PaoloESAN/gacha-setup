@@ -91,8 +91,16 @@ scope.register_game(
         # category="Others",  # Mặc định là "Others" (khuyên dùng)
         wizard_operator="my_game.setup",
         model_formats=("fbx", "uemodel"),
+        # Tùy chọn: các bước Manual riêng (hoặc show_manual_setup=False để ẩn bảng Manual)
+        manual_steps=(
+            sw_api.ManualStepSpec("my_game.import_model", "Import Model", "IMPORT"),
+            sw_api.ManualStepSpec("my_game.setup_rig", "Build Rig", "OUTLINER_OB_ARMATURE"),
+        ),
     )
 )
+
+# Rig tùy chỉnh (không dùng Rigify) có bone collections Blender 4+ sẽ tự động hiển thị trong tab Rig Layers
+# sau khi gọi sw_api.character.stamp_game(rig, "MY_GAME", char_name).
 
 rig = sw_api.rig.run_base_rig(
     context,

@@ -150,6 +150,11 @@ def register():
             # category="Others",                    # Opsional: default "Others" (disarankan)
             wizard_operator="my_game.setup",
             model_formats=("fbx", "uemodel"),
+            # Opsional: langkah khusus di Manual -> Basic Steps (atau show_manual_setup=False untuk menyembunyikan Manual)
+            manual_steps=(
+                sw_api.ManualStepSpec("my_game.import_model", "Import Model", "IMPORT"),
+                sw_api.ManualStepSpec("my_game.setup_rig", "Build Rig", "OUTLINER_OB_ARMATURE"),
+            ),
             icon_path=str(ROOT / "assets/icon.png"),
             change_logo=str(ROOT / "assets/logo.png"),
         )
@@ -191,6 +196,10 @@ rig = sw_api.rig.run_base_rig(
     on_after_rig=lambda rig, ctx: None,
 )
 ```
+
+:::tip[Rig Kustom (Non-Rigify)]
+Jika game Anda menggunakan rig kustom sendiri dengan koleksi bone Blender 4+, cukup panggil `sw_api.character.stamp_game(rig, GAME_ID, char_name)`. Tab **Rig Layers** di Character Settings akan otomatis menampilkan semua koleksi bone yang tidak kosong lengkap dengan tombol visibilitas + solo (`★`).
+:::
 
 ---
 

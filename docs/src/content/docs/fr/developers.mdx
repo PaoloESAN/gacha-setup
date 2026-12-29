@@ -135,6 +135,11 @@ def register():
             # category="Others",                    # Optionnel : "Others" par défaut (recommandé)
             wizard_operator="my_game.setup",
             model_formats=("fbx", "uemodel"),
+            # Optionnel : étapes personnalisées dans Manual (ou show_manual_setup=False pour masquer Manual)
+            manual_steps=(
+                sw_api.ManualStepSpec("my_game.import_model", "Import Model", "IMPORT"),
+                sw_api.ManualStepSpec("my_game.setup_rig", "Build Rig", "OUTLINER_OB_ARMATURE"),
+            ),
             icon_path=str(ROOT / "assets/icon.png"),
             change_logo=str(ROOT / "assets/logo.png"),
         )
@@ -158,6 +163,10 @@ rig = sw_api.rig.run_base_rig(
     on_after_rig=lambda rig, ctx: None,
 )
 ```
+
+:::tip[Rigs personnalisés (hors Rigify)]
+Si votre jeu crée son propre rig avec des collections d'os Blender 4+, appelez simplement `sw_api.character.stamp_game(rig, GAME_ID, char_name)` : l'onglet **Rig Layers** de Character Settings affiche automatiquement toutes les collections non vides avec visibilité et solo (`★`).
+:::
 
 ---
 

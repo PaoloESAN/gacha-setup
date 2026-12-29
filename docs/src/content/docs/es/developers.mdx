@@ -154,6 +154,12 @@ def register():
             # category="Others",                    # Opcional: usa "Others" por defecto (recomendado)
             wizard_operator="my_game.setup",        # Opcional: omitir si solo usas below_game_selector
             model_formats=("fbx", "uemodel"),
+            # Opcional: define tus propios pasos en Manual -> Basic Steps (oculta los genéricos y Advanced Steps)
+            manual_steps=(
+                sw_api.ManualStepSpec("my_game.import_model", "Import Model", "IMPORT"),
+                sw_api.ManualStepSpec("my_game.setup_rig", "Build Rig", "OUTLINER_OB_ARMATURE"),
+            ),
+            # O usa show_manual_setup=False para ocultar el panel Manual por completo para este juego
             icon_path=str(ROOT / "assets/icon.png"),    # Opcional: icono en el Selector de Juegos
             change_logo=str(ROOT / "assets/logo.png"),  # Opcional: reemplaza el logo superior izquierdo
         )
@@ -195,6 +201,10 @@ rig = sw_api.rig.run_base_rig(
     on_after_rig=lambda rig, ctx: None,  # Añade aquí tus huesos/facerig/físicas propias
 )
 ```
+
+:::tip[Rigs propios (sin Rigify)]
+Si tu juego construye su propio rig con colecciones de huesos de Blender 4+ en lugar de Rigify, solo llama a `sw_api.character.stamp_game(rig, GAME_ID, char_name)`. La pestaña **Rig Layers** de Character Settings detectará y mostrará automáticamente todas sus colecciones no vacías con botones de visibilidad + solo (`★`), separando abajo las colecciones internas/debug (`99 Internal`, `MCH`, `ORG`, `DEF`).
+:::
 
 ---
 

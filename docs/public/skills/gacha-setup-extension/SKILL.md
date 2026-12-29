@@ -113,6 +113,11 @@ scope.register_game(
         wizard_operator="my_game.setup",    # Optional: operator called by "Setup Character" button
         model_formats=("fbx", "uemodel"),
         default_shader_id="my_game_toon",
+        manual_steps=(                      # Optional: replaces generic Manual -> Basic Steps & hides Advanced Steps
+            sw_api.ManualStepSpec("my_game.import_model", "Import Model", "IMPORT"),
+            sw_api.ManualStepSpec("my_game.setup_rig", "Build Rig", "OUTLINER_OB_ARMATURE"),
+        ),
+        show_manual_setup=True,             # Set False to hide the Manual panel completely for this game
         icon="STAR",                        # Optional: Blender built-in icon
         icon_path=str(ROOT / "assets/icon.png"),   # Optional: custom PNG in Game Selector
         change_logo=str(ROOT / "assets/logo.png"), # Optional: replaces top-left Gacha Setup logo
@@ -128,6 +133,7 @@ scope.register_game(
 )
 ```
 - If `wizard_operator` is omitted, you can draw your own complete setup UI (library browser, variant selector, import buttons) right under the Game Selector using `UISlotSpec(placement="below_game_selector")`.
+- **Custom (non-Rigify) rigs**: If your game creates its own rig with Blender 4+ bone collections, stamping the rig with `sw_api.character.stamp_game(rig, GAME_ID, char_name)` automatically renders all non-empty bone collections with visibility + solo (`★`) toggles inside the **Rig Layers** tab of Character Settings (internal/debug collections like `99 Internal`, `MCH`, `ORG`, `DEF` are grouped separately at the bottom).
 
 ### 2. Custom UI Slots (`UISlotSpec`)
 Three exact placements (`sw_api.VALID_UI_SLOT_PLACEMENTS`):

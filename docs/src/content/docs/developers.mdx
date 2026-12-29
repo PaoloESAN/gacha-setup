@@ -154,6 +154,12 @@ def register():
             # category="Others",                    # Optional: defaults to "Others" (recommended)
             wizard_operator="my_game.setup",        # Optional: omit if using below_game_selector UI only
             model_formats=("fbx", "uemodel"),
+            # Optional: define custom Manual -> Basic Steps (hides generic Genshin fallback & Advanced Steps)
+            manual_steps=(
+                sw_api.ManualStepSpec("my_game.import_model", "Import Model", "IMPORT"),
+                sw_api.ManualStepSpec("my_game.setup_rig", "Build Rig", "OUTLINER_OB_ARMATURE"),
+            ),
+            # Or set show_manual_setup=False to hide the Manual panel completely for this game
             icon_path=str(ROOT / "assets/icon.png"),    # Optional: custom icon in Game Selector
             change_logo=str(ROOT / "assets/logo.png"),  # Optional: replaces top-left logo when selected
         )
@@ -195,6 +201,10 @@ rig = sw_api.rig.run_base_rig(
     on_after_rig=lambda rig, ctx: None,  # Add your custom bones/face rig/physics here
 )
 ```
+
+:::tip[Custom (Non-Rigify) Rigs]
+If your game builds its own custom rig with Blender 4+ bone collections instead of Rigify, just call `sw_api.character.stamp_game(rig, GAME_ID, char_name)`. Gacha Setup's **Rig Layers** tab in Character Settings automatically renders all non-empty bone collections with visibility + solo (`★`) toggles (and groups internal/debug collections like `99 Internal`, `MCH`, `ORG`, `DEF` separately at the bottom).
+:::
 
 ---
 

@@ -32,6 +32,34 @@ class GamePipelineHooks:
 
 
 @dataclass(frozen=True)
+class ManualStepSpec:
+    """Declarative manual setup step button for a game's Manual panel."""
+
+    operator: str
+    text: str
+    icon: str = "NONE"
+    operator_context: str = "EXEC_DEFAULT"
+    kwargs: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "kwargs", _freeze_mapping(self.kwargs))
+
+
+def _normalize_manual_step(raw: Any) -> ManualStepSpec:
+    if isinstance(raw, ManualStepSpec):
+        return raw
+    if isinstance(raw, Mapping):
+        return ManualStepSpec(
+            operator=str(raw["operator"]),
+            text=str(raw.get("text") or raw["operator"]),
+            icon=str(raw.get("icon", "NONE")),
+            operator_context=str(raw.get("operator_context", "EXEC_DEFAULT")),
+            kwargs=raw.get("kwargs") or {},
+        )
+    raise TypeError(f"Unsupported manual step entry: {raw!r}")
+
+
+@dataclass(frozen=True)
 class GameDefinition:
     """Immutable definition of a built-in or extension game."""
 
@@ -46,6 +74,8 @@ class GameDefinition:
     face_rig_profile_id: str = ""
     settings_schema_id: str = ""
     pipeline_steps: Tuple[str, ...] = ()
+    manual_steps: Optional[Tuple[ManualStepSpec, ...]] = None
+    show_manual_setup: bool = True
     compositor_mode: str = "none"
     icon: str = ""
     icon_path: str = ""
@@ -57,6 +87,12 @@ class GameDefinition:
     def __post_init__(self) -> None:
         object.__setattr__(self, "model_formats", tuple(self.model_formats))
         object.__setattr__(self, "pipeline_steps", tuple(self.pipeline_steps))
+        if self.manual_steps is not None:
+            object.__setattr__(
+                self,
+                "manual_steps",
+                tuple(_normalize_manual_step(s) for s in self.manual_steps),
+            )
         object.__setattr__(self, "metadata", _freeze_mapping(self.metadata))
 
 

@@ -103,6 +103,106 @@ def _resolve_extension_display_meta(eid: str) -> Dict[str, str]:
         "authors": authors,
     }
 
+
+_PROTECTED_EXTENSION_IDS = frozenset({"", "builtin", "setup_wizard", "gacha_setup"})
+
+
+def remove_extension_by_id(
+    eid: str,
+    *,
+    context: Any = None,
+    extensions_dir: Any = None,
+    hub: Any = None,
+) -> Tuple[bool, str]:
+    """Unregister and remove a local extension pack or uninstall a Blender extension/add-on.
+
+    Returns ``(ok, message)``.
+    """
+    import re
+    import shutil
+    import sys
+    from pathlib import Path
+
+    clean_id = (eid or "").strip()
+    if clean_id.lower() in _PROTECTED_EXTENSION_IDS:
+        return False, f"Cannot remove protected extension '{eid}'."
+
+    target_hub = hub or get_registry_hub()
+
+    # 1. Local extension pack under <blender_user_config>/setup_wizard/extensions/<eid>
+    ext_root = Path(extensions_dir) if extensions_dir is not None else get_default_extensions_dir()
+    candidate_dir = ext_root / clean_id
+    try:
+        is_safe_child = (
+            candidate_dir.exists()
+            and candidate_dir.is_dir()
+            and candidate_dir.resolve().parent == ext_root.resolve()
+        )
+    except Exception:
+        is_safe_child = False
+
+    if is_safe_child:
+        target_hub.unregister_extension(clean_id)
+        safe_pkg = "_sw_ext_" + re.sub(r"[^0-9a-zA-Z_]", "_", clean_id)
+        for mod_name in [m for m in list(sys.modules) if m == safe_pkg or m.startswith(safe_pkg + ".")]:
+            sys.modules.pop(mod_name, None)
+        try:
+            shutil.rmtree(candidate_dir)
+        except Exception as exc:
+            return False, f"Unregistered '{clean_id}', but failed to delete folder: {exc}"
+        return True, f"Removed local extension pack '{clean_id}'."
+
+    # 2. External Blender 4.2+ Extension or Legacy Add-on
+    if bpy is not None and context is not None:
+        prefs = getattr(context, "preferences", None)
+        addons = getattr(prefs, "addons", None) if prefs is not None else None
+        matched_module = None
+        if addons is not None:
+            suffix = f".{clean_id}"
+            for mod_name in list(addons.keys()):
+                if mod_name == clean_id or mod_name.endswith(suffix):
+                    matched_module = mod_name
+                    break
+
+        if matched_module:
+            try:
+                bpy.ops.preferences.addon_disable(module=matched_module)
+            except Exception:
+                pass
+
+            uninstalled = False
+            if matched_module.startswith("bl_ext."):
+                parts = matched_module.split(".", 2)
+                if len(parts) == 3:
+                    _, repo_mod, pkg_id = parts
+                    ext_prefs = getattr(prefs, "extensions", None)
+                    repos = getattr(ext_prefs, "repos", ()) if ext_prefs is not None else ()
+                    repo_idx = next((i for i, r in enumerate(repos) if getattr(r, "module", "") == repo_mod), -1)
+                    if repo_idx >= 0 and hasattr(bpy.ops, "extensions") and hasattr(bpy.ops.extensions, "package_uninstall"):
+                        try:
+                            res = bpy.ops.extensions.package_uninstall(repo_index=repo_idx, pkg_id=pkg_id)
+                            uninstalled = "FINISHED" in res
+                        except Exception:
+                            uninstalled = False
+
+            if not uninstalled:
+                try:
+                    res = bpy.ops.preferences.addon_remove(module=matched_module)
+                    uninstalled = "FINISHED" in res
+                except Exception:
+                    uninstalled = False
+
+            target_hub.unregister_extension(clean_id)
+            if uninstalled:
+                return True, f"Uninstalled extension '{clean_id}'."
+            return True, f"Disabled and unloaded extension '{clean_id}'."
+
+    # 3. In-memory only extension (e.g. loaded from script/dev session)
+    removed_count = target_hub.unregister_extension(clean_id)
+    if removed_count:
+        return True, f"Unloaded extension '{clean_id}' from this session."
+    return False, f"Extension '{clean_id}' was not found."
+
 STANDARD_COLLECTION_TOGGLES: Tuple[Tuple[str, str], ...] = (
     ("coll_lighting", "Lighting"),
     ("coll_tweaks", "Tweaks"),
@@ -915,6 +1015,9 @@ if bpy is not None:
                             link_btn.url = res.homepage_url or res.download_url
                     else:
                         row_ext.label(text=title, icon="CHECKMARK")
+                    rem_btn = row_ext.operator("gacha.remove_extension", text="", icon="TRASH")
+                    rem_btn.extension_id = eid
+                    rem_btn.display_name = display_name
                     if authors:
                         sub = card.row()
                         sub.scale_y = 0.8
@@ -1112,6 +1215,43 @@ if bpy is not None:
             self.report({"INFO"}, f"Reloaded extensions: {ok} loaded, {failed} failed.")
             return {"FINISHED"}
 
+    class GACHA_OT_RemoveExtension(Operator):
+        """Uninstall or delete an extension or local extension pack"""
+
+        bl_idname = "gacha.remove_extension"
+        bl_label = "Remove Extension"
+
+        extension_id: StringProperty(name="Extension ID", default="")
+        display_name: StringProperty(name="Display Name", default="")
+
+        def invoke(self, context, event):
+            label = self.display_name or self.extension_id
+            try:
+                return context.window_manager.invoke_confirm(
+                    self,
+                    event,
+                    title="Remove Extension",
+                    message=f"Remove '{label}'? This will uninstall or delete its files.",
+                    confirm_text="Remove",
+                    icon="WARNING",
+                )
+            except TypeError:
+                return context.window_manager.invoke_confirm(self, event)
+
+        def execute(self, context):
+            ok, msg = remove_extension_by_id(self.extension_id, context=context)
+            if not ok:
+                self.report({"ERROR"}, msg)
+                return {"CANCELLED"}
+            try:
+                for win in context.window_manager.windows:
+                    for area in win.screen.areas:
+                        area.tag_redraw()
+            except Exception:
+                pass
+            self.report({"INFO"}, msg)
+            return {"FINISHED"}
+
     class GACHA_OT_SaveShaderDefaultLock(Operator):
         """Save a protected (locked=True) shader default override to user_config/shader_defaults.json"""
 
@@ -1270,6 +1410,7 @@ if bpy is not None:
         GACHA_OT_ResetRigLayersDefaults,
         GACHA_OT_OpenExtensionsFolder,
         GACHA_OT_ReloadExtensions,
+        GACHA_OT_RemoveExtension,
         GACHA_OT_SaveShaderDefaultLock,
     )
 

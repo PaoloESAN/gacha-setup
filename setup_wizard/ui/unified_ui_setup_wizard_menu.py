@@ -782,19 +782,39 @@ def get_manual_steps_for_game(game_id: str) -> dict:
     """Return declarative Basic and Advanced manual steps for a built-in or extension game."""
     basic_map = _manual_basic_steps_map()
     if game_id in basic_map:
-        basic = list(basic_map[game_id])
-    else:
-        basic = []
-        from setup_wizard.api.registries import get_registry_hub
-        gdef = get_registry_hub().games.get(game_id)
-        if gdef and gdef.wizard_operator:
-            basic.append(_step(gdef.wizard_operator, 'Setup Character', 'PLAY', game_type=game_id))
-        basic.extend([
-            _step('genshin.import_materials', 'Import Materials', 'IMPORT', game_type=game_id, setup_mode='ADVANCED'),
-            _step('genshin.replace_default_materials', 'Replace Default Materials', 'MATERIAL', game_type=game_id, setup_mode='ADVANCED'),
-            _step('genshin.import_textures', 'Import Character Textures', 'TEXTURE', 'INVOKE_DEFAULT', game_type=game_id, setup_mode='ADVANCED'),
-            _RIG_STEP,
-        ])
+        return {
+            "game_id": game_id,
+            "basic": list(basic_map[game_id]),
+            "advanced": _manual_advanced_groups(game_id),
+        }
+
+    from setup_wizard.api.registries import get_registry_hub
+    gdef = get_registry_hub().games.get(game_id)
+    if gdef is not None and not gdef.show_manual_setup:
+        return {"game_id": game_id, "basic": [], "advanced": []}
+
+    if gdef is not None and gdef.manual_steps is not None:
+        basic = [
+            _step(
+                s.operator,
+                s.text,
+                s.icon,
+                s.operator_context,
+                **dict(s.kwargs),
+            )
+            for s in gdef.manual_steps
+        ]
+        return {"game_id": game_id, "basic": basic, "advanced": []}
+
+    basic = []
+    if gdef and gdef.wizard_operator:
+        basic.append(_step(gdef.wizard_operator, 'Setup Character', 'PLAY', game_type=game_id))
+    basic.extend([
+        _step('genshin.import_materials', 'Import Materials', 'IMPORT', game_type=game_id, setup_mode='ADVANCED'),
+        _step('genshin.replace_default_materials', 'Replace Default Materials', 'MATERIAL', game_type=game_id, setup_mode='ADVANCED'),
+        _step('genshin.import_textures', 'Import Character Textures', 'TEXTURE', 'INVOKE_DEFAULT', game_type=game_id, setup_mode='ADVANCED'),
+        _RIG_STEP,
+    ])
     return {
         "game_id": game_id,
         "basic": basic,
@@ -853,6 +873,12 @@ class CSW_PT_Old_Setup_UI_Layout(Panel):
     bl_order = 4
     bl_options = {'DEFAULT_CLOSED'}
 
+    @classmethod
+    def poll(cls, context):
+        selected_game = getattr(context.scene, 'game_type_dropdown', GameType.GENSHIN_IMPACT.name)
+        spec = get_manual_steps_for_game(selected_game)
+        return bool(spec["basic"] or spec["advanced"])
+
     def draw(self, context):
         pass
 
@@ -866,6 +892,11 @@ class CSW_PT_Manual_Basic_Steps(Panel):
     bl_parent_id = 'CSW_PT_Old_Setup_UI_Layout'
     bl_order = 1
     bl_options = {'DEFAULT_CLOSED'}
+
+    @classmethod
+    def poll(cls, context):
+        selected_game = getattr(context.scene, 'game_type_dropdown', GameType.GENSHIN_IMPACT.name)
+        return bool(get_manual_steps_for_game(selected_game)["basic"])
 
     def draw(self, context):
         layout = self.layout
@@ -885,6 +916,11 @@ class CSW_PT_Manual_Advanced_Steps(Panel):
     bl_parent_id = 'CSW_PT_Old_Setup_UI_Layout'
     bl_order = 2
     bl_options = {'DEFAULT_CLOSED'}
+
+    @classmethod
+    def poll(cls, context):
+        selected_game = getattr(context.scene, 'game_type_dropdown', GameType.GENSHIN_IMPACT.name)
+        return bool(get_manual_steps_for_game(selected_game)["advanced"])
 
     def draw(self, context):
         layout = self.layout
