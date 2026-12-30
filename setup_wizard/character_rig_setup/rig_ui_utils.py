@@ -2252,6 +2252,13 @@ def update_clothes_physics_influence(influence, context=None):
     return _update_physics_constraint_influence(influence, "Clothes_Physics_DampedTrack", context)
 
 
+_PHYSICS_CACHE = {}
+
+
+def invalidate_physics_cache():
+    _PHYSICS_CACHE.clear()
+
+
 def has_hair_clothes_physics(context=None, armature_obj=None):
     context = context or bpy.context
     if not armature_obj:
@@ -2262,12 +2269,32 @@ def has_hair_clothes_physics(context=None, armature_obj=None):
     if armature_obj.get("gi_has_physics", False):
         return True
 
+    cache_key = None
+    try:
+        cache_key = (
+            armature_obj.as_pointer(),
+            len(armature_obj.pose.bones),
+            len(bpy.data.objects),
+        )
+        if cache_key in _PHYSICS_CACHE:
+            return _PHYSICS_CACHE[cache_key]
+    except Exception:
+        cache_key = None
+
     # Check if any pose bone has our specific physics constraint
+    found = False
     for pb in armature_obj.pose.bones:
         for c in pb.constraints:
             if c.type == 'DAMPED_TRACK' and c.name in ["Hair_Physics_DampedTrack", "Clothes_Physics_DampedTrack"]:
-                return True
-    return False
+                found = True
+                break
+        if found:
+            break
+    if cache_key is not None:
+        if len(_PHYSICS_CACHE) > 64:
+            _PHYSICS_CACHE.clear()
+        _PHYSICS_CACHE[cache_key] = found
+    return found
 
 
 # Compatibility alias

@@ -431,6 +431,7 @@ def _resolve_settings_armature_uncached(context):
 _MISSING = object()
 _MESH_CACHE = {}
 _GAME_CACHE = {}
+_MATS_CACHE = {}
 _ARM_CACHE = {"key": None, "arm": None}
 
 
@@ -443,8 +444,29 @@ def invalidate_caches():
     """Drops all cached lookups (call after structural changes: parenting, modifiers, tags)."""
     _MESH_CACHE.clear()
     _GAME_CACHE.clear()
+    _MATS_CACHE.clear()
     _ARM_CACHE["key"] = None
     _ARM_CACHE["arm"] = None
+    try:
+        from setup_wizard.utilities import new_lights
+        new_lights._clear_lights_cache()
+    except Exception:
+        pass
+    try:
+        from setup_wizard.character_custom_setups.registry import invalidate_profile_detect_cache
+        invalidate_profile_detect_cache()
+    except Exception:
+        pass
+    try:
+        from setup_wizard.character_rig_setup.rig_ui_utils import invalidate_physics_cache
+        invalidate_physics_cache()
+    except Exception:
+        pass
+    try:
+        from setup_wizard.utils.genshin_weapon_elements import invalidate_weapon_cache
+        invalidate_weapon_cache()
+    except Exception:
+        pass
 
 
 def _iter_rig_meshes(arm):
@@ -517,6 +539,25 @@ def get_character_materials(context=None, arm=None):
     if arm is None:
         return None, []
     import bpy
+    cache_key = None
+    try:
+        cache_key = (
+            arm.as_pointer(),
+            len(bpy.data.objects),
+            len(bpy.data.materials),
+            len(bpy.data.node_groups),
+        )
+        cached = _MATS_CACHE.get(cache_key)
+        if cached is not None:
+            try:
+                for m in cached:
+                    m.name  # raises ReferenceError if freed
+                return arm, list(cached)
+            except Exception:
+                _MATS_CACHE.pop(cache_key, None)
+    except Exception:
+        cache_key = None
+
     from setup_wizard.utils.modifier_utils import get_modifier_property
     mats = []
     seen = set()
@@ -556,6 +597,10 @@ def get_character_materials(context=None, arm=None):
                 if orig_mat and orig_mat.name not in seen:
                     seen.add(orig_mat.name)
                     mats.append(orig_mat)
+    if cache_key is not None:
+        if len(_MATS_CACHE) > 64:
+            _MATS_CACHE.clear()
+        _MATS_CACHE[cache_key] = list(mats)
     return arm, mats
 
 

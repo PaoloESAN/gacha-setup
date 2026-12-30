@@ -76,8 +76,8 @@ def selected_owner(context):
 
 
 def character_objects(owner):
-    from setup_wizard.ui.character_settings_utils import _iter_rig_meshes_uncached
-    return set(_iter_rig_meshes_uncached(owner)) | {
+    from setup_wizard.ui.character_settings_utils import _iter_rig_meshes
+    return set(_iter_rig_meshes(owner)) | {
         obj for obj in (owner, *owner.children_recursive) if hasattr(obj, 'material_slots')
     }
 
@@ -170,15 +170,43 @@ def is_eye_shadow(material):
 def is_kythera_character(owner):
     if owner is None:
         return False
+    try:
+        key = _lights_cache_key(owner)
+        if key in _KYTHERA_CACHE:
+            return _KYTHERA_CACHE[key]
+    except Exception:
+        key = None
+    res = False
+    visited_groups = set()
     for obj in character_objects(owner):
-        for mat in object_materials(obj):
+        mats = {s.material for s in getattr(obj, 'material_slots', ()) if s.material}
+        for modifier in getattr(obj, 'modifiers', ()):
+            if modifier.type != 'NODES' or not modifier.node_group:
+                continue
+            mats.update(group_materials(modifier.node_group, visited_groups))
+            for item in modifier.node_group.interface.items_tree:
+                if item.item_type == 'SOCKET' and item.in_out == 'INPUT' and item.socket_type == 'NodeSocketMaterial':
+                    value = get_modifier_property(modifier, item.identifier)
+                    if isinstance(value, bpy.types.Material):
+                        mats.add(value)
+        for mat in mats:
             if 'kythera' in mat.name.lower():
-                return True
+                res = True
+                break
             if mat.node_tree:
                 for n in mat.node_tree.nodes:
                     if n.type == 'GROUP' and n.node_tree and 'kythera' in n.node_tree.name.lower():
-                        return True
-    return False
+                        res = True
+                        break
+            if res:
+                break
+        if res:
+            break
+    if key is not None:
+        if len(_KYTHERA_CACHE) > 64:
+            _KYTHERA_CACHE.clear()
+        _KYTHERA_CACHE[key] = res
+    return res
 
 
 def excluded_materials(objects, owner):
@@ -202,6 +230,7 @@ def is_light_node(node):
 
 _HAS_SETUP_CACHE = {}
 _NEEDS_SETUP_CACHE = {}
+_KYTHERA_CACHE = {}
 
 
 def _lights_cache_key(owner):
@@ -223,6 +252,7 @@ def _lights_cache_key(owner):
 def _clear_lights_cache():
     _HAS_SETUP_CACHE.clear()
     _NEEDS_SETUP_CACHE.clear()
+    _KYTHERA_CACHE.clear()
 
 
 def has_setup(owner):
@@ -721,13 +751,15 @@ class GACHA_PT_NPRLightSettings(Panel):
     def poll(cls, context):
         if not supported():
             return False
-        owner = selected_owner(context)
-        if owner is not None and is_kythera_character(owner):
-            return False
         obj = context.active_object
         if obj is None or obj.type != 'LIGHT' or obj.data is None:
             return False
-        return any(p in obj.data for p in _NPR_LIGHT_PROPS)
+        if not any(p in obj.data for p in _NPR_LIGHT_PROPS):
+            return False
+        owner = selected_owner(context)
+        if owner is not None and is_kythera_character(owner):
+            return False
+        return True
 
     def draw(self, context):
         layout = self.layout

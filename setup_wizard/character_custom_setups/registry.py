@@ -241,6 +241,13 @@ def _matches_profile_via_existing_detector(
     return False
 
 
+_PROFILE_DETECT_CACHE = {}
+
+
+def invalidate_profile_detect_cache() -> None:
+    _PROFILE_DETECT_CACHE.clear()
+
+
 def detect_character_profiles(
     game_type: Optional[str] = None,
     mesh=None,
@@ -252,6 +259,25 @@ def detect_character_profiles(
 ) -> List[CharacterSetupProfile]:
     """Returns all registered profiles matching the given game & character signals."""
     _ensure_profiles_loaded()
+    cache_key = None
+    if arm is not None and mesh is None and material is None and char_dir is None:
+        try:
+            import bpy
+            cache_key = (
+                arm.as_pointer(),
+                game_type,
+                bool(allow_context),
+                len(bpy.data.objects),
+                len(bpy.data.materials),
+                len(_PROFILES),
+                str(arm.get(GACHA_CHAR_PROFILE_KEY, "")),
+            )
+            cached = _PROFILE_DETECT_CACHE.get(cache_key)
+            if cached is not None:
+                return list(cached)
+        except Exception:
+            cache_key = None
+
     matches: List[CharacterSetupProfile] = []
 
     for profile in _PROFILES.values():
@@ -272,6 +298,10 @@ def detect_character_profiles(
         if matched:
             matches.append(profile)
 
+    if cache_key is not None:
+        if len(_PROFILE_DETECT_CACHE) > 64:
+            _PROFILE_DETECT_CACHE.clear()
+        _PROFILE_DETECT_CACHE[cache_key] = list(matches)
     return matches
 
 
@@ -279,6 +309,7 @@ def stamp_character_profile(arm, profile_id: str) -> None:
     """Persists the detected profile id on the armature (and armature.data) for fast UI lookup."""
     if arm is None or not profile_id:
         return
+    invalidate_profile_detect_cache()
     try:
         arm[GACHA_CHAR_PROFILE_KEY] = str(profile_id)
     except Exception:

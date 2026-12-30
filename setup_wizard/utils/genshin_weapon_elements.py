@@ -107,10 +107,36 @@ def find_weapon_outline(material, meshes=None):
     return None
 
 
+_SETTINGS_TARGET_CACHE = {}
+
+
+def invalidate_weapon_cache():
+    _SETTINGS_TARGET_CACHE.clear()
+
+
 def settings_target(context):
     obj = context.active_object or context.object
     if obj is None:
         return None
+
+    cache_key = None
+    try:
+        cache_key = (
+            obj.as_pointer(),
+            len(bpy.data.objects),
+            len(bpy.data.materials),
+        )
+        if cache_key in _SETTINGS_TARGET_CACHE:
+            cached = _SETTINGS_TARGET_CACHE[cache_key]
+            if cached is None:
+                return None
+            try:
+                cached.name  # validate not freed
+                return cached
+            except Exception:
+                _SETTINGS_TARGET_CACHE.pop(cache_key, None)
+    except Exception:
+        cache_key = None
 
     def equipment_only(owner):
         return all(not slot.material or slot.material.get('_genshin_equipment')
@@ -119,8 +145,15 @@ def settings_target(context):
     # Prefer the selected weapon over an unrelated character elsewhere in the scene.
     if obj.type == 'MESH' and weapon_materials(obj):
         arm = obj.find_armature()
-        return arm if arm and obj in weapon_meshes(arm) and equipment_only(arm) else obj
-    return obj if weapon_materials(obj) and equipment_only(obj) else None
+        res = arm if arm and obj in weapon_meshes(arm) and equipment_only(arm) else obj
+    else:
+        res = obj if weapon_materials(obj) and equipment_only(obj) else None
+
+    if cache_key is not None:
+        if len(_SETTINGS_TARGET_CACHE) > 64:
+            _SETTINGS_TARGET_CACHE.clear()
+        _SETTINGS_TARGET_CACHE[cache_key] = res
+    return res
 
 
 def element_items(self, context):

@@ -197,3 +197,23 @@ def test_all_internal_setup_wizard_imports_resolve_to_existing_modules():
             broken.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}: unresolved import '{'.'.join(target_parts)}'")
 
     assert not broken, "Broken internal imports inside setup_wizard/:\n" + "\n".join(broken)
+
+
+@pytest.mark.unit
+def test_character_settings_ui_hot_paths_stay_cached():
+    """Prevent UI poll/draw regressions that scan every Geometry Nodes tree per redraw."""
+    new_lights_src = (REPO_ROOT / "setup_wizard" / "utilities" / "new_lights.py").read_text(encoding="utf-8")
+    # GACHA_PT_NPRLightSettings.poll must short-circuit on obj.type != 'LIGHT' BEFORE is_kythera_character
+    poll_idx = new_lights_src.index("class GACHA_PT_NPRLightSettings")
+    poll_body = new_lights_src[poll_idx : poll_idx + 800]
+    light_check = poll_body.index("obj.type != 'LIGHT'")
+    kythera_check = poll_body.index("is_kythera_character")
+    assert light_check < kythera_check, (
+        "GACHA_PT_NPRLightSettings.poll() must reject non-LIGHT objects before calling is_kythera_character()"
+    )
+    assert "_KYTHERA_CACHE" in new_lights_src, "is_kythera_character() must remain cached"
+
+    csu_src = (REPO_ROOT / "setup_wizard" / "ui" / "character_settings_utils.py").read_text(encoding="utf-8")
+    assert "_MATS_CACHE" in csu_src, "get_character_materials() must remain cached"
+    assert "_clear_lights_cache" in csu_src, "invalidate_caches() must clear new_lights caches"
+
