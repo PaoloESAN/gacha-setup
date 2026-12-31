@@ -263,7 +263,30 @@ def _snapshot_points(curve, predicate):
     ]
 
 
-def preserve_earlier_keyframes(data, previous, previous_slot, start):
+def _snapshot_pose_values(rig):
+    """Capture current pose bone transform & IK/FK switch values keyed by (data_path, array_index)."""
+    snap = {}
+    for pb in rig.pose.bones:
+        for prop, length in (
+            ('location', 3),
+            ('rotation_quaternion', 4),
+            ('rotation_euler', 3),
+            ('rotation_axis_angle', 4),
+            ('scale', 3),
+        ):
+            vals = getattr(pb, prop, None)
+            if vals is None:
+                continue
+            dp = pb.path_from_id(prop)
+            for idx in range(length):
+                snap[(dp, idx)] = float(vals[idx])
+        for switch in ('IK_FK', 'FK_IK'):
+            if switch in pb:
+                snap[(pb.path_from_id(f'["{switch}"]'), 0)] = float(pb[switch])
+    return snap
+
+
+def preserve_earlier_keyframes(data, previous, previous_slot, start, pre_pose_values=None):
     """Copy keyframes before `start` from `previous` into `data.action` so motions can be chained."""
     from .facial_transfer import action_curves
 
@@ -276,7 +299,10 @@ def preserve_earlier_keyframes(data, previous, previous_slot, start):
         return False
 
     existing = {(c.data_path, c.array_index): c for c in action_curves(data)}
+    copied_keys = set()
+    earliest_prev_frame = min(pts[0][0] for _, pts in prev_curves)
     for prev_curve, earlier in prev_curves:
+        copied_keys.add((prev_curve.data_path, prev_curve.array_index))
         target = _ensure_fcurve(data, prev_curve.data_path, prev_curve.array_index, existing)
         later = _snapshot_points(target, lambda p: p.co.x >= start)
         is_ik_switch = prev_curve.data_path.endswith(('["IK_FK"]', '["FK_IK"]'))
@@ -293,6 +319,33 @@ def preserve_earlier_keyframes(data, previous, previous_slot, start):
             point.handle_right = item[4:6]
             point.interpolation = item[8]
         target.update()
+
+    # For any curve introduced by the new VMD (e.g. head, neck, torso, spine, IK_FK)
+    # that had NO keyframes before `start` in `previous`, hold its pre-VMD value at
+    # `start - 1` so Blender never extrapolates the VMD's start pose backwards over
+    # the user's earlier animation.
+    if pre_pose_values:
+        hold_frame = float(start - 1)
+        switch_hold_frame = min(hold_frame, float(earliest_prev_frame))
+        for (data_path, array_index), target in list(existing.items()):
+            if (data_path, array_index) in copied_keys:
+                continue
+            if (data_path, array_index) not in pre_pose_values:
+                continue
+            later = _snapshot_points(target, lambda p: p.co.x >= start)
+            if not later:
+                continue
+            prev_val = float(pre_pose_values[(data_path, array_index)])
+            if abs(later[0][1] - prev_val) < 1e-5:
+                continue
+            is_ik_switch = data_path.endswith(('["IK_FK"]', '["FK_IK"]'))
+            kp = target.keyframe_points.insert(
+                switch_hold_frame if is_ik_switch else hold_frame,
+                prev_val,
+            )
+            if is_ik_switch:
+                kp.interpolation = 'CONSTANT'
+            target.update()
     return True
 
 
@@ -335,30 +388,53 @@ def _clamp_bone_motion(bone_animation, max_vmd_frame):
         bone_animation[name] = kept
 
 
+def _set_ik_twist_angle(ctrl_ik, mode, base_rot, angle):
+    """Apply a local Y-axis twist ``angle`` without changing ``ctrl_ik.rotation_mode``."""
+    from mathutils import Quaternion
+
+    if mode == 'QUATERNION':
+        ctrl_ik.rotation_quaternion = base_rot @ Quaternion((0.0, 1.0, 0.0), angle)
+    elif mode == 'AXIS_ANGLE':
+        q = base_rot @ Quaternion((0.0, 1.0, 0.0), angle)
+        axis, ang = q.to_axis_angle()
+        ctrl_ik.rotation_axis_angle = (ang, axis.x, axis.y, axis.z)
+    else:
+        ctrl_ik.rotation_euler[1] = angle
+
+
 def _batch_correct_ik_twist(view_layer, items):
-    """Match Rigify's limb IK twist angles in parallel with one view_layer update per step."""
+    """Match Rigify's limb IK twist angles in parallel without mutating bone rotation_mode."""
     import math
+    from mathutils import Quaternion
 
     tol = math.pi / 180.0
     states = []
     for mch_ik, ctrl_ik, target_matrix in items:
         axis = target_matrix.to_3x3().col[1].normalized()
-        if ctrl_ik.rotation_mode in {'QUATERNION', 'AXIS_ANGLE'}:
-            ctrl_ik.rotation_mode = 'ZXY'
-        start_angle = ctrl_ik.rotation_euler[1]
-        states.append([mch_ik, ctrl_ik, axis, start_angle - math.pi, start_angle + math.pi, 0.0, 0.0])
+        mode = ctrl_ik.rotation_mode
+        if mode == 'QUATERNION':
+            base_rot = ctrl_ik.rotation_quaternion.copy()
+            start_angle = 0.0
+        elif mode == 'AXIS_ANGLE':
+            aa = ctrl_ik.rotation_axis_angle
+            base_rot = Quaternion((aa[1], aa[2], aa[3]), aa[0])
+            start_angle = 0.0
+        else:
+            base_rot = None
+            start_angle = ctrl_ik.rotation_euler[1]
+        states.append([mch_ik, ctrl_ik, axis, start_angle - math.pi, start_angle + math.pi, 0.0, 0.0, mode, base_rot])
 
     while any(s[4] - s[3] > tol for s in states):
         for s in states:
             left, right = s[3], s[4]
             s[5] = left + (right - left) / 3.0
-            s[1].rotation_euler[1] = s[5]
+            _set_ik_twist_angle(s[1], s[7], s[8], s[5])
         view_layer.update()
         d1 = [-(s[0].vector.normalized().dot(s[2])) for s in states]
         for s in states:
             left, right = s[3], s[4]
             s[6] = right - (right - left) / 3.0
-            s[1].rotation_euler[1] = s[6]
+            _set_ik_twist_angle(s[1], s[7], s[8], s[6])
         view_layer.update()
         for s, v1 in zip(states, d1):
             v2 = -(s[0].vector.normalized().dot(s[2]))
@@ -368,7 +444,7 @@ def _batch_correct_ik_twist(view_layer, items):
                 s[4] = s[6]
 
     for s in states:
-        s[1].rotation_euler[1] = (s[3] + s[4]) * 0.5
+        _set_ik_twist_angle(s[1], s[7], s[8], (s[3] + s[4]) * 0.5)
     view_layer.update()
 
 
@@ -497,9 +573,15 @@ def _apply_vmd(context, rig, filepath, scale, start, facial, face_only=False, en
     data = rig.animation_data_create()
     previous = data.action
     previous_slot = getattr(data, 'action_slot', None)
+    old_frame, old_subframe = context.scene.frame_current, context.scene.frame_subframe
+    # Snapshot pose bone transforms & IK_FK / FK_IK at `start - 1` before replacing
+    # the action so earlier frames keep their exact head/torso/limb poses.
+    pre_pose_values = None
+    if mapping and previous:
+        context.scene.frame_set(max(0, int(start) - 1))
+        pre_pose_values = _snapshot_pose_values(rig)
     if mapping:
         data.action = None
-    old_frame, old_subframe = context.scene.frame_current, context.scene.frame_subframe
     context.scene.frame_set(start)
     preserved = False
     try:
@@ -550,7 +632,7 @@ def _apply_vmd(context, rig, filepath, scale, start, facial, face_only=False, en
                 convert_fk_to_ik(context, rig, start, body_end, mapping)
             if end_frame:
                 _trim_action_after(data, end_frame)
-            preserved = preserve_earlier_keyframes(data, previous, previous_slot, start)
+            preserved = preserve_earlier_keyframes(data, previous, previous_slot, start, pre_pose_values=pre_pose_values)
             update_fk_ik_collections(rig, rig_mode)
         morph_motion = motion.shapeKeyAnimation
         if facial and end_frame and morph_motion:
@@ -574,7 +656,7 @@ def _apply_vmd(context, rig, filepath, scale, start, facial, face_only=False, en
         end = min(end, end_frame)
     context.scene.frame_start = min(context.scene.frame_start, start)
     context.scene.frame_end = max(context.scene.frame_end, end)
-    if mapping:
+    if mapping and not preserved:
         context.scene.render.fps = 30
         context.scene.render.fps_base = 1
     context.scene.frame_set(start)
