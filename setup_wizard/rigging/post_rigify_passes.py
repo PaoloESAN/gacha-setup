@@ -460,6 +460,8 @@ def configure_initial_layer_visibility(
         colls["Face"].is_visible = True
     if "Face (Detail)" in colls:
         colls["Face (Detail)"].is_visible = True
+    if "Face (Secondary)" in colls:
+        colls["Face (Secondary)"].is_visible = True
 
 
 def assign_bone_to_collection(

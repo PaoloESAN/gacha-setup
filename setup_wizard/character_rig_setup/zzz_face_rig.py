@@ -202,13 +202,25 @@ def find_eye_bone_pair(armature):
     bound_groups = {g.name for obj in bpy.context.scene.objects if obj.type == 'MESH'
                     and (obj.parent == armature or any(m.type == 'ARMATURE' and m.object == armature for m in obj.modifiers))
                     for g in obj.vertex_groups}
+    def _has_weighted_eye_descendant(bone):
+        for child in bone.children_recursive:
+            clow = child.name.lower()
+            if (child.name in bound_groups and 'eye' in clow
+                    and not any(s in clow for s in ('ctrl', 'mch', 'org-', 'brow', 'lid', 'lash', 'highlight', 'track', 'aim', 'shadow'))):
+                return True
+        return False
+
     def weighted_eye(side, candidates):
         names = list(candidates) + [b.name for b in armature.data.bones]
         for name in names:
+            b = armature.data.bones.get(name)
+            if b is None:
+                continue
             low = name.lower()
-            if (name in bound_groups and name in armature.data.bones and 'eye' in low
+            if ('eye' in low
                     and (name in candidates or any(s in low for s in ('_' + side, '.' + side, side + '_', ' ' + side + ' ')))
-                    and not any(s in low for s in ('ctrl', 'mch', 'org-', 'brow', 'lid', 'lash', 'highlight', 'track', 'aim', 'shadow'))):
+                    and not any(s in low for s in ('ctrl', 'mch', 'org-', 'brow', 'lid', 'lash', 'highlight', 'track', 'aim', 'shadow'))
+                    and (name in bound_groups or _has_weighted_eye_descendant(b))):
                 return name
         return None
     skin_L = weighted_eye('l', candidates_L)
@@ -1784,8 +1796,31 @@ def setup_lookat_eyes(armature, head_name, fwd, up, face_size, mesh_obj=None):
                     and con.subtarget in ('+EyeBone L A01.001', '+EyeBone R A01.001')):
                 pbe.constraints.remove(con)
 
+    # Clean up any orphaned child eye bones (e.g. Skn_L_EyeB_01) that a previous
+    # run may have reparented under MCH-EyeScale.L/R instead of Skn_L_Eye/Skn_R_Eye.
+    orphaned_eye_children = {}
+    for eye_name, ctl_name, _ in PAIRS:
+        side = "L" if ctl_name.endswith(".L") else "R"
+        old_sm = armature.data.bones.get(f"MCH-EyeScale.{side}")
+        if old_sm:
+            for ch in old_sm.children:
+                if ch.name != eye_name and 'eye' in ch.name.lower():
+                    orphaned_eye_children[ch.name] = eye_name
+                    pbc_old = armature.pose.bones.get(ch.name)
+                    if pbc_old:
+                        for con in list(pbc_old.constraints):
+                            if con.name in ("CTRL-EyeAim", "CTRL-EyeCardBounds", "CTRL-EyeNoScale", "CTRL-EyeScale", "CTRL-EyeScale_Master", "CTRL-EyeScalePivot", "CTRL-EyeScalePivot_Master"):
+                                pbc_old.constraints.remove(con)
+
     bpy.ops.object.mode_set(mode='EDIT')
     eb = armature.data.edit_bones
+    for ch_name, target_eye in orphaned_eye_children.items():
+        ch_eb = eb.get(ch_name)
+        te_eb = eb.get(target_eye)
+        if ch_eb and te_eb:
+            ch_eb.use_connect = False
+            ch_eb.parent = te_eb
+            ch_eb.inherit_scale = 'FULL'
     for nm in (MASTER, "CTRL-Eye.L", "CTRL-Eye.R", "MCH-EyeAim.L", "MCH-EyeAim.R",
                "MCH-EyeScale.L", "MCH-EyeScale.R",
                "MCH-EyePlane.L", "MCH-EyePlane.R", "MCH-EyeSlide.L", "MCH-EyeSlide.R"):
@@ -1976,7 +2011,10 @@ def setup_lookat_eyes(armature, head_name, fwd, up, face_size, mesh_obj=None):
         except Exception:
             pass
         ab.use_deform = False
-        ab.parent = cb
+        # Parent under head (not CTRL-Eye.L/R) and copy local location from
+        # CTRL-Eye_Master + CTRL-Eye.L/R so scaling either control never shifts
+        # MCH-EyeAim's offset or makes the eyes go cross-eyed/wall-eyed.
+        ab.parent = parent_bone
         ab.use_connect = False
         ab.inherit_scale = 'NONE'
     bpy.ops.object.mode_set(mode='OBJECT')
@@ -2022,7 +2060,17 @@ def setup_lookat_eyes(armature, head_name, fwd, up, face_size, mesh_obj=None):
                 continue
             target_vg = obj.vertex_groups.get(eye_name)
             if target_vg is None:
-                target_vg = next((vg for vg in obj.vertex_groups if is_valid_eye_vg(vg.name, is_l)), None)
+                eye_bone = armature.data.bones.get(eye_name)
+                desc_names = {c.name for c in eye_bone.children_recursive} if eye_bone else set()
+                cand_vgs = [vg for vg in obj.vertex_groups if vg.name in desc_names and is_valid_eye_vg(vg.name, is_l)]
+                if not cand_vgs:
+                    cand_vgs = [vg for vg in obj.vertex_groups if is_valid_eye_vg(vg.name, is_l)]
+                # Prefer front iris layer (e.g. Skn_L_EyeF_01) over back layer (EyeB)
+                front_vg = next((vg for vg in cand_vgs if 'eyef' in vg.name.lower()), None)
+                if front_vg is not None:
+                    target_vg = front_vg
+                elif cand_vgs:
+                    target_vg = cand_vgs[0]
             if target_vg:
                 eval_obj = None
                 eval_mesh = None
@@ -2086,6 +2134,24 @@ def setup_lookat_eyes(armature, head_name, fwd, up, face_size, mesh_obj=None):
     bpy.ops.object.mode_set(mode='POSE')
 
     for eye_name, ctl_name, mch_name in PAIRS:
+        pba = armature.pose.bones.get(mch_name)
+        if pba is not None:
+            cl_m = pba.constraints.new('COPY_LOCATION')
+            cl_m.name = "CTRL-EyeAimLoc_Master"
+            cl_m.target = armature
+            cl_m.subtarget = MASTER
+            cl_m.target_space = 'LOCAL'
+            cl_m.owner_space = 'LOCAL'
+            cl_m.use_offset = True
+
+            cl = pba.constraints.new('COPY_LOCATION')
+            cl.name = "CTRL-EyeAimLoc"
+            cl.target = armature
+            cl.subtarget = ctl_name
+            cl.target_space = 'LOCAL'
+            cl.owner_space = 'LOCAL'
+            cl.use_offset = True
+
         pbe = armature.pose.bones.get(eye_name)
         if not pbe:
             continue

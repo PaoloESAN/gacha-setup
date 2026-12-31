@@ -71,6 +71,7 @@ def apply_collection_visibility(rig: Any, visible_collections: Sequence[str]) ->
         wanted.add("Face (Primary)")
     if "Face (Detail)" in wanted:
         wanted.add("Face (Secondary)")
+        wanted.add("Facerig Detail")
 
     updated = 0
     for coll in collections:

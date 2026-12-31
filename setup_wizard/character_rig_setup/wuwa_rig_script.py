@@ -3124,7 +3124,7 @@ def apply_wuwa_bone_collection_visibilities(armature):
         return
 
     collections_to_hide = {
-        "Tweaks", "Pivots & Pins", "Offsets", "Props", "Face (Primary)", "Face (Secondary)",
+        "Tweaks", "Pivots & Pins", "Offsets", "Props", "Face (Primary)",
         "Torso (FK)", "Torso (Tweak)", "Fingers (Detail)", "Fingers (Details)",
         "Arm.L (FK)", "Arm.R (FK)", "Arm.L (Tweak)", "Arm.R (Tweak)",
         "Leg.L (FK)", "Leg.R (FK)", "Leg.L (Tweak)", "Leg.R (Tweak)",
@@ -3132,7 +3132,7 @@ def apply_wuwa_bone_collection_visibilities(armature):
         "Extra", "ORG", "DEF", "MCH", "Deform",
     }
     collections_to_show = {
-        "Face", "Torso (IK)", "Torso", "Fingers", "Arm.L (IK)", "Arm.R (IK)",
+        "Face", "Face (Detail)", "Face (Secondary)", "Torso (IK)", "Torso", "Fingers", "Arm.L (IK)", "Arm.R (IK)",
         "Leg.L (IK)", "Leg.R (IK)", "Root", "Lighting"
     }
 
