@@ -1178,6 +1178,78 @@ def _ake_get_widget_collection(armature):
     return coll
 
 
+def _ake_key_pair_cosine(mesh_obj, key_a, key_b):
+    """Return cosine similarity between two shape-key deltas relative to Basis, or None if zero."""
+    sk = getattr(mesh_obj.data, "shape_keys", None)
+    if sk is None or len(sk.key_blocks) < 2:
+        return None
+    basis = sk.key_blocks[0]
+    ka = sk.key_blocks.get(key_a)
+    kb = sk.key_blocks.get(key_b)
+    if ka is None or kb is None:
+        return None
+    dot = na = nb = 0.0
+    b_data = basis.data
+    a_data = ka.data
+    c_data = kb.data
+    for i in range(len(b_data)):
+        da = a_data[i].co - b_data[i].co
+        db = c_data[i].co - b_data[i].co
+        dot += da.dot(db)
+        na += da.length_squared
+        nb += db.length_squared
+    if na < 1e-12 or nb < 1e-12:
+        return None
+    return dot / ((na * nb) ** 0.5)
+
+
+def _ake_sanitize_highlight_shapekeys(sk_to_meshes):
+    """Drop corrupted eye_highlightoffset / eye_highlighscale shape keys.
+
+    Some AKE FBX exports (e.g. Fluorite) bake Blink_R onto face/brow/eyeshadow
+    and eye_scale_d_L onto iris for all highlight offset/scale keys, so opposing
+    pairs (_u/_d, _l/_r) deform in the exact same direction (cos ~ +1.0) instead
+    of opposite directions (cos ~ -1.0) as on valid highlight cards (Kay, Zhuang Fangyi).
+    """
+    hl_prefixes = ("eye_highlightoffset", "eye_highlighscale", "eye_highlighscale_b")
+    for pref in hl_prefixes:
+        for side in ("R", "L"):
+            u_k = f"{pref}_u_{side}"
+            d_k = f"{pref}_d_{side}"
+            l_k = f"{pref}_l_{side}"
+            r_k = f"{pref}_r_{side}"
+            group_keys = [k for k in (u_k, d_k, l_k, r_k) if k in sk_to_meshes]
+            if not group_keys:
+                continue
+
+            all_meshes = []
+            for k in group_keys:
+                for m in sk_to_meshes.get(k, ()):
+                    if m not in all_meshes:
+                        all_meshes.append(m)
+
+            valid_meshes = []
+            for m in all_meshes:
+                m_low = m.name.lower()
+                if any(tok in m_low for tok in ("face", "brow", "eyeshadow", "lash")) and "iris" not in m_low:
+                    continue
+                cos_ud = _ake_key_pair_cosine(m, u_k, d_k)
+                cos_lr = _ake_key_pair_cosine(m, l_k, r_k)
+                pair_cosines = [c for c in (cos_ud, cos_lr) if c is not None]
+                if not pair_cosines:
+                    continue
+                if any(c > 0.5 for c in pair_cosines):
+                    continue
+                valid_meshes.append(m)
+
+            for k in group_keys:
+                filtered = [m for m in sk_to_meshes.get(k, ()) if m in valid_meshes]
+                if filtered:
+                    sk_to_meshes[k] = filtered
+                else:
+                    sk_to_meshes.pop(k, None)
+
+
 def setup_ake_shapekey_panel(armature, context=None):
     """Build a Genshin-style framed shapekey control panel for AKE models that have facial shape keys.
 
@@ -1202,6 +1274,8 @@ def setup_ake_shapekey_panel(armature, context=None):
     meshes, sk_to_meshes = _ake_collect_shapekey_meshes(armature)
     if not sk_to_meshes:
         return 0
+
+    _ake_sanitize_highlight_shapekeys(sk_to_meshes)
 
     # Filter out rest/default and corrective _ctrl_ keys
     valid_keys = [
