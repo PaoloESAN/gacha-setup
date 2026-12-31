@@ -312,22 +312,53 @@ Motion helpers: `sw_api.motion.parse_vpd_file(path)`, `map_mmd_bones(rig, names)
 ### 10. Character-Scoped Helpers (`api.character`)
 - `resolve_active_armature(context)`
 - `get_meshes(armature)`
-- `get_materials(context, armature)`
+- `get_materials(armature)` or `get_materials(context, armature)`
 - `detect_game(armature)`
 - `resolve_name(armature, fallback=None)`
 - `stamp_game(armature, game_id, char_name=None)`
-- `ensure_node_trees_isolated(armature, materials)`
+- `ensure_node_trees_isolated(armature, materials=None)` (auto-resolves materials when omitted)
 - `apply_physics(context, rig)` / `remove_physics(context, rig)`
 
-### 11. Optional Extension Auto-Updater (`ExtensionUpdateSource`)
+### 11. Universal Multishaders & Filtered Settings Sections
+Register a single shader for **all games** (built-in and future extension games) with `game_id="*"` (or a subset via `game_ids=(...)`), plus an optional `on_apply_shader(armature, meshes, materials, game_id, context)` adapter hook:
+```python
+scope.register_shader(
+    sw_api.ShaderDefinition(
+        id="my_universal_toon",
+        game_id="*",  # appears in every game + Global Settings → Universal Multishader
+        display_name="My Universal Toon",
+        blend_path=str(Path(__file__).parent / "shaders" / "universal.blend"),
+        role_templates={"body": "U_Body", "hair": "U_Hair", "face": "U_Face"},
+        on_apply_shader=adapt_channels_for_game,
+    )
+)
+scope.register_settings_section(
+    sw_api.SettingsSectionSpec(
+        id="my_universal_toon_ui",
+        game_id="*",
+        title="Universal Toon",
+        shader_ids=("my_universal_toon",),  # shown only on rigs using this shader
+        draw_callback=draw_toon_settings,
+    )
+)
+```
+
+### 12. Readiness, Capabilities, Events & Universal Rig Controls
+- **Readiness & version**: `sw_api.version`, `sw_api.is_ready()`, `sw_api.when_ready(register_fn, extension_id=EXT_ID)` (runs immediately if ready, or queues until `setup_wizard.register()` completes), `sw_api.supports("multishader" | "events" | "rig.universal_controls" | ...)`.
+- **Lifecycle events**: `scope.on(event_name, callback)` / `scope.off(...)` / `sw_api.emit(...)` — events: `"api_ready"`, `"character_setup_finished"`, `"rig_generated"`, `"materials_applied"`, `"character_selected"`, `"animation_imported"`. Listeners registered through `scope.on()` are automatically cleaned up on `scope.unregister_all()`.
+- **Universal bone controls**: `sw_api.rig.get_control(rig, "hand.L" | "head" | "hips" | "torso" | ...)` and `sw_api.rig.get_controls(rig, group="fingers" | "fingers.L" | "fingers.R" | "arms" | "legs" | "ik" | "fk" | "torso" | "face" | "all")`.
+- **Validator**: `sw_api.validate_extension(EXT_ID)` inspects all 16 `RegistryHub` registries (including rule-only / resolver-only / Lights+-only extensions).
+
+### 13. Per-Extension Updates (`ExtensionUpdateSource`)
+Registering an `ExtensionUpdateSource` adds a dedicated **Check for Updates** (and **Update** / **Open**) button directly on that extension's card in **Global Settings → Extensions**:
 ```python
 scope.register_extension_updater(
     sw_api.ExtensionUpdateSource(
         extension_id=EXT_ID,
-        display_name="My Extension",
+        name="My Extension",
         current_version="1.0.0",
         update_url="https://api.github.com/repos/user/repo/releases/latest",
-        channel="github_release",
+        update_channel="github_release",
         homepage_url="https://github.com/user/repo",
     )
 )

@@ -426,3 +426,167 @@ def test_remove_extension_by_id_local_pack_and_protected(tmp_path):
     assert not pack_dir.exists()
     assert "my_pack" not in hub.list_extensions()
     assert "MY_PACK_GAME" not in hub.games
+
+
+@pytest.mark.unit
+def test_multishader_and_universal_settings_sections(tmp_path):
+    from setup_wizard.api.registries import RegistryHub
+    from setup_wizard.api.types import GameDefinition, SettingsSectionSpec, ShaderDefinition
+    from setup_wizard.core.user_store import UserConfigStore
+
+    hub = RegistryHub()
+    hub.games.register("GENSHIN_IMPACT", GameDefinition(id="GENSHIN_IMPACT", display_name="GI", builtin=True), builtin=True)
+    hub.games.register("FUTURE_GAME", GameDefinition(id="FUTURE_GAME", display_name="Future Game"), extension_id="ext_g")
+
+    univ = ShaderDefinition(id="universal_toon", game_id="*", display_name="Universal Toon")
+    subset = ShaderDefinition(
+        id="hoyo_toon",
+        game_id="",
+        game_ids=("GENSHIN_IMPACT", "HONKAI_STAR_RAIL"),
+        display_name="HoYo Toon",
+    )
+    hub.shaders.register(univ.id, univ, extension_id="ext_sh")
+    hub.shaders.register(subset.id, subset, extension_id="ext_sh")
+
+    assert univ.is_universal is True
+    assert subset.is_universal is False
+    assert [s.id for s in hub.universal_shaders()] == ["universal_toon"]
+    assert {s.id for s in hub.shaders_for_game("GENSHIN_IMPACT")} == {"universal_toon", "hoyo_toon"}
+    assert {s.id for s in hub.shaders_for_game("FUTURE_GAME")} == {"universal_toon"}
+
+    sec = SettingsSectionSpec(
+        id="univ_sec",
+        game_id="*",
+        title="Universal Toon Settings",
+        shader_ids=("universal_toon",),
+    )
+    hub.settings_sections.register(sec.id, sec, extension_id="ext_sh")
+    assert [s.id for s in hub.settings_sections_for_game("FUTURE_GAME")] == ["univ_sec"]
+
+    store = UserConfigStore(config_dir=tmp_path)
+    store.set_preferred_shader("GENSHIN_IMPACT", "gi_primotoon_v4")
+    assert store.get_preferred_shader("GENSHIN_IMPACT") == "gi_primotoon_v4"
+    store.set_universal_shader_override("universal_toon")
+    assert store.get_universal_shader_override() == "universal_toon"
+    assert store.get_preferred_shader("GENSHIN_IMPACT") == "universal_toon"
+    assert store.get_preferred_shader("FUTURE_GAME") == "universal_toon"
+    store.set_universal_shader_override("")
+    assert store.get_preferred_shader("GENSHIN_IMPACT") == "gi_primotoon_v4"
+
+
+@pytest.mark.unit
+def test_validate_extension_counts_all_16_registries():
+    from setup_wizard.api.registries import RegistryHub
+    from setup_wizard.api.types import MaterialRule
+    from setup_wizard.api.validation import validate_extension
+
+    hub = RegistryHub()
+    rule = MaterialRule(id="only_rule", game_id="*", role="hair", match_material_patterns=("hair",))
+    hub.material_rules.register(rule.id, rule, extension_id="rule_only_ext")
+
+    report = validate_extension("rule_only_ext", hub=hub, check_blender_ops=False)
+    assert report["ok"] is True, report["errors"]
+    assert report["counts"]["material_rules"] == 1
+    assert "texture_resolvers" in report["counts"]
+    assert "lights_plus" in report["counts"]
+
+
+@pytest.mark.unit
+def test_api_readiness_capabilities_and_scoped_events():
+    from setup_wizard import api as sw_api
+    from setup_wizard.api.registries import RegistryHub
+
+    sw_api.clear_events()
+    try:
+        assert sw_api.is_ready() is False
+        assert sw_api.supports("multishader") is True
+        assert sw_api.supports("events") is True
+        assert sw_api.supports("rig.universal_controls") is True
+        assert isinstance(sw_api.version, tuple)
+
+        seen = []
+        assert sw_api.when_ready(lambda: seen.append("queued"), extension_id="ext_ev") is False
+        assert seen == []
+
+        hub = RegistryHub()
+        scope = sw_api.scoped("ext_ev", hub=hub)
+        scope.on("character_setup_finished", lambda **kw: seen.append(("setup", kw.get("game_id"))))
+
+        sw_api.mark_ready()
+        assert sw_api.is_ready() is True
+        assert seen == ["queued"]
+        # Subsequent when_ready fires immediately
+        assert sw_api.when_ready(lambda: seen.append("immediate"), extension_id="ext_ev") is True
+        assert seen == ["queued", "immediate"]
+
+        assert sw_api.emit("character_setup_finished", game_id="GENSHIN_IMPACT") == 1
+        assert seen[-1] == ("setup", "GENSHIN_IMPACT")
+
+        # Unregistering extension cleans up its event listeners automatically
+        removed = scope.unregister_all()
+        assert removed.get("events", 0) >= 1
+        assert sw_api.emit("character_setup_finished", game_id="GENSHIN_IMPACT") == 0
+    finally:
+        sw_api.clear_events()
+
+
+@pytest.mark.unit
+def test_universal_rig_control_map():
+    from types import SimpleNamespace
+    from setup_wizard.api.helpers import RigAPI
+
+    class _FakePoseBones(dict):
+        def __iter__(self):
+            return iter(self.values())
+
+    bone_names = [
+        "root", "torso", "hips", "chest", "neck", "head",
+        "hand_ik.L", "hand_fk.L", "hand_ik.R", "foot_ik.L", "foot_ik.R",
+        "thumb.01_master.L", "f_index.01_master.L", "f_index.01_master.R",
+        "DEF-hand.L", "ORG-head", "MCH-torso",
+    ]
+    pbones = _FakePoseBones({n: SimpleNamespace(name=n) for n in bone_names})
+    fake_rig = SimpleNamespace(pose=SimpleNamespace(bones=pbones))
+
+    assert RigAPI.get_control(fake_rig, "hand.L").name == "hand_ik.L"
+    assert RigAPI.get_control(fake_rig, "hand_fk.L").name == "hand_fk.L"
+    assert RigAPI.get_control(fake_rig, "head").name == "head"
+    assert RigAPI.get_control(fake_rig, "hips").name == "hips"
+
+    fingers_l = RigAPI.get_controls(fake_rig, group="fingers.L")
+    assert set(fingers_l.keys()) == {"thumb.01_master.L", "f_index.01_master.L"}
+    fingers_all = RigAPI.get_controls(fake_rig, group="fingers")
+    assert "f_index.01_master.R" in fingers_all
+    assert "DEF-hand.L" not in fingers_all
+
+    ik_ctrls = RigAPI.get_controls(fake_rig, group="ik")
+    assert set(ik_ctrls.keys()) == {"hand_ik.L", "hand_ik.R", "foot_ik.L", "foot_ik.R"}
+
+
+@pytest.mark.unit
+def test_per_extension_check_one(tmp_path):
+    from setup_wizard.api.registries import RegistryHub
+    from setup_wizard.api.types import ExtensionUpdateSource
+    from setup_wizard.extensions.updater import ExtensionUpdateManager
+
+    hub = RegistryHub()
+    src = ExtensionUpdateSource(
+        extension_id="my_github_ext",
+        name="My GitHub Ext",
+        current_version="1.0.0",
+        update_url="https://api.github.com/repos/owner/repo/releases/latest",
+        is_local_pack=True,
+    )
+    hub.extension_updaters.register(src.extension_id, src, extension_id="my_github_ext")
+
+    fake_payload = b'{"tag_name": "v1.2.0", "html_url": "https://github.com/owner/repo/releases/tag/v1.2.0"}'
+    mgr = ExtensionUpdateManager(
+        status_path=tmp_path / "ext_status.json",
+        fetcher=lambda _url, _timeout=6.0: fake_payload,
+    )
+    res = mgr.check_one("my_github_ext", hub=hub)
+    assert res is not None
+    assert res.update_available is True
+    assert res.latest_version == "v1.2.0"
+    assert mgr.check_one("no_updater_ext", hub=hub) is None
+

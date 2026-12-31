@@ -415,6 +415,18 @@ if bpy is not None:
             return False
         return True
 
+    _UNIVERSAL_SHADER_ENUM_CACHE = []
+
+    def _universal_shader_items(self, context):
+        global _UNIVERSAL_SHADER_ENUM_CACHE
+        hub = get_registry_hub()
+        items = [("NONE", "Per-Game Defaults", "Use each game's own default shader")]
+        for s in hub.universal_shaders():
+            if _shader_is_compatible(s):
+                items.append((s.id, s.display_name or s.id, f"Universal multishader: {s.display_name or s.id}"))
+        _UNIVERSAL_SHADER_ENUM_CACHE = items
+        return _UNIVERSAL_SHADER_ENUM_CACHE
+
     def _gi_shader_items(self, context):
         global _GI_SHADER_ENUM_CACHE
         hub = get_registry_hub()
@@ -498,6 +510,11 @@ if bpy is not None:
         )
 
         # Shaders tab
+        universal_shader_override: EnumProperty(
+            name="Universal Shader (All Games)",
+            description="Optional multishader override applied across all games (built-in and extension games)",
+            items=lambda self, context: _universal_shader_items(self, context),
+        )
         gi_default_shader: EnumProperty(
             name="Genshin Impact",
             description="Default shader used when setting up Genshin Impact characters",
@@ -647,6 +664,14 @@ if bpy is not None:
                         pass
 
             gi_pref = store.get_preferred_shader("GENSHIN_IMPACT")
+            univ_pref = store.get_universal_shader_override() or "NONE"
+            try:
+                self.universal_shader_override = univ_pref
+            except Exception:
+                try:
+                    self.universal_shader_override = "NONE"
+                except Exception:
+                    pass
             if gi_pref:
                 try:
                     self.gi_default_shader = gi_pref
@@ -705,7 +730,10 @@ if bpy is not None:
             new_cfg = dialog_fields_to_rig_config(fields, existing_widget_overrides=existing.widget_overrides)
             store.save_rig_config(new_cfg)
 
-            # 3. Save GI & ZZZ default shaders and sync active scene dropdowns
+            # 3. Save Universal override + GI / ZZZ / SP default shaders
+            univ_val = getattr(self, "universal_shader_override", "NONE")
+            store.set_universal_shader_override("" if univ_val in ("", "NONE") else univ_val)
+
             if self.gi_default_shader:
                 store.set_preferred_shader("GENSHIN_IMPACT", self.gi_default_shader)
                 if hasattr(context.scene, "gi_shader_type"):
@@ -856,6 +884,12 @@ if bpy is not None:
             layout = self.layout
             hub = get_registry_hub()
 
+            univ_shaders = [s for s in hub.universal_shaders() if _shader_is_compatible(s)]
+            if univ_shaders:
+                box_univ = layout.box()
+                box_univ.label(text="Universal Multishader (All Games)", icon="WORLD")
+                box_univ.prop(self, "universal_shader_override", text="All Games")
+
             box_shd = layout.box()
             box_shd.label(text="Default Shaders", icon="SHADING_RENDERED")
             box_shd.prop(self, "gi_default_shader", text="Genshin Impact")
@@ -1003,6 +1037,7 @@ if bpy is not None:
                         title = f"{title}  ({util_count} utilities)"
 
                     card = box_ext.box()
+                    upd_source = hub.extension_updaters.get(eid)
                     res = upd_results.get(eid)
                     row_ext = card.row(align=True)
                     if res is not None and res.update_available:
@@ -1015,6 +1050,13 @@ if bpy is not None:
                             link_btn.url = res.homepage_url or res.download_url
                     else:
                         row_ext.label(text=title, icon="CHECKMARK")
+                    if upd_source is not None:
+                        chk_btn = row_ext.operator(
+                            "gacha.check_extension_update",
+                            text="Check for Updates",
+                            icon="FILE_REFRESH",
+                        )
+                        chk_btn.extension_id = eid
                     rem_btn = row_ext.operator("gacha.remove_extension", text="", icon="TRASH")
                     rem_btn.extension_id = eid
                     rem_btn.display_name = display_name
@@ -1346,6 +1388,34 @@ if bpy is not None:
             refresh_settings_categories_cache(prefs.hidden_settings_categories)
             return {"FINISHED"}
 
+    class GACHA_OT_CheckExtensionUpdate(Operator):
+        """Check for updates for a single extension that has a registered update source"""
+
+        bl_idname = "gacha.check_extension_update"
+        bl_label = "Check Extension for Updates"
+
+        extension_id: StringProperty(default="")
+
+        def execute(self, context):
+            from setup_wizard.extensions.updater import get_extension_update_manager
+
+            eid = (self.extension_id or "").strip()
+            if not eid:
+                self.report({"WARNING"}, "No extension specified.")
+                return {"CANCELLED"}
+            mgr = get_extension_update_manager()
+            res = mgr.check_one(eid)
+            if res is None:
+                self.report({"WARNING"}, f"No update source registered for '{eid}'.")
+                return {"CANCELLED"}
+            if res.error:
+                self.report({"WARNING"}, f"{res.name}: update check failed ({res.error})")
+            elif res.update_available:
+                self.report({"INFO"}, f"{res.name}: {res.latest_version} available (current: {res.current_version})")
+            else:
+                self.report({"INFO"}, f"{res.name} is up to date ({res.current_version}).")
+            return {"FINISHED"}
+
     class GACHA_OT_UpdateExtensions(Operator):
         """Update local extension packs with available updates (or open external addon links)"""
 
@@ -1405,6 +1475,7 @@ if bpy is not None:
         GACHA_OT_SetAllUtilitiesVisibility,
         GACHA_OT_ToggleSettingsCategory,
         GACHA_OT_SetAllSettingsCategoriesVisibility,
+        GACHA_OT_CheckExtensionUpdate,
         GACHA_OT_UpdateExtensions,
         GACHA_OT_ResetRigDefaults,
         GACHA_OT_ResetRigLayersDefaults,

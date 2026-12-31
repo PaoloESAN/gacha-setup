@@ -108,18 +108,46 @@ class UserConfigStore:
         data["overrides"] = [ov.to_dict() for ov in overrides]
         self._write_json(self.shader_defaults_path, data)
 
+    def get_universal_shader_override(self) -> Optional[str]:
+        """Return the active universal multishader override ID (applies to all games), or None."""
+        data = self._read_json_safe(self.shader_defaults_path)
+        preferred = data.get("preferred_shaders", {})
+        if not isinstance(preferred, dict):
+            return None
+        val = preferred.get("*")
+        return str(val) if val else None
+
+    def set_universal_shader_override(self, shader_id: str) -> None:
+        """Set or clear (empty string) the universal multishader override for all games."""
+        data = self._read_json_safe(self.shader_defaults_path)
+        preferred = data.setdefault("preferred_shaders", {})
+        sid = str(shader_id or "").strip()
+        if sid:
+            preferred["*"] = sid
+        else:
+            preferred.pop("*", None)
+        self._write_json(self.shader_defaults_path, data)
+
     def get_preferred_shader(self, game_id: str) -> Optional[str]:
         data = self._read_json_safe(self.shader_defaults_path)
         preferred = data.get("preferred_shaders", {})
         if not isinstance(preferred, dict):
             return None
+        universal = preferred.get("*")
+        if universal:
+            return str(universal)
         val = preferred.get(str(game_id).strip().upper())
         return str(val) if val else None
 
     def set_preferred_shader(self, game_id: str, shader_id: str) -> None:
         data = self._read_json_safe(self.shader_defaults_path)
         preferred = data.setdefault("preferred_shaders", {})
-        preferred[str(game_id).strip().upper()] = str(shader_id)
+        key = "*" if str(game_id).strip() == "*" else str(game_id).strip().upper()
+        sid = str(shader_id or "").strip()
+        if sid:
+            preferred[key] = sid
+        else:
+            preferred.pop(key, None)
         self._write_json(self.shader_defaults_path, data)
 
     # -- General UI preferences (cached in memory for fast Panel/Menu draw) --

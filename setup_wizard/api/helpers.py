@@ -395,6 +395,15 @@ class RigAPI:
         from setup_wizard.character_rig_setup.rig_ui_utils import find_target_armature
         from setup_wizard.ui.character_settings_utils import stamp_rig_game
 
+        try:
+            import addon_utils
+
+            _loaded_default, loaded_state = addon_utils.check("rigify")
+            if not loaded_state:
+                bpy.ops.preferences.addon_enable(module="rigify")
+        except Exception:
+            pass
+
         target_name = getattr(armature, "name", "") if armature is not None else ""
         if armature is not None and hasattr(context, "view_layer"):
             try:
@@ -421,7 +430,151 @@ class RigAPI:
                 RigAPI.apply_config(final_rig, config, game_id=stamp_game_id or base_game_type, hub=hub)
             if callable(on_after_rig):
                 on_after_rig(final_rig, context)
+            try:
+                from setup_wizard.api.events import emit_event
+                emit_event(
+                    "rig_generated",
+                    armature=final_rig,
+                    game_id=stamp_game_id or base_game_type,
+                    context=context,
+                )
+            except Exception:
+                pass
         return final_rig
+
+    # Canonical control names -> ordered fallback bone names across Rigify & game rigs
+    UNIVERSAL_CONTROL_ALIASES: Dict[str, Tuple[str, ...]] = {
+        "root": ("root", "Root", "root.002", "c_pos"),
+        "torso": ("torso", "Torso", "c_root_master.x", "Bip001 Pelvis", "Hips"),
+        "hips": ("hips", "torso", "Hips", "pelvis", "Bip001 Pelvis"),
+        "chest": ("chest", "spine_fk.002", "spine_fk.003", "UpperChest", "Chest", "Bip001 Spine2"),
+        "spine": ("spine_fk.001", "spine_fk", "Spine", "Bip001 Spine"),
+        "neck": ("neck", "Neck", "Bip001 Neck"),
+        "head": ("head", "Head", "Bip001 Head"),
+        "eyes": ("eyes", "CTRL_Eyes", "Eyes", "eye_target", "c_eye_target.x"),
+        "eye.L": ("eye.L", "eye_L", "Eye_L", "c_eye.l"),
+        "eye.R": ("eye.R", "eye_R", "Eye_R", "c_eye.r"),
+        "shoulder.L": ("shoulder.L", "clavicle.L", "Shoulder_L", "Bip001 L Clavicle"),
+        "shoulder.R": ("shoulder.R", "clavicle.R", "Shoulder_R", "Bip001 R Clavicle"),
+        "upper_arm.L": ("upper_arm_fk.L", "upper_arm.L", "UpperArm_L", "Bip001 L UpperArm"),
+        "upper_arm.R": ("upper_arm_fk.R", "upper_arm.R", "UpperArm_R", "Bip001 R UpperArm"),
+        "forearm.L": ("forearm_fk.L", "forearm.L", "LowerArm_L", "Bip001 L Forearm"),
+        "forearm.R": ("forearm_fk.R", "forearm.R", "LowerArm_R", "Bip001 R Forearm"),
+        "hand.L": ("hand_ik.L", "hand_fk.L", "hand.L", "Hand_L", "Bip001 L Hand"),
+        "hand.R": ("hand_ik.R", "hand_fk.R", "hand.R", "Hand_R", "Bip001 R Hand"),
+        "hand_ik.L": ("hand_ik.L", "hand_ik_L", "c_hand_ik.l"),
+        "hand_ik.R": ("hand_ik.R", "hand_ik_R", "c_hand_ik.r"),
+        "hand_fk.L": ("hand_fk.L", "hand_fk_L", "c_hand_fk.l"),
+        "hand_fk.R": ("hand_fk.R", "hand_fk_R", "c_hand_fk.r"),
+        "arm_pole.L": ("upper_arm_ik_target.L", "arm_pole.L", "c_arms_pole.l"),
+        "arm_pole.R": ("upper_arm_ik_target.R", "arm_pole.R", "c_arms_pole.r"),
+        "thigh.L": ("thigh_fk.L", "thigh.L", "Thigh_L", "Bip001 L Thigh"),
+        "thigh.R": ("thigh_fk.R", "thigh.R", "Thigh_R", "Bip001 R Thigh"),
+        "shin.L": ("shin_fk.L", "shin.L", "Shin_L", "Calf_L", "Bip001 L Calf"),
+        "shin.R": ("shin_fk.R", "shin.R", "Shin_R", "Calf_R", "Bip001 R Calf"),
+        "foot.L": ("foot_ik.L", "foot_fk.L", "foot.L", "Foot_L", "Bip001 L Foot"),
+        "foot.R": ("foot_ik.R", "foot_fk.R", "foot.R", "Foot_R", "Bip001 R Foot"),
+        "foot_ik.L": ("foot_ik.L", "foot_ik_L", "c_foot_ik.l"),
+        "foot_ik.R": ("foot_ik.R", "foot_ik_R", "c_foot_ik.r"),
+        "foot_fk.L": ("foot_fk.L", "foot_fk_L", "c_foot_fk.l"),
+        "foot_fk.R": ("foot_fk.R", "foot_fk_R", "c_foot_fk.r"),
+        "toe.L": ("toe_fk.L", "toe_ik.L", "toe.L", "Toe_L", "Bip001 L Toe0"),
+        "toe.R": ("toe_fk.R", "toe_ik.R", "toe.R", "Toe_R", "Bip001 R Toe0"),
+        "leg_pole.L": ("thigh_ik_target.L", "leg_pole.L", "c_leg_pole.l"),
+        "leg_pole.R": ("thigh_ik_target.R", "leg_pole.R", "c_leg_pole.r"),
+    }
+
+    UNIVERSAL_CONTROL_GROUPS: Dict[str, Tuple[str, ...]] = {
+        "torso": ("root", "torso", "hips", "spine", "chest", "neck", "head"),
+        "arms": (
+            "shoulder.L", "shoulder.R",
+            "upper_arm.L", "upper_arm.R",
+            "forearm.L", "forearm.R",
+            "hand.L", "hand.R",
+            "arm_pole.L", "arm_pole.R",
+        ),
+        "legs": (
+            "thigh.L", "thigh.R",
+            "shin.L", "shin.R",
+            "foot.L", "foot.R",
+            "toe.L", "toe.R",
+            "leg_pole.L", "leg_pole.R",
+        ),
+        "ik": (
+            "hand_ik.L", "hand_ik.R", "arm_pole.L", "arm_pole.R",
+            "foot_ik.L", "foot_ik.R", "leg_pole.L", "leg_pole.R",
+        ),
+        "fk": (
+            "upper_arm.L", "upper_arm.R", "forearm.L", "forearm.R", "hand_fk.L", "hand_fk.R",
+            "thigh.L", "thigh.R", "shin.L", "shin.R", "foot_fk.L", "foot_fk.R",
+        ),
+        "face": ("head", "eyes", "eye.L", "eye.R"),
+    }
+
+    @staticmethod
+    def get_control(armature: Any, canonical_name: str) -> Any:
+        """Resolve a universal pose-bone control (e.g. ``'hand.L'``, ``'head'``, ``'hips'``) on any rig."""
+        if armature is None or not getattr(armature, "pose", None):
+            return None
+        pbones = armature.pose.bones
+        raw = str(canonical_name or "").strip()
+        if not raw:
+            return None
+        # 1. Canonical alias list
+        candidates = RigAPI.UNIVERSAL_CONTROL_ALIASES.get(raw)
+        if candidates:
+            for cand in candidates:
+                pb = pbones.get(cand)
+                if pb is not None:
+                    return pb
+        # 2. Direct exact match
+        pb = pbones.get(raw)
+        if pb is not None:
+            return pb
+        # 3. Case-insensitive fallback
+        low = raw.lower()
+        for pb in pbones:
+            if pb.name.lower() == low:
+                return pb
+        return None
+
+    @staticmethod
+    def get_controls(armature: Any, group: str = "all") -> Dict[str, Any]:
+        """Return a mapping ``{control_name: PoseBone}`` for a universal control group.
+
+        Supported groups: ``"all"``, ``"torso"``, ``"arms"``, ``"legs"``, ``"ik"``,
+        ``"fk"``, ``"face"``, ``"fingers"``, ``"fingers.L"``, ``"fingers.R"``.
+        """
+        if armature is None or not getattr(armature, "pose", None):
+            return {}
+        grp = str(group or "all").strip().lower()
+        result: Dict[str, Any] = {}
+
+        if grp in ("fingers", "fingers.l", "fingers.r"):
+            finger_prefixes = ("thumb", "f_index", "f_middle", "f_ring", "f_pinky", "palm")
+            side_suffix = ".l" if grp == "fingers.l" else (".r" if grp == "fingers.r" else "")
+            for pb in armature.pose.bones:
+                low = pb.name.lower()
+                if low.startswith(("def-", "org-", "mch-")):
+                    continue
+                if any(low.startswith(pref) for pref in finger_prefixes):
+                    if not side_suffix or low.endswith(side_suffix):
+                        result[pb.name] = pb
+            return result
+
+        if grp == "all":
+            for canonical in RigAPI.UNIVERSAL_CONTROL_ALIASES:
+                pb = RigAPI.get_control(armature, canonical)
+                if pb is not None:
+                    result[canonical] = pb
+            return result
+
+        names = RigAPI.UNIVERSAL_CONTROL_GROUPS.get(grp, ())
+        for canonical in names:
+            pb = RigAPI.get_control(armature, canonical)
+            if pb is not None:
+                result[canonical] = pb
+        return result
 
 
 class CharacterAPI:
@@ -444,7 +597,12 @@ class CharacterAPI:
     def get_materials(context: Any = None, armature: Any = None) -> List[Any]:
         from setup_wizard.ui.character_settings_utils import get_character_materials
 
-        return list(get_character_materials(context=context, arm=armature))
+        # Allow calling either get_materials(armature) or get_materials(context, armature)
+        if armature is None and context is not None and hasattr(context, "type") and not hasattr(context, "scene"):
+            armature = context
+            context = None
+        _arm, mats = get_character_materials(context=context, arm=armature)
+        return list(mats or ())
 
     @staticmethod
     def detect_game(armature: Any) -> Optional[str]:
@@ -465,10 +623,15 @@ class CharacterAPI:
         stamp_rig_game(armature, game_name, char_name=char_name)
 
     @staticmethod
-    def ensure_node_trees_isolated(armature: Any, materials: Sequence[Any], force: bool = False) -> Any:
+    def ensure_node_trees_isolated(
+        armature: Any,
+        materials: Optional[Sequence[Any]] = None,
+        force: bool = False,
+    ) -> Any:
         from setup_wizard.ui.character_settings_utils import ensure_character_node_trees_isolated
 
-        return ensure_character_node_trees_isolated(armature, materials, force=force)
+        mats = list(materials) if materials is not None else CharacterAPI.get_materials(armature)
+        return ensure_character_node_trees_isolated(armature, mats, force=force)
 
     @staticmethod
     def apply_physics(context: Any, rig: Any = None) -> Any:
@@ -612,6 +775,7 @@ class MaterialsAPI:
         armature: Any,
         shader_id: str,
         *,
+        game_id: Optional[str] = None,
         textures_dir: Optional[str | Path] = None,
         hub: Optional[RegistryHub] = None,
     ) -> Dict[str, Any]:
@@ -621,6 +785,17 @@ class MaterialsAPI:
         sdef = target_hub.shaders.get(shader_id)
         if sdef is None:
             raise ValueError(f"Unknown shader_id: '{shader_id}'")
+
+        # Resolve the character's actual game_id (crucial for universal multishaders with game_id="*")
+        effective_game_id = str(game_id or "").strip().upper()
+        if not effective_game_id:
+            try:
+                from setup_wizard.ui.character_settings_utils import detect_armature_game
+                effective_game_id = str(detect_armature_game(armature) or "").strip().upper()
+            except Exception:
+                effective_game_id = ""
+        if not effective_game_id and not sdef.is_universal:
+            effective_game_id = str(sdef.game_id or "").strip().upper()
 
         from setup_wizard.materials.scope import _is_helper_obj
 
@@ -696,7 +871,7 @@ class MaterialsAPI:
                     continue
                 carried_imgs = _extract_images_by_slot(orig_mat)
                 match = MaterialsAPI.classify_material(
-                    sdef.game_id, shader_id, orig_name, hub=target_hub
+                    effective_game_id or sdef.game_id, shader_id, orig_name, hub=target_hub
                 )
                 role = match.role
                 tmpl_name = sdef.role_templates.get(role, "") if sdef.role_templates else ""
@@ -756,7 +931,7 @@ class MaterialsAPI:
             if textures_dir is not None:
                 resolved = MaterialsAPI.detect_textures(
                     textures_dir,
-                    game_id=sdef.game_id,
+                    game_id=effective_game_id or sdef.game_id,
                     shader_id=shader_id,
                     material_name=orig_name,
                     hub=target_hub,
@@ -767,12 +942,46 @@ class MaterialsAPI:
                         new_mat, remaining, shader_id=shader_id, hub=target_hub
                     )
 
-        return {
+        # Stamp active shader ID on the armature for O(1) SettingsSectionSpec(shader_ids=...) filtering
+        try:
+            armature["gacha_active_shader_id"] = str(shader_id)
+            if getattr(armature, "data", None) is not None:
+                armature.data["gacha_active_shader_id"] = str(shader_id)
+        except Exception:
+            pass
+
+        # Invoke optional shader-specific game adapter hook (e.g., multishader channel mapping)
+        if callable(getattr(sdef, "on_apply_shader", None)):
+            applied_mats = [entry[0] for entry in replaced_map.values()]
+            sdef.on_apply_shader(
+                armature=armature,
+                meshes=meshes,
+                materials=applied_mats,
+                game_id=effective_game_id,
+                context=context,
+            )
+
+        result = {
             "shader_id": shader_id,
+            "game_id": effective_game_id,
             "materials_replaced": materials_replaced,
             "materials": classified,
             "textures_bound": bound_total,
         }
+        try:
+            from setup_wizard.api.events import emit_event
+            emit_event(
+                "materials_applied",
+                armature=armature,
+                meshes=meshes,
+                shader_id=shader_id,
+                game_id=effective_game_id,
+                result=result,
+                context=context,
+            )
+        except Exception:
+            pass
+        return result
 
 
 class FaceRigAPI:
@@ -1024,6 +1233,18 @@ class ExtensionScope:
         from setup_wizard import api as sw_api
 
         return sw_api.register_ui_slot(spec, extension_id=self.extension_id, hub=self._target())
+
+    def on(self, event_name: str, callback: Callable[..., Any]) -> Callable[..., Any]:
+        """Subscribe to a Gacha Setup lifecycle event (auto-cleaned on ``unregister_all()``)."""
+        from setup_wizard.api.events import on_event
+
+        return on_event(event_name, callback, extension_id=self.extension_id)
+
+    def off(self, event_name: str, callback: Callable[..., Any]) -> int:
+        """Unsubscribe a callback previously registered with ``scope.on()``."""
+        from setup_wizard.api.events import off_event
+
+        return off_event(event_name, callback, extension_id=self.extension_id)
 
     def unregister_all(self) -> Dict[str, int]:
         from setup_wizard import api as sw_api

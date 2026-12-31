@@ -194,15 +194,17 @@ class RegistryHub:
         return sorted(found)
 
     def shaders_for_game(self, game_id: str) -> List[ShaderDefinition]:
-        norm = str(game_id).strip().upper()
-        return [s for s in self.shaders.values() if s.game_id.strip().upper() == norm]
+        return [s for s in self.shaders.values() if s.applies_to_game(game_id)]
+
+    def universal_shaders(self) -> List[ShaderDefinition]:
+        return [s for s in self.shaders.values() if s.is_universal]
 
     def material_rules_for(self, game_id: str, shader_id: str = "") -> List[MaterialRule]:
         norm_game = str(game_id).strip().upper()
         norm_shader = str(shader_id).strip()
         rules = [
             r for r in self.material_rules.values()
-            if (not r.game_id or r.game_id.strip().upper() == norm_game)
+            if (not r.game_id or r.game_id.strip().upper() in ("*", "ALL", norm_game))
             and (not r.shader_id or not norm_shader or r.shader_id == norm_shader)
         ]
         return sorted(rules, key=lambda r: (r.priority, r.id))
@@ -212,14 +214,13 @@ class RegistryHub:
         norm_shader = str(shader_id).strip()
         specs = [
             t for t in self.texture_resolvers.values()
-            if (not t.game_id or t.game_id.strip().upper() == norm_game)
+            if (not t.game_id or t.game_id.strip().upper() in ("*", "ALL", norm_game))
             and (not t.shader_id or not norm_shader or t.shader_id == norm_shader)
         ]
         return sorted(specs, key=lambda t: (t.priority, t.id))
 
     def settings_sections_for_game(self, game_id: str) -> List[SettingsSectionSpec]:
-        norm = str(game_id).strip().upper()
-        sections = [s for s in self.settings_sections.values() if s.game_id.strip().upper() == norm]
+        sections = [s for s in self.settings_sections.values() if s.applies_to_game(game_id)]
         return sorted(sections, key=lambda s: (s.order, s.id))
 
     def rig_modifiers_for_game(self, game_id: str = "") -> List[object]:

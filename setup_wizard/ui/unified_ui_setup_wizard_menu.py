@@ -38,23 +38,6 @@ class CSW_PT_Updates_Popover(Panel):
             layout.separator(factor=0.3)
             layout.prop(settings, "auto_check_update", text="Auto-check for Updates")
             layout.prop(settings, "include_beta_updates", text="Include Beta Versions")
-            layout.prop(settings, "check_extension_updates", text="Check Extension Updates")
-
-        try:
-            from setup_wizard.api.registries import get_registry_hub
-            from setup_wizard.extensions.updater import get_extension_update_manager
-
-            sources = get_registry_hub().extension_updaters.values()
-            if sources:
-                mgr = get_extension_update_manager()
-                avail = mgr.get_available_updates()
-                layout.separator(factor=0.3)
-                if avail:
-                    layout.label(text=f"Extensions: {len(avail)} update(s) ready", icon="IMPORT")
-                else:
-                    layout.label(text=f"Extensions: {len(sources)} up to date", icon="CHECKMARK")
-        except Exception:
-            pass
 
 
 class CSW_PT_Updater_UI_Layout(Panel):

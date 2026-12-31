@@ -276,8 +276,18 @@ def draw_registered_extension_sections(
     """Draw any extension-registered SettingsSectionSpecs (and character profile UI) for ``game_id``."""
     target_hub = hub or get_registry_hub()
     sections = target_hub.settings_sections_for_game(game_id)
+    active_shader_id = str(read_armature_prop_compat(arm, "gacha_active_shader_id", default="") or "")
     drawn = 0
     for sec in sections:
+        if getattr(sec, "shader_ids", ()) and active_shader_id not in sec.shader_ids:
+            continue
+        poll_fn = getattr(sec, "poll", None)
+        if callable(poll_fn):
+            try:
+                if not poll_fn(context, arm):
+                    continue
+            except Exception:
+                continue
         cat_id, _cat_label, _cat_icon = resolve_section_category(sec)
         if cat_id and not is_settings_category_visible(cat_id):
             continue

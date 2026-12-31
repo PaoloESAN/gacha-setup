@@ -553,9 +553,19 @@ else:
             _sp_rescue.register()
         except Exception as e:
             print(f"[GACHA SETUP] SP rescue register notice: {e}")
+        try:
+            from setup_wizard.api.events import mark_ready as _mark_api_ready
+            _mark_api_ready()
+        except Exception as e:
+            print(f"[GACHA SETUP] API ready signal notice: {e}")
 
 
     def unregister():
+        try:
+            from setup_wizard.api.events import mark_not_ready as _mark_api_not_ready
+            _mark_api_not_ready()
+        except Exception:
+            pass
         global _EXTENSION_LOADER
         if _EXTENSION_LOADER is not None:
             try:

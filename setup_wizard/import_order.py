@@ -165,11 +165,26 @@ def _maybe_apply_extension_shader_non_isolated(game_type, file_directory=None):
             return
         tex_dir = file_directory or scene.get("setup_wizard_imported_model_dir") or None
         res = sw_api.materials.apply_shader_to_character(
-            bpy.context, target_arm, selected_shader_id, textures_dir=tex_dir
+            bpy.context,
+            target_arm,
+            selected_shader_id,
+            game_id=game_type,
+            textures_dir=tex_dir,
         )
         print(f"[GACHA SETUP] Applied extension shader '{selected_shader_id}': {res}")
     except Exception as exc:
         print(f"[GACHA SETUP] Extension shader apply notice: {exc!r}")
+    finally:
+        try:
+            from setup_wizard.api.events import emit_event
+            emit_event(
+                "character_setup_finished",
+                game_id=game_type,
+                character_directory=file_directory or "",
+                context=bpy.context,
+            )
+        except Exception:
+            pass
 
 
 def invoke_next_step_ui(

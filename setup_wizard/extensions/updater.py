@@ -254,6 +254,24 @@ class ExtensionUpdateManager:
                 error=str(exc),
             )
 
+    def check_one(
+        self,
+        extension_id: str,
+        hub: Optional[RegistryHub] = None,
+    ) -> Optional[ExtensionUpdateResult]:
+        """Check updates for a single registered extension and persist the result."""
+        target = hub or get_registry_hub()
+        source = target.extension_updaters.get(extension_id)
+        if source is None:
+            return None
+        res = self.check_source(source)
+        with self._lock:
+            self._results[source.extension_id] = res
+            self._last_check_ts = time.time()
+            self._last_check_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            self._save_status()
+        return res
+
     def check_all(self, hub: Optional[RegistryHub] = None) -> Dict[str, ExtensionUpdateResult]:
         target = hub or get_registry_hub()
         sources = target.extension_updaters.values()

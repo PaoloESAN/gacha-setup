@@ -274,14 +274,6 @@ class AddonUpdaterCheckNow(bpy.types.Operator):
         # bool input. If true: update ready, if false: no update ready.
         updater.check_for_update_now(ui_refresh)
 
-        if getattr(settings, "check_extension_updates", False):
-            try:
-                from setup_wizard.extensions.updater import get_extension_update_manager
-
-                get_extension_update_manager().check_all_async()
-            except Exception:
-                pass
-
         return {'FINISHED'}
 
 
@@ -817,19 +809,6 @@ def check_for_update_background():
     # Input is an optional callback function. This function should take a bool
     # input, if true: update ready, if false: no update ready.
     updater.check_for_update_async(background_update_callback)
-
-    if settings.auto_check_update and getattr(settings, "check_extension_updates", False):
-        try:
-            from setup_wizard.extensions.updater import get_extension_update_manager
-
-            interval_days = max(
-                1,
-                int(getattr(settings, "updater_interval_days", 1))
-                + int(getattr(settings, "updater_interval_months", 0)) * 30,
-            )
-            get_extension_update_manager().check_if_due(interval_days=interval_days)
-        except Exception:
-            pass
 
     ran_background_check = True
 

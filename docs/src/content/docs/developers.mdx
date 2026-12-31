@@ -483,5 +483,43 @@ Safe to call inside `Panel.draw()` and `SettingsSectionSpec.draw_callback`.
 | `sw_api.engine.is_goo_engine()` | Returns `True` when running inside Goo Engine instead of standard Blender. |
 | `sw_api.engine.apply_goo_link_variants(mat)` | Switches shader links to Goo Engine native nodes on a single material. |
 | `sw_api.engine.setup_compositor(context, mode)` | Configures the scene compositor preset cleanly. |
-| `scope.register_extension_updater(ExtensionUpdateSource(...))` | Connects your extension to Gacha Setup's unified **Check for Updates** button via GitHub Releases. |
+| `scope.register_extension_updater(ExtensionUpdateSource(...))` | Adds a dedicated **Check for Updates** (and **Update** / **Open**) button directly on your extension's card in **Global Settings → Extensions**. |
+
+### Universal Multishaders (`game_id="*"`) & Shader-Filtered Settings
+
+Register one `ShaderDefinition` for **every game** (all 11 built-in games plus any future extension game) with `game_id="*"` (or a subset via `game_ids=(...)`), and optionally pair it with a shader-filtered `SettingsSectionSpec`:
+
+```python
+scope.register_shader(
+    sw_api.ShaderDefinition(
+        id="my_universal_toon",
+        game_id="*",  # appears in every game + Global Settings → Universal Multishader
+        display_name="My Universal Toon",
+        blend_path=str(Path(__file__).parent / "shaders" / "universal.blend"),
+        role_templates={"body": "U_Body", "hair": "U_Hair", "face": "U_Face"},
+        on_apply_shader=adapt_channels_for_game,  # optional (armature, meshes, materials, game_id, context)
+    )
+)
+scope.register_settings_section(
+    sw_api.SettingsSectionSpec(
+        id="my_universal_toon_ui",
+        game_id="*",
+        title="Universal Toon",
+        shader_ids=("my_universal_toon",),  # shown only on rigs using this shader
+        draw_callback=draw_toon_settings,
+    )
+)
+```
+
+### Readiness, Lifecycle Events & Universal Rig Controls
+
+| API | What it does |
+| --- | --- |
+| `sw_api.version` / `sw_api.is_ready()` / `sw_api.supports(feature)` | Inspect addon version, initialization state, and supported API capabilities (`"multishader"`, `"events"`, `"rig.universal_controls"`, etc.). |
+| `sw_api.when_ready(callback, extension_id=EXT_ID)` | Runs `callback()` immediately if Gacha Setup is ready, or queues it until `setup_wizard.register()` completes (no manual `bpy.app.timers` retry loop needed). |
+| `scope.on(event, cb)` / `scope.off(event, cb)` / `sw_api.emit(event, ...)` | Subscribe to lifecycle events (`"api_ready"`, `"character_setup_finished"`, `"rig_generated"`, `"materials_applied"`, `"character_selected"`, `"animation_imported"`). Cleaned up automatically on `scope.unregister_all()`. |
+| `sw_api.rig.get_control(rig, name)` | Resolves canonical controls (`"hand.L"`, `"head"`, `"hips"`, `"torso"`, `"foot.R"`, etc.) across any game rig. |
+| `sw_api.rig.get_controls(rig, group=...)` | Returns `{name: PoseBone}` for `"fingers"`, `"fingers.L"`, `"fingers.R"`, `"arms"`, `"legs"`, `"ik"`, `"fk"`, `"torso"`, `"face"`, or `"all"`. |
+| `sw_api.validate_extension(EXT_ID)` | Validates all 16 `RegistryHub` registries (including rule-only, resolver-only, and `Lights+`-only extensions). |
+
 

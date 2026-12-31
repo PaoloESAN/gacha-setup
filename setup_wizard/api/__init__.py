@@ -12,6 +12,26 @@ from dataclasses import replace
 from typing import Dict
 
 from setup_wizard.api.engine import EngineAPI, engine
+from setup_wizard.api.events import (
+    API_CAPABILITIES,
+    KNOWN_EVENTS,
+    clear_events,
+    emit_event as emit,
+    is_ready,
+    mark_not_ready,
+    mark_ready,
+    off_event as off,
+    on_event as on,
+    supports,
+    unregister_extension_events,
+    when_ready,
+)
+
+try:
+    from setup_wizard import bl_info as _BL_INFO
+    version: tuple = tuple(_BL_INFO.get("version", (4, 0, 0)))
+except Exception:
+    version = (4, 0, 0)
 from setup_wizard.api.lighting_panel import (
     LightingPanelAPI,
     LightingPanelSocketSpec,
@@ -268,10 +288,15 @@ def register_ui_slot(
 
 def unregister_extension(extension_id: str, *, hub: RegistryHub | None = None) -> Dict[str, int]:
     target = hub or get_registry_hub()
-    return target.unregister_extension(extension_id)
+    counts = target.unregister_extension(extension_id)
+    ev_removed = unregister_extension_events(extension_id)
+    if ev_removed:
+        counts["events"] = ev_removed
+    return counts
 
 
 __all__ = [
+    "API_CAPABILITIES",
     "AddonsAPI",
     "BuiltInOverwriteError",
     "CharacterAPI",
@@ -289,6 +314,7 @@ __all__ = [
     "GamePipelineHooks",
     "GameSettingsSchema",
     "GeneralPreferences",
+    "KNOWN_EVENTS",
     "LightingPanelAPI",
     "LightingPanelSocketSpec",
     "LightingPanelValidationReport",
@@ -317,13 +343,20 @@ __all__ = [
     "WidgetPackSpec",
     "addons",
     "character",
+    "clear_events",
+    "emit",
     "engine",
     "face_rig",
     "get_registry_hub",
+    "is_ready",
     "isolation",
     "lighting_panel",
+    "mark_not_ready",
+    "mark_ready",
     "materials",
     "motion",
+    "off",
+    "on",
     "parse_vpd_file",
     "parse_vpd_text",
     "register_character_profile",
@@ -346,8 +379,11 @@ __all__ = [
     "resolve_lighting_panel_sockets",
     "rig",
     "scoped",
+    "supports",
     "ui",
     "unregister_extension",
     "validate_extension",
     "validate_lighting_panel_sockets",
+    "version",
+    "when_ready",
 ]

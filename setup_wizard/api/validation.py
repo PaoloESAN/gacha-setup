@@ -66,26 +66,24 @@ def validate_extension(
             if entry.extension_id == ext_id
         ]
 
-    games = _owned(target.games)
-    shaders = _owned(target.shaders)
-    ui_slots = _owned(target.ui_slots)
-    settings_sections = _owned(target.settings_sections)
-    utilities = _owned(target.utilities)
-    widget_packs = _owned(target.widget_packs)
-    rig_modifiers = _owned(target.rig_modifiers)
-
-    counts = {
-        "games": len(games),
-        "shaders": len(shaders),
-        "ui_slots": len(ui_slots),
-        "settings_sections": len(settings_sections),
-        "utilities": len(utilities),
-        "widget_packs": len(widget_packs),
-        "rig_modifiers": len(rig_modifiers),
+    all_regs = target._all_registries()
+    owned_by_reg: Dict[str, List[Any]] = {
+        reg_name: _owned(reg) for reg_name, reg in all_regs.items()
     }
+    counts: Dict[str, int] = {reg_name: len(items) for reg_name, items in owned_by_reg.items()}
+
+    games = owned_by_reg.get("games", [])
+    shaders = owned_by_reg.get("shaders", [])
+    ui_slots = owned_by_reg.get("ui_slots", [])
+    settings_sections = owned_by_reg.get("settings_sections", [])
+    utilities = owned_by_reg.get("utilities", [])
+    widget_packs = owned_by_reg.get("widget_packs", [])
+    rig_modifiers = owned_by_reg.get("rig_modifiers", [])
 
     if sum(counts.values()) == 0:
-        errors.append(f"Extension '{ext_id}' has not registered any games, shaders, UI slots, sections, or utilities.")
+        errors.append(
+            f"Extension '{ext_id}' has not registered any entries in any Gacha Setup registry."
+        )
 
     # 1. Games
     for gdef in games:

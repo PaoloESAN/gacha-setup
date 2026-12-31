@@ -98,11 +98,18 @@ class GameDefinition:
 
 @dataclass(frozen=True)
 class ShaderDefinition:
-    """Immutable definition of a shader variant for a game."""
+    """Immutable definition of a shader variant for one, several, or all games.
+
+    Set ``game_id="*"`` (or ``game_id=""`` with empty ``game_ids``) to register a
+    universal multishader that automatically appears for every built-in and
+    extension game. Set ``game_ids=("GENSHIN_IMPACT", "HONKAI_STAR_RAIL")`` to
+    target a specific subset of games.
+    """
 
     id: str
-    game_id: str
-    display_name: str
+    game_id: str = "*"
+    display_name: str = ""
+    game_ids: Tuple[str, ...] = ()
     blend_path: str = ""
     is_default: bool = False
     min_blender_version: Tuple[int, int, int] = (4, 1, 0)
@@ -116,10 +123,13 @@ class ShaderDefinition:
     slot_to_node: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     slot_to_socket: Mapping[str, Tuple[str, ...]] = field(default_factory=lambda: MappingProxyType({}))
     role_templates: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    on_apply_shader: Optional[Callable[..., Any]] = None
     builtin: bool = False
     metadata: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self) -> None:
+        norm_ids = tuple(str(g).strip().upper() for g in (self.game_ids or ()) if str(g).strip())
+        object.__setattr__(self, "game_ids", norm_ids)
         object.__setattr__(self, "min_blender_version", tuple(self.min_blender_version))
         if self.max_blender_version is not None:
             object.__setattr__(self, "max_blender_version", tuple(self.max_blender_version))
@@ -131,6 +141,25 @@ class ShaderDefinition:
         object.__setattr__(self, "slot_to_socket", MappingProxyType(frozen_sock_map))
         object.__setattr__(self, "role_templates", _freeze_mapping(self.role_templates))
         object.__setattr__(self, "metadata", _freeze_mapping(self.metadata))
+
+    @property
+    def is_universal(self) -> bool:
+        """True when this shader applies to every game (built-in and future extensions)."""
+        if self.game_ids:
+            return "*" in self.game_ids
+        norm = str(self.game_id or "").strip().upper()
+        return norm in ("", "*", "ALL")
+
+    def applies_to_game(self, game_id: str) -> bool:
+        """Return True if this shader can be used for ``game_id``."""
+        if self.is_universal:
+            return True
+        norm = str(game_id or "").strip().upper()
+        if not norm:
+            return False
+        if self.game_ids:
+            return norm in self.game_ids
+        return str(self.game_id or "").strip().upper() == norm
 
 
 @dataclass(frozen=True)
@@ -342,21 +371,43 @@ class ShaderDefaultOverride:
 
 @dataclass(frozen=True)
 class SettingsSectionSpec:
-    """Declarative section injected into a game's Character Settings panel."""
+    """Declarative section injected into one, several, or all games' Character Settings panels.
+
+    Set ``game_id="*"`` (or empty ``game_id`` + ``game_ids=()``) to appear on every
+    game. Optionally restrict visibility to characters using specific shaders via
+    ``shader_ids=("my_universal_toon",)`` or a custom ``poll(context, arm) -> bool``.
+    """
 
     id: str
-    game_id: str
-    title: str
+    game_id: str = "*"
+    title: str = ""
+    game_ids: Tuple[str, ...] = ()
+    shader_ids: Tuple[str, ...] = ()
     category: str = ""
     icon: str = "PREFERENCES"
     order: int = 100
     controls: Tuple[Mapping[str, Any], ...] = ()
     draw_callback: Optional[Callable[[Any, Any, Any], None]] = None
+    poll: Optional[Callable[[Any, Any], bool]] = None
     builtin: bool = False
 
     def __post_init__(self) -> None:
+        norm_ids = tuple(str(g).strip().upper() for g in (self.game_ids or ()) if str(g).strip())
+        object.__setattr__(self, "game_ids", norm_ids)
+        norm_shaders = tuple(str(s).strip() for s in (self.shader_ids or ()) if str(s).strip())
+        object.__setattr__(self, "shader_ids", norm_shaders)
         frozen_controls = tuple(_freeze_mapping(c) for c in (self.controls or ()))
         object.__setattr__(self, "controls", frozen_controls)
+
+    def applies_to_game(self, game_id: str) -> bool:
+        if self.game_ids:
+            if "*" in self.game_ids:
+                return True
+            return str(game_id or "").strip().upper() in self.game_ids
+        norm_own = str(self.game_id or "").strip().upper()
+        if norm_own in ("", "*", "ALL"):
+            return True
+        return norm_own == str(game_id or "").strip().upper()
 
 
 @dataclass(frozen=True)

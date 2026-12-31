@@ -620,11 +620,23 @@ def run_setup():
                         bpy.context,
                         target_arm,
                         selected_shader_id,
+                        game_id=game_type,
                         textures_dir=character_dir,
                     )
                     print(f"[GACHA SETUP WORKER] Applied extension shader '{selected_shader_id}': {res}", flush=True)
         except Exception as exc_sh:
             print(f"[GACHA SETUP WORKER] Extension shader apply notice: {exc_sh!r}", flush=True)
+
+        try:
+            from setup_wizard.api.events import emit_event
+            emit_event(
+                "character_setup_finished",
+                game_id=game_type,
+                character_directory=character_dir,
+                context=bpy.context,
+            )
+        except Exception:
+            pass
 
         if bpy.app.background:
             save_and_quit()
