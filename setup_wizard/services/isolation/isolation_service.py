@@ -288,7 +288,7 @@ def launch_job(
 
     if not character_dir or not os.path.isdir(character_dir):
         if operator:
-            operator.report({"ERROR"}, "Please select a valid character folder, archive (.zip/.7z), or model file.")
+            operator.report({"ERROR"}, "Please select a valid character folder, archive (.zip/.7z/.rar), or model file.")
         try:
             shutil.rmtree(job_dir, ignore_errors=True)
         except Exception:

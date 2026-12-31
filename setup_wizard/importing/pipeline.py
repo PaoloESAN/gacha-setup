@@ -28,14 +28,14 @@ class UnifiedModelImporter:
         self.format_registry = format_registry or get_format_registry()
 
     def prepare_source(self, request: ImportRequest) -> Tuple[Path, Optional[Path], bool, str]:
-        """Extract .zip/.7z archives once and return (char_dir, selected_file, is_archive, temp_dir)."""
+        """Extract .zip/.7z/.rar archives once and return (char_dir, selected_file, is_archive, temp_dir)."""
         raw_selected = Path(request.selected_file) if request.selected_file else None
         raw_dir = Path(request.char_dir) if request.char_dir else None
 
         archive_candidate: Optional[Path] = None
-        if raw_selected and raw_selected.is_file() and raw_selected.name.lower().endswith((".zip", ".7z")):
+        if raw_selected and raw_selected.is_file() and raw_selected.name.lower().endswith((".zip", ".7z", ".rar")):
             archive_candidate = raw_selected
-        elif raw_dir and raw_dir.is_file() and raw_dir.name.lower().endswith((".zip", ".7z")):
+        elif raw_dir and raw_dir.is_file() and raw_dir.name.lower().endswith((".zip", ".7z", ".rar")):
             archive_candidate = raw_dir
 
         if archive_candidate is not None:
