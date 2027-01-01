@@ -43,6 +43,46 @@ SHADER_COLOR_ATTRIBUTE_NAME = "Col"
 IMPORTED_VIA_WIZARD = False
 
 
+from contextlib import contextmanager as _contextmanager
+
+
+@_contextmanager
+def _safe_ueformat_material_json():
+    """Guard UEFormat's ``debug_material_json`` against FModel list-rooted material JSONs
+    (``[{...}]`` instead of ``{"Textures": ...}``) which otherwise raise
+    ``AttributeError: 'list' object has no attribute 'get'`` inside ``io_scene_ueformat``."""
+    import sys
+
+    patched = []
+    for mod_name, mod in list(sys.modules.items()):
+        if not mod_name.endswith("io_scene_ueformat.importer.logic"):
+            continue
+        orig = getattr(mod, "debug_material_json", None)
+        if not callable(orig) or getattr(orig, "_gacha_safe_wrapped", False):
+            continue
+
+        def _make_safe(fn):
+            def _wrapped(material_name, model_path, mat):
+                try:
+                    return fn(material_name, model_path, mat)
+                except Exception as exc:
+                    print(f"[UEFORMAT GUARD] Skipped preview JSON for '{material_name}': {exc}")
+                    return None
+            _wrapped._gacha_safe_wrapped = True
+            return _wrapped
+
+        setattr(mod, "debug_material_json", _make_safe(orig))
+        patched.append((mod, orig))
+    try:
+        yield
+    finally:
+        for mod, orig in patched:
+            try:
+                setattr(mod, "debug_material_json", orig)
+            except Exception:
+                pass
+
+
 @uses_addon('ueformat')
 def _import_nte_uemodel(context, filepath):
     """Require a registered importer and a real mesh before continuing setup."""
@@ -55,10 +95,11 @@ def _import_nte_uemodel(context, filepath):
     if hasattr(context.scene, 'uf_settings'):
         context.scene.uf_settings.reorient_bones = True
     existing = set(context.scene.objects)
-    result = operator(
-        'EXEC_DEFAULT', filepath=filepath, directory=os.path.dirname(filepath),
-        files=[{"name": os.path.basename(filepath)}],
-    )
+    with _safe_ueformat_material_json():
+        result = operator(
+            'EXEC_DEFAULT', filepath=filepath, directory=os.path.dirname(filepath),
+            files=[{"name": os.path.basename(filepath)}],
+        )
     if result != {'FINISHED'}:
         raise RuntimeError(f"UEFormat import failed: {result}")
     if not any(obj.type == 'MESH' for obj in set(context.scene.objects) - existing):
@@ -77,10 +118,11 @@ def _import_wuwa_uemodel(context, filepath):
             if hasattr(settings, name):
                 setattr(settings, name, value)
     existing = set(context.scene.objects)
-    result = bpy.ops.uf.import_uemodel(
-        'EXEC_DEFAULT', filepath=filepath, directory=os.path.dirname(filepath),
-        files=[{'name': os.path.basename(filepath)}],
-    )
+    with _safe_ueformat_material_json():
+        result = bpy.ops.uf.import_uemodel(
+            'EXEC_DEFAULT', filepath=filepath, directory=os.path.dirname(filepath),
+            files=[{'name': os.path.basename(filepath)}],
+        )
     if result != {'FINISHED'} or not any(
         obj.type == 'MESH' for obj in set(context.scene.objects)-existing
     ):
