@@ -1252,6 +1252,17 @@ class ExtensionScope:
         return sw_api.unregister_extension(self.extension_id, hub=self._target())
 
 
+def _normalize_operator_idname(op_id: str) -> str:
+    """Convert Blender's internal ``PREFIX_OT_name`` idname into ``prefix.name``."""
+    raw = str(op_id or "").strip()
+    if not raw or "." in raw:
+        return raw
+    if "_OT_" in raw:
+        prefix, suffix = raw.split("_OT_", 1)
+        return f"{prefix.lower()}.{suffix}"
+    return raw
+
+
 class IsolationAPI:
     """Helpers for running extension game setups in Gacha Setup's mandatory isolated background worker."""
 
@@ -1264,7 +1275,14 @@ class IsolationAPI:
     @staticmethod
     def should_launch_isolated() -> bool:
         """Return True when an extension wizard operator should delegate to the isolated worker."""
-        return not IsolationAPI.is_in_worker()
+        if IsolationAPI.is_in_worker():
+            return False
+        try:
+            from setup_wizard.services.isolation import isolation_service
+
+            return bool(isolation_service.is_isolated_mode_enabled())
+        except Exception:
+            return True
 
     @staticmethod
     def launch_job(
@@ -1287,9 +1305,12 @@ class IsolationAPI:
         """
         from setup_wizard.services.isolation import isolation_service
 
+        op_name = _normalize_operator_idname(
+            wizard_operator or getattr(operator, "bl_idname", "")
+        )
         extra: Dict[str, Any] = dict(extra_job_data or {})
-        if wizard_operator:
-            extra["wizard_operator"] = wizard_operator
+        if op_name:
+            extra["wizard_operator"] = op_name
         if operator_kwargs:
             extra["operator_kwargs"] = dict(operator_kwargs)
         if scene_props:
@@ -1300,9 +1321,50 @@ class IsolationAPI:
             character_dir=character_directory,
             selected_model_file=selected_model_file,
             game_type=game_id,
-            high_level_step_name=wizard_operator,
+            high_level_step_name=op_name,
             extra_job_data=extra or None,
         )
+
+    @staticmethod
+    def run_isolated_setup(
+        context: Any,
+        *,
+        game_id: str,
+        run_fn: Callable[[], Any],
+        character_directory: str = "",
+        selected_model_file: str = "",
+        wizard_operator: str = "",
+        operator: Any = None,
+        operator_kwargs: Optional[Mapping[str, Any]] = None,
+        scene_props: Optional[Mapping[str, Any]] = None,
+        extra_job_data: Optional[Mapping[str, Any]] = None,
+    ) -> Any:
+        """Preferred one-call entry point for extension ``wizard_operator.execute()``.
+
+        Always prioritizes isolated background execution when invoked from the main
+        Blender session, and executes ``run_fn()`` directly once inside the worker.
+        """
+        if IsolationAPI.should_launch_isolated():
+            op_kwargs = dict(operator_kwargs or {})
+            if character_directory and "directory" not in op_kwargs:
+                op_kwargs["directory"] = str(character_directory)
+            if selected_model_file and "filepath" not in op_kwargs:
+                op_kwargs["filepath"] = str(selected_model_file)
+            return IsolationAPI.launch_job(
+                context,
+                game_id=game_id,
+                character_directory=str(character_directory or ""),
+                selected_model_file=str(selected_model_file or ""),
+                wizard_operator=wizard_operator,
+                operator=operator,
+                operator_kwargs=op_kwargs,
+                scene_props=scene_props,
+                extra_job_data=extra_job_data,
+            )
+        result = run_fn()
+        if isinstance(result, set):
+            return result
+        return {"FINISHED"}
 
 
 motion = MotionAPI()

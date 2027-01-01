@@ -5319,6 +5319,39 @@ def rig_character(
                         if r_name == "plate-settings" and face_coll:
                             face_coll.unassign(rb)
                 root_coll.is_visible = True
+
+            # Remove unused empty prop.L / prop.R cube bones when no weapon/prop is attached,
+            # matching ZZZ/HSR/HNA behavior so empty hand cubes don't clutter the rig.
+            try:
+                constrained_targets = {
+                    getattr(c, "subtarget", "")
+                    for pb in rig_obj.pose.bones
+                    for c in pb.constraints
+                    if getattr(c, "target", None) == rig_obj and getattr(c, "subtarget", "")
+                }
+                unused_props = [
+                    pn for pn in ("prop.L", "prop.R")
+                    if pn in rig_obj.data.bones
+                    and not rig_obj.data.bones[pn].children
+                    and pn not in constrained_targets
+                ]
+                if unused_props:
+                    prev_active = bpy.context.view_layer.objects.active
+                    bpy.context.view_layer.objects.active = rig_obj
+                    bpy.ops.object.mode_set(mode='EDIT')
+                    for pn in unused_props:
+                        eb = rig_obj.data.edit_bones.get(pn)
+                        if eb is not None and not eb.children:
+                            rig_obj.data.edit_bones.remove(eb)
+                    bpy.ops.object.mode_set(mode='OBJECT')
+                    if prev_active:
+                        bpy.context.view_layer.objects.active = prev_active
+                if hasattr(rig_obj.data, "collections") and "Props" in rig_obj.data.collections:
+                    props_coll = rig_obj.data.collections["Props"]
+                    if not props_coll.bones:
+                        props_coll.is_visible = False
+            except Exception as ex_prop:
+                print(f"Notice cleaning unused prop.L/prop.R: {ex_prop}")
     except Exception as ex:
         print(f"Notice applying rest pose at end of rig: {ex}")
 

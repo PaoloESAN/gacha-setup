@@ -202,7 +202,6 @@ class TextureResolverSpec:
 
 
 DEFAULT_VISIBLE_BONE_COLLECTIONS: Tuple[str, ...] = (
-    "Props",
     "Face",
     "Face (Detail)",
     "Torso (IK)",
@@ -239,7 +238,7 @@ class RigConfig:
     enable_auto_shoulders: bool = True
     auto_shoulder_strength: float = 0.4
     enable_wrist_twist: bool = True
-    add_children_of_constraints: bool = True
+    add_children_of_constraints: bool = False
     set_up_lighting_panel: bool = True
     enable_hair_clothes_physics: bool = False
     hair_physics_influence: float = 0.7

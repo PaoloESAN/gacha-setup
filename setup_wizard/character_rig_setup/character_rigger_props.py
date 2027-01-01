@@ -35,7 +35,7 @@ class CharacterRiggerPropertyGroup(PropertyGroup):
     add_children_of_constraints: BoolProperty(
         name=' Add Children of Constraints', 
         description='Add Children of Constraints',
-        default=True
+        default=False
     )
     use_head_tracker: BoolProperty(
         name=' Use Head Tracker', 

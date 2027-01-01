@@ -590,3 +590,48 @@ def test_per_extension_check_one(tmp_path):
     assert res.latest_version == "v1.2.0"
     assert mgr.check_one("no_updater_ext", hub=hub) is None
 
+
+@pytest.mark.unit
+def test_isolation_api_prioritizes_isolated_and_normalizes_idname(monkeypatch):
+    from types import SimpleNamespace
+    from setup_wizard.api.helpers import IsolationAPI, _normalize_operator_idname
+
+    assert _normalize_operator_idname("PETIT_PLANET_OT_setup_wizard_ui") == "petit_planet.setup_wizard_ui"
+    assert _normalize_operator_idname("petit_planet.setup_wizard_ui") == "petit_planet.setup_wizard_ui"
+
+    captured = {}
+    monkeypatch.delenv("GACHA_SETUP_IN_ISOLATED_WORKER", raising=False)
+    monkeypatch.setattr(
+        IsolationAPI,
+        "launch_job",
+        staticmethod(lambda ctx, **kw: (captured.update(kw) or {"FINISHED"})),
+    )
+
+    ran = []
+    op = SimpleNamespace(bl_idname="PETIT_PLANET_OT_setup_wizard_ui")
+    res = IsolationAPI.run_isolated_setup(
+        None,
+        game_id="PETIT_PLANET",
+        operator=op,
+        character_directory="/tmp/yunguo",
+        selected_model_file="/tmp/yunguo/Yunguo.fbx",
+        run_fn=lambda: ran.append("ran"),
+    )
+    assert res == {"FINISHED"}
+    assert ran == []  # Delegated to isolated worker instead of running inline
+    assert captured["game_id"] == "PETIT_PLANET"
+    assert captured["operator_kwargs"]["directory"] == "/tmp/yunguo"
+    assert captured["operator_kwargs"]["filepath"] == "/tmp/yunguo/Yunguo.fbx"
+
+    # Inside worker: executes run_fn directly
+    monkeypatch.setenv("GACHA_SETUP_IN_ISOLATED_WORKER", "1")
+    res_worker = IsolationAPI.run_isolated_setup(
+        None,
+        game_id="PETIT_PLANET",
+        operator=op,
+        run_fn=lambda: ran.append("ran_in_worker"),
+    )
+    assert res_worker == {"FINISHED"}
+    assert ran == ["ran_in_worker"]
+
+

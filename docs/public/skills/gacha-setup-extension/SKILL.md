@@ -17,20 +17,19 @@ Use this skill whenever the user wants to create, adapt, or debug a **Blender 4.
 6. **No Expy-Kit required**: Gacha Setup uses native `DirectRigifyMetarigBuilder` — only Blender's built-in **Rigify** is required.
 7. **Always stamp rigs for custom games**: If you build your own rig (instead of `run_base_rig`), call `sw_api.character.stamp_game(rig, GAME_ID, char_name)` so **Character Settings**, **Rig Layers**, and **Select Character** recognize the character automatically.
 8. **Game Selector category**: Omit `category` on `GameDefinition` (recommended) so your game appears under **`Others`** automatically; only pass a custom `category="..."` if you explicitly want a dedicated column in the Game Selector.
-9. **Mandatory Isolated Mode**: Every custom `wizard_operator` must delegate to `sw_api.isolation.launch_job(...)` when `sw_api.isolation.should_launch_isolated()` is `True` (and run the actual setup inside the worker when `sw_api.isolation.is_in_worker()` is `True`):
+9. **Mandatory Isolated Mode (Always Default)**: Every custom `wizard_operator.execute()` **must** run through `sw_api.isolation.run_isolated_setup(...)` (preferred 1-call helper) so it **always** executes in Gacha Setup's isolated background worker by default, and runs your setup function directly once inside the worker:
    ```python
-   if sw_api.isolation.should_launch_isolated():
-       return sw_api.isolation.launch_job(
-           context,
-           game_id=GAME_ID,
-           character_directory=char_dir,
-           selected_model_file=filepath,
-           wizard_operator=self.bl_idname,
-           operator=self,
-           operator_kwargs={"filepath": filepath},
-           scene_props={"my_opt": context.scene.my_opt},
-       )
+   return sw_api.isolation.run_isolated_setup(
+       context,
+       game_id=GAME_ID,
+       character_directory=char_dir,
+       selected_model_file=filepath,
+       operator=self,
+       scene_props={"my_opt": context.scene.my_opt},
+       run_fn=lambda: run_my_character_setup(context, char_dir, filepath),
+   )
    ```
+   (`launch_job` automatically normalizes `self.bl_idname` such as `MY_GAME_OT_setup_wizard_ui` → `my_game.setup_wizard_ui`, forwards `directory`/`filepath`, shows progress/log UI, and caches the resulting `.blend`.)
 
 ## UI & UX Philosophy (Where Every Control Belongs)
 

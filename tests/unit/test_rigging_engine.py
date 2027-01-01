@@ -93,7 +93,7 @@ def test_default_visible_collections_uses_canonical_torso_ik():
     assert "Torso (IK)" in DEFAULT_VISIBLE_BONE_COLLECTIONS
     assert "Face" in DEFAULT_VISIBLE_BONE_COLLECTIONS
     assert "Root" in DEFAULT_VISIBLE_BONE_COLLECTIONS
-    assert "Props" in DEFAULT_VISIBLE_BONE_COLLECTIONS
+    assert "Props" not in DEFAULT_VISIBLE_BONE_COLLECTIONS
     assert "Lighting" in DEFAULT_VISIBLE_BONE_COLLECTIONS
     assert "Light Panel" not in DEFAULT_VISIBLE_BONE_COLLECTIONS
     assert RigConfig().pole_parent == 0

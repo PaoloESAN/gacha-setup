@@ -329,7 +329,7 @@ def dialog_fields_to_rig_config(
         enable_auto_shoulders=bool(fields.get("enable_auto_shoulders", True)),
         auto_shoulder_strength=float(fields.get("auto_shoulder_strength", 0.4)),
         enable_wrist_twist=bool(fields.get("enable_wrist_twist", True)),
-        add_children_of_constraints=bool(fields.get("add_children_of_constraints", True)),
+        add_children_of_constraints=bool(fields.get("add_children_of_constraints", False)),
         set_up_lighting_panel=bool(fields.get("set_up_lighting_panel", True)),
         enable_hair_clothes_physics=bool(fields.get("enable_hair_clothes_physics", False)),
         hair_physics_influence=float(fields.get("hair_physics_influence", 0.7)),
@@ -608,7 +608,7 @@ if bpy is not None:
         enable_auto_shoulders: BoolProperty(name="Auto Shoulders", default=True)
         auto_shoulder_strength: FloatProperty(name="Shoulder Strength", min=0.0, max=1.0, default=0.4, subtype="FACTOR")
         enable_wrist_twist: BoolProperty(name="Wrist Twist", default=True)
-        add_children_of_constraints: BoolProperty(name="Child Of Constraints", default=True)
+        add_children_of_constraints: BoolProperty(name="Child Of Constraints", default=False)
         set_up_lighting_panel: BoolProperty(name="Set Up Lighting Panel", default=True)
         enable_hair_clothes_physics: BoolProperty(name="Hair & Clothes Physics", default=False)
         hair_physics_influence: FloatProperty(name="Hair Influence", min=0.0, max=1.0, default=0.7, subtype="FACTOR")
@@ -620,7 +620,7 @@ if bpy is not None:
         coll_pivots_pins: BoolProperty(name="Pivots & Pins", default=False)
         coll_offsets: BoolProperty(name="Offsets", default=False)
         coll_weapon: BoolProperty(name="Weapon", default=False)
-        coll_props: BoolProperty(name="Props", default=True)
+        coll_props: BoolProperty(name="Props", default=False)
         coll_face: BoolProperty(name="Face", default=True)
         coll_face_detail: BoolProperty(name="Face (Detail)", default=True)
         coll_torso_ik: BoolProperty(name="Torso (IK)", default=True)
@@ -967,17 +967,8 @@ if bpy is not None:
             row_feat.prop(self, "enable_finger_ik")
             row_feat.prop(self, "enable_auto_shoulders")
             row_feat.prop(self, "enable_wrist_twist")
-            if self.enable_auto_shoulders:
-                box_feat.prop(self, "auto_shoulder_strength", slider=True)
 
             box_feat.prop(self, "add_children_of_constraints")
-
-            box_phys = layout.box()
-            box_phys.prop(self, "enable_hair_clothes_physics")
-            if self.enable_hair_clothes_physics:
-                row_phys = box_phys.row(align=True)
-                row_phys.prop(self, "hair_physics_influence", slider=True)
-                row_phys.prop(self, "clothes_physics_influence", slider=True)
 
             layout.operator("gacha.reset_rig_defaults", text="Reset Rig Defaults", icon="LOOP_BACK")
 
