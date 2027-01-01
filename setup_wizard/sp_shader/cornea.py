@@ -44,8 +44,9 @@ def build():
     weight = g.tag("Catchlight Strength", g.mul(sparkle, g.add(1., g.sat(i["Emissive Add"]))))
     glint = g.tag("Painted Catchlights", g.cscale(i["Emission Tex"], g.mul(weight, control(g, "SP_Eye_Catchlights"))))
     g.section("Shader", "ALPHA")
+    from .lighting import panel_ambient_tint
     emission = g.node("ShaderNodeEmission")
-    g.set(emission.inputs["Color"], g.cadd(surface, glint))
+    g.set(emission.inputs["Color"], panel_ambient_tint(g, g.cadd(surface, glint)))
     add = g.node("ShaderNodeAddShader")
     g.set(add.inputs[0], g.node("ShaderNodeBsdfTransparent").outputs[0])
     g.set(add.inputs[1], emission.outputs[0])

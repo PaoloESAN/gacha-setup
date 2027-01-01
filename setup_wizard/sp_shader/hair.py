@@ -1,3 +1,4 @@
+import os
 from . import rain
 from .atmosphere import response
 import bpy, math
@@ -260,9 +261,11 @@ def build_hair():
     g.section("Rain", "WEATHER", "Does nothing when the weather is dry", early=True)
     wet = rain.layer(g, N, view, ldir, 0.4, hair=1.0)
 
-    g.section("Debug", "DEBUG", "Debug = 0 changes nothing", early=True)
-    debug = g.use("SP Hair Debug", "Debug", Lit=m, Highlights=spec, Primary=primary["Lobe"], Secondary=secondary, Base=base, Film=wet["Film"], Drops=wet["Drop Mask"],
-                  **{k: hair[k] for k in ("Primary Mask", "Secondary Mask", "Strand Direction", "Strand Shift")})
+    use_debug = os.environ.get("SP_SHADER_DEBUG") == "1"
+    if use_debug:
+        g.section("Debug", "DEBUG", "Debug = 0 changes nothing", early=True)
+        debug = g.use("SP Hair Debug", "Debug", Lit=m, Highlights=spec, Primary=primary["Lobe"], Secondary=secondary, Base=base, Film=wet["Film"], Drops=wet["Drop Mask"],
+                      **{k: hair[k] for k in ("Primary Mask", "Secondary Mask", "Strand Direction", "Strand Shift")})
 
     g.section("6 · Hair Color", "SHADING", "Diffuse, highlights, dark lines, rim light")
     col = g.use("SP Hair Body", "Base Color", "Normal", "Edge Strength", "Edge Width", "Center Strength", "Energy Conservation", Light=lit["Light"], Lit=m,
@@ -283,9 +286,12 @@ def build_hair():
     g.section("8 · Final Color", "GRADE", "Grey sky and water, then sun, sky and exposure")
     col = g.use("SP Hair Overcast", "Normal", Color=col, **{"Dark Hair": dark})["Color"]
     col = response(g, g.tag("+ Water", rain.finish(g, col, wet)), m)
-    col = g.tag("Final or Debug View", g.mixc(debug["On"], col, debug["View"]))
+    if use_debug:
+        col = g.tag("Final or Debug View", g.mixc(debug["On"], col, debug["View"]))
 
     g.section("9 · Transparency", "ALPHA", "Painted tips, and the fringe over the eyes")
+    from .lighting import panel_ambient_tint
+    col = panel_ambient_tint(g, col)
     em = g.node("ShaderNodeEmission"); g.set(em.inputs["Color"], col)
     clear = g.node("ShaderNodeBsdfTransparent")
     opacity = g.use("SP Hair Opacity", "Alpha", "Clip", "Transparency", "Fringe", "Brow Light", "Brow Shade", Lit=m)["Opacity"]

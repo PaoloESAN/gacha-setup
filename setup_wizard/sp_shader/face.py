@@ -1,3 +1,4 @@
+import os
 from .atmosphere import response
 import bpy, math
 from .dsl import G
@@ -127,9 +128,11 @@ def build_face():
     m = lit["Lit"]
     col = g.tag("Lit Base Color", g.cmul(base, lit["Light"]))
 
-    g.section("Debug", "DEBUG", "Debug = 0 changes nothing", early=True)
-    debug = g.use("SP Face Debug", "Debug", Lit=m, **{"Half Phase": g.tag("Half Phase", g.mul(sdf["Phase"], 0.5)), "Painted Shadow": painted,
-                  "SDF Sample": sdf["SDF Sample"], "Light Dir": ldir})
+    use_debug = os.environ.get("SP_SHADER_DEBUG") == "1"
+    if use_debug:
+        g.section("Debug", "DEBUG", "Debug = 0 changes nothing", early=True)
+        debug = g.use("SP Face Debug", "Debug", Lit=m, **{"Half Phase": g.tag("Half Phase", g.mul(sdf["Phase"], 0.5)), "Painted Shadow": painted,
+                      "SDF Sample": sdf["SDF Sample"], "Light Dir": ldir})
 
     g.section("4 · Shadow Color", "SKIN", "Softer cast shadows, pink border, skin glow")
     shade = g.use("SP Face Shadow Color", "Base Color", "Center Mask", "Shadow Fade", "Terminator Color", "Terminator Blend", "DynAO", "Substance Color",
@@ -154,7 +157,10 @@ def build_face():
     g.section("7 · Final Color", "GRADE", "Blush, then sun, sky and exposure")
     tone = g.tag("Lit Amount", g.sat(g.add(m, g.mad(shade["Softening"], 0.96, nose["Nose Shadow"]))))
     col = response(g, col, tone)
-    col = g.tag("Final or Debug View", g.mixc(debug["On"], col, debug["View"]))
+    if use_debug:
+        col = g.tag("Final or Debug View", g.mixc(debug["On"], col, debug["View"]))
+    from .lighting import panel_ambient_tint
+    col = panel_ambient_tint(g, col)
     em = g.node("ShaderNodeEmission"); g.set(em.inputs["Color"], col)
     g.out(Shader=em.outputs[0], Color=col, Lit=m)
     return g.ng

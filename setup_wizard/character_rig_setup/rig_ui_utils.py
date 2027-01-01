@@ -1021,7 +1021,8 @@ def distribute_standard_rig_bones(
         "ribbon", "sleeve", "strap", "skirt", "button", "belt", "cloth", "dress",
         "cape", "coat", "hem", "scarf", "tassel", "string", "chain", "acc",
         "qun", "xiu", "sce", "tail", "amice", "pants", "sock", "shoe",
-        "necklace", "earring", "pendant", "badge", "prop"
+        "necklace", "earring", "pendant", "badge", "prop",
+        "shawl", "suit", "cloak", "jacket", "vest", "collar", "sash", "apron", "overcoat", "hood", "mantle", "cuff",
     ]
     hair_keywords = [
         "hair", "eardrop", "headline", "ahoge", "bangs", "ponytail", "twintail", "bone00",
@@ -2015,7 +2016,8 @@ def apply_hair_and_clothes_physics(armature_obj=None, context=None, hair_influen
         "ribbon", "sleeve", "strap", "skirt", "button", "belt", "cloth", "dress",
         "cape", "coat", "hem", "scarf", "tassel", "string", "chain", "acc",
         "qun", "xiu", "sce", "tail", "amice", "pants", "sock", "shoe",
-        "necklace", "earring", "pendant", "badge", "breast", "overcoat"
+        "necklace", "earring", "pendant", "badge", "breast", "overcoat",
+        "shawl", "suit", "cloak", "jacket", "vest", "collar", "sash", "apron", "hood", "mantle", "cuff",
     ]
 
     for b in arm_data.bones:

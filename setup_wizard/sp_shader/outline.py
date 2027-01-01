@@ -13,6 +13,8 @@ def build_outline():
     col = g.tag("Darkened Base Color", g.mixc(I["Tint Strength"], g.cscale(I["Base Color"], I["Darken"]), I["Outline Color"]))
     col = g.tag("Power State", g.mixc(I["Power State"], col, I["Power Color"]))
     g.section("Visibility", "ALPHA")
+    from .lighting import panel_ambient_tint
+    col = panel_ambient_tint(g, col)
     em = g.node("ShaderNodeEmission"); g.set(em.inputs["Color"], col)
     tr = g.node("ShaderNodeBsdfTransparent")
     # The inverted hull must NOT cast shadows (it sits a hair's breadth above the surface it outlines -> shadow acne / rectangular dotted patches on hair cards, found by diagnostics)

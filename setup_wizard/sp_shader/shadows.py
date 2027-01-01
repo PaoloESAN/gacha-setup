@@ -147,8 +147,11 @@ def _build_blend():
     g.section("Shared Light", "LIGHT")
     # The two light receivers use different shadow blockers. Use a single
     # smooth diffuse term at coincident vertices, ignoring their normal maps.
+    # Read SP_LightDir directly instead of instantiating a second SP Light Probe (avoids duplicate ShaderToRGB).
     normal = g.node("ShaderNodeNewGeometry").outputs["Normal"]
-    direction = g.sub_group("SP Light Probe").outputs["Light Dir"]
+    at = g.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="SP_LightDir")
+    v = at.outputs["Vector"]
+    direction = g.tag("Light Direction", g.vnorm(g.mixv(g.gt(g.vmath("LENGTH", v), 0.001), (0.35, -0.8, 0.48), v)))
     lit = g.tag("Soft Light", g.smooth(g.vdot(normal, direction), 0.28, 0.82))
     key = g.tag("Key Level", g.sat(g.div(control(g, "SP_Key_Intensity"), 3.0)))
     lit = g.tag("Soft Light × Key", g.mul(lit, key))

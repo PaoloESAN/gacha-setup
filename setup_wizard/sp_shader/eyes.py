@@ -1,3 +1,4 @@
+import os
 from .atmosphere import response
 import bpy, math
 from .dsl import G
@@ -66,8 +67,10 @@ def build_eyes():
                 **{k: light[k] for k in ("Light Dir", "Key Color", "Ambient Color")}, **{"Soft Blend": 0.0, "Lit Override": painted, "Override Weight": 1.0})
     m = lit["Lit"]
 
+    from .lighting import panel_ambient_tint
+
     def emission(color):
-        node = g.node("ShaderNodeEmission"); g.set(node.inputs["Color"], color)
+        node = g.node("ShaderNodeEmission"); g.set(node.inputs["Color"], panel_ambient_tint(g, color))
         return node.outputs[0]
 
     def mix_shader(fac, a, b):
@@ -100,7 +103,11 @@ def build_eyes():
         chosen = g.tag(f"Mode = {number}", g.math("COMPARE", I["Mode"], float(number), 0.5))
         shader = g.tag(f"Mode {number} · {title}", mix_shader(chosen, shader, layers[number]))
 
-    g.section("Debug", "DEBUG", "Only on the Color output")
-    debug = g.use("SP Eye Debug", "Debug", Lit=m, Caustic=iris["Caustic"], **{"Painted Shadow": painted})
-    g.out(Shader=shader, Color=g.tag("Iris or Debug View", g.mixc(debug["On"], iris["Color"], debug["View"])), Lit=m)
+    if os.environ.get("SP_SHADER_DEBUG") == "1":
+        g.section("Debug", "DEBUG", "Only on the Color output")
+        debug = g.use("SP Eye Debug", "Debug", Lit=m, Caustic=iris["Caustic"], **{"Painted Shadow": painted})
+        out_col = g.tag("Iris or Debug View", g.mixc(debug["On"], iris["Color"], debug["View"]))
+    else:
+        out_col = iris["Color"]
+    g.out(Shader=shader, Color=out_col, Lit=m)
     return g.ng

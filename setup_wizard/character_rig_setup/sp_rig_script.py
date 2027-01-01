@@ -230,6 +230,16 @@ def _setup_sp_eye_tracker(context):
         b_eye.use_connect = False
         b_eye.parent = eb_eyes
 
+        # Isolated aim target parented to head so scaling 'Eyes' never shifts eye gaze
+        mch_aim = eb.get(f"MCH-eye_aim.{side}") or eb.new(f"MCH-eye_aim.{side}")
+        mch_aim.head = b_eye.head.copy()
+        mch_aim.tail = b_eye.tail.copy()
+        mch_aim.roll = 0.0
+        mch_aim.use_deform = False
+        mch_aim.use_connect = False
+        mch_aim.parent = head_eb
+        mch_aim.inherit_scale = "NONE"
+
         mch_eye = eb.get(f"MCH-eye_track.{side}") or eb.new(f"MCH-eye_track.{side}")
         mch_eye.head = eh.copy()
         mch_eye.tail = eh + Vector((0.0, -0.04, 0.0))
@@ -244,10 +254,27 @@ def _setup_sp_eye_tracker(context):
             def_eb.use_connect = False
             def_eb.parent = mch_eye
 
-        # Parent Silver Palace's actual eye-deforming bones (iris, pupil, highlight_01..03) to MCH-eye_track!
+        # Unrolled scale pivot at pupil/iris center so scaling Eyes or Eye.L/R
+        # scales the pupil/iris cleanly in place without distorting the sclera/eyeball.
         s_low = side.lower()
+        scale_anchor = eb.get(f"pupil_{s_low}") or eb.get(f"iris_{s_low}") or mch_eye
+        mch_scale = eb.get(f"MCH-eye_scale.{side}") or eb.new(f"MCH-eye_scale.{side}")
+        mch_scale.head = scale_anchor.head.copy()
+        mch_scale.tail = scale_anchor.head + Vector((0.0, -0.02, 0.0))
+        mch_scale.roll = 0.0
+        mch_scale.use_deform = False
+        mch_scale.use_connect = False
+        mch_scale.parent = mch_eye
+        mch_scale.inherit_scale = "FULL"
+
+        # Parent pupil/iris under MCH-eye_scale; keep eyeball/highlights under MCH-eye_track
+        for child_name in (f"iris_{s_low}", f"pupil_{s_low}"):
+            ceb = eb.get(child_name)
+            if ceb is not None:
+                ceb.use_connect = False
+                ceb.parent = mch_scale
+                ceb.inherit_scale = "FULL"
         for child_name in (
-            f"iris_{s_low}", f"pupil_{s_low}",
             f"highlight_01_{s_low}", f"highlight_02_{s_low}", f"highlight_03_{s_low}",
             f"eyeball_{s_low}", f"eyeBall_{s_low}",
         ):
@@ -337,7 +364,11 @@ def _setup_sp_eye_tracker(context):
 
     for side in ("L", "R"):
         mch_name = f"MCH-eye_track.{side}"
+        aim_name = f"MCH-eye_aim.{side}"
+        scale_name = f"MCH-eye_scale.{side}"
         _hide_in_others(mch_name)
+        _hide_in_others(aim_name)
+        _hide_in_others(scale_name)
         s_low = side.lower()
         for aux_name in (
             f"DEF-eye.{side}", f"eye_{side}",
@@ -347,18 +378,51 @@ def _setup_sp_eye_tracker(context):
         ):
             _hide_in_others(aux_name)
 
+        aim_pb = rig.pose.bones.get(aim_name)
+        if aim_pb is not None:
+            for c in list(aim_pb.constraints):
+                if c.name in ("SP Eye Aim Master", "SP Eye Aim"):
+                    aim_pb.constraints.remove(c)
+            for cname, sub in (("SP Eye Aim Master", "Eyes"), ("SP Eye Aim", f"Eye.{side}")):
+                cl = aim_pb.constraints.new("COPY_LOCATION")
+                cl.name = cname
+                cl.target = rig
+                cl.subtarget = sub
+                cl.target_space = "LOCAL"
+                cl.owner_space = "LOCAL"
+                cl.use_offset = True
+
         mch_pb = rig.pose.bones.get(mch_name)
-        if mch_pb is None:
-            continue
-        for c in list(mch_pb.constraints):
-            if c.name == "SP Eye Track":
-                mch_pb.constraints.remove(c)
-        dt = mch_pb.constraints.new("DAMPED_TRACK")
-        dt.name = "SP Eye Track"
-        dt.target = rig
-        dt.subtarget = f"Eye.{side}"
-        dt.track_axis = "TRACK_Y"
-        dt.influence = 0.85
+        if mch_pb is not None:
+            for c in list(mch_pb.constraints):
+                if c.name == "SP Eye Track":
+                    mch_pb.constraints.remove(c)
+            dt = mch_pb.constraints.new("DAMPED_TRACK")
+            dt.name = "SP Eye Track"
+            dt.target = rig
+            dt.subtarget = aim_name if aim_pb is not None else f"Eye.{side}"
+            dt.track_axis = "TRACK_Y"
+            dt.influence = 0.85
+
+        scale_pb = rig.pose.bones.get(scale_name)
+        if scale_pb is not None:
+            for c in list(scale_pb.constraints):
+                if c.name in ("SP Eye Scale Master", "SP Eye Scale"):
+                    scale_pb.constraints.remove(c)
+            cs_m = scale_pb.constraints.new("COPY_SCALE")
+            cs_m.name = "SP Eye Scale Master"
+            cs_m.target = rig
+            cs_m.subtarget = "Eyes"
+            cs_m.target_space = "LOCAL"
+            cs_m.owner_space = "LOCAL"
+
+            cs = scale_pb.constraints.new("COPY_SCALE")
+            cs.name = "SP Eye Scale"
+            cs.target = rig
+            cs.subtarget = f"Eye.{side}"
+            cs.target_space = "LOCAL"
+            cs.owner_space = "LOCAL"
+            cs.use_offset = True
 
     try:
         bpy.ops.object.mode_set(mode="OBJECT")

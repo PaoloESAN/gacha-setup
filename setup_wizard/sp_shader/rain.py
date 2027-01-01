@@ -8,7 +8,7 @@ SOCKETS = [
     ("Drop Random Mask","float",0.35), ("Wet Roughness","float",0.52), ("Run Speed","float",0.3),
 ]
 
-def build_rain():
+def build_rain(enabled=False):
     g = G("SP Wet Surface", SOCKETS + [
         ("Normal","vector",(0,0,1)), ("View","vector",(0,-1,0)),
         ("Light","vector",(0,-1,0)), ("Roughness","float",0.55),
@@ -16,6 +16,12 @@ def build_rain():
         [("Roughness","float"),("Absorption","float"),("Reflection","color"),
          ("Film","float"),("Drop Mask","float")], compact=True)
     i = g.inp
+    if not enabled:
+        # Fast dry pass-through: skips 371 nodes + 2x Noise + 2x Voronoi until rain/wetness is enabled.
+        g.ng["_sp_rain_enabled"] = False
+        g.out(Roughness=i["Roughness"], Absorption=1.0, Reflection=(0.0, 0.0, 0.0, 1.0), Film=0.0, **{"Drop Mask": 0.0})
+        return g.ng
+    g.ng["_sp_rain_enabled"] = True
     g.section("Wet Areas", "INPUT")
     weather = g.sub_group("SP Atmosphere").outputs
     rest = g.node("ShaderNodeAttribute",attribute_type="GEOMETRY",attribute_name="SP_RestMeters").outputs["Vector"]

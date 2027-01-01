@@ -726,6 +726,7 @@ def assign_standard_bone_collections(
         "cape", "coat", "hem", "scarf", "tassel", "string", "chain", "acc",
         "qun", "xiu", "sce", "tail", "amice", "pants", "sock", "shoe",
         "necklace", "earring", "pendant", "badge", "prop", "breast",
+        "shawl", "suit", "cloak", "jacket", "vest", "collar", "sash", "apron", "overcoat", "hood", "mantle", "cuff",
     )
     rigify_keywords = (
         "tweak", "_fk", "_ik", "master", "thumb", "f_index", "f_middle", "f_ring", "f_pinky",

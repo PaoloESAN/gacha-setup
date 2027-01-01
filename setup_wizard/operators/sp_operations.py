@@ -200,8 +200,7 @@ def setup_sp_head_driver(context, arm=None):
     if ctrl:
         suffix = arm.name[:-3] if arm.name.endswith("Rig") else arm.name
         light_dir_name += "_" + suffix
-    sun = ctrl.get("_sp_sun") if ctrl else None
-    light_dir = sun.parent if sun else bpy.data.objects.get(light_dir_name)
+    light_dir = bpy.data.objects.get(light_dir_name)
     if light_dir is None:
         light_dir = bpy.data.objects.new(light_dir_name, None)
         light_dir.empty_display_type = "SINGLE_ARROW"
@@ -255,8 +254,6 @@ def setup_sp_head_driver(context, arm=None):
 
     if ctrl:
         setup_light(context, arm, meshes, light_dir, ctrl)
-        from ..sp_shader.shadows import configure_goo
-        configure_goo(context.scene, arm)
 
     # Clean any stale Z-axis finger curl drivers injected when LightingPanel is joined into the rig!
     try:

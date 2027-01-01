@@ -2,6 +2,7 @@ import bpy, math
 from .dsl import G
 
 def build_light_probe():
+    """SP Light Probe — pure rig Light Direction (SP_LightDir) + Key/Ambient colors (zero ShaderToRGB)."""
     from .control import get_control
     g = G("SP Light Probe", [],
           [("Light Dir", "vector"), ("Key Color", "color"), ("Key Lum", "float"), ("Ambient Color", "color"), ("Ambient Lum", "float")], compact=True)
@@ -14,18 +15,45 @@ def build_light_probe():
         var = d.variables.new(); var.type = "SINGLE_PROP"; var.targets[0].id = get_control(); var.targets[0].data_path = f'["{prop}"]'
         return nd.outputs[0]
     g.section("Character Settings", "INPUT")
-    kI, amb, cast, sref = ctl("SP_Key_Intensity", 3.0), ctl("SP_Ambient", 0.15), ctl("SP_Cast_Shadows", 1.0), ctl("SP_Shadow_Ref", 2.6)
-    g.section("Received Shadow", "SHADOW")
-    d = g.node("ShaderNodeBsdfDiffuse"); g.set(d.inputs["Color"], (1, 1, 1, 1)); g.ng.links.new(ldir, d.inputs["Normal"])
-    s2 = g.node("ShaderNodeShaderToRGB"); g.ng.links.new(d.outputs[0], s2.inputs[0])
-    e = g.tag("Received Light", g.mul(g.lum(s2.outputs["Color"]), math.pi))
-    vis = g.tag("Shadow Visibility", g.smooth(e, g.mul(sref, 0.25), g.mul(sref, 0.7)))
-    vis = g.tag("Shadow Visibility · Cast Shadows", g.mixf(cast, 1.0, vis))
+    kI, amb = ctl("SP_Key_Intensity", 3.0), ctl("SP_Ambient", 0.15)
     g.section("Light Colors", "SHADING")
-    key = g.tag("Key Light", g.cscale(g.cscale((1.0, 0.983, 0.99, 1), kI), vis))
+    key = g.tag("Key Light", g.cscale((1.0, 0.983, 0.99, 1), kI))
     ambc = g.tag("Ambient Light", g.cscale((0.93, 0.93, 1.13, 1), amb))
+    g.ng["_sp_fast_probe"] = True
     g.out(**{"Light Dir": ldir, "Key Color": key, "Key Lum": g.lum(key), "Ambient Color": ambc, "Ambient Lum": g.lum(ambc)})
     return g.ng
+
+
+def _panel_wheel(g, name):
+    """Read a Lighting Panel geometry color wheel attribute, falling back to white when absent.
+
+    NOTE: In EEVEE, a missing ShaderNodeAttribute evaluates to Color=(0,0,0), Fac=0.0, Alpha=1.0!
+    Check Vector length > 1e-4 instead of Alpha so unrigged / no-panel meshes never render black.
+    """
+    a = g.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name=name)
+    a.label = f"Panel · {name}"
+    present = g.gt(g.vmath("LENGTH", a.outputs["Vector"]), 0.0001)
+    m = g.node("ShaderNodeMixRGB")
+    m.label = f"{name} / white"
+    g.set(m.inputs[1], (1.0, 1.0, 1.0, 1.0))
+    g.ng.links.new(present, m.inputs[0])
+    g.ng.links.new(a.outputs["Color"], m.inputs[2])
+    return m.outputs[0]
+
+
+def panel_ambient_tint(g, color):
+    """Multiply final shader color by the Lighting Panel 'Ambient' wheel when present."""
+    a = g.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="Ambient")
+    a.label = "Panel · Ambient"
+    a["sp_panel_final_ambient_v3"] = True
+    present = g.gt(g.vmath("LENGTH", a.outputs["Vector"]), 0.0001)
+    tint = g.node("ShaderNodeMixRGB", blend_type="MULTIPLY", use_clamp=False)
+    tint.label = "Ambient · final color"
+    tint["sp_panel_final_ambient_v3"] = True
+    g.ng.links.new(present, tint.inputs[0])
+    g.set(tint.inputs[1], color)
+    g.ng.links.new(a.outputs["Color"], tint.inputs[2])
+    return tint.outputs[0]
 
 
 def build_lighting():
@@ -59,14 +87,7 @@ def build_lighting():
     ref = g.inp["Reference Intensity"]
     key = g.tag("Key / Reference", g.cscale(g.inp["Key Color"], g.div(1.0, ref)))
     amb = g.tag("Ambient / Reference", g.cscale(g.inp["Ambient Color"], g.div(1.0, ref)))
-    g.section("Cast Shadows", "SHADOW")
-    vis = g.tag("Shadow Visibility", g.smooth(g.div(g.lum(g.inp["Key Color"]), ref), 0.0, 0.5))
-    # Eevee shadow-map acne appears at grazing incidence: cast shadows only count where the surface really faces the light
-    # (face SDF override keeps full shadows).
-    graze_w = g.tag("Facing Light", g.mx(g.smooth(c, 0.0, 0.3), g.inp["Override Weight"]))
-    vis = g.tag("Ignore Grazing Angles", g.mixf(graze_w, 1.0, vis))
-    vis = g.tag("Shadow Strength", g.mixf(g.inp["Shadow Strength"], 1.0, vis))   # per-material: 0 = ignore cast shadows (meshes with internal shells self-shadow)
-    m = g.tag("Lit Mask", g.mul(m_geo, vis))
+    m = m_geo
     g.section("Lit & Shaded Colors", "SHADING")
     d_lit = g.tag("Lit Color", g.cadd(key, amb))
     fill = g.gray2col(g.inp["Fill"])
@@ -77,7 +98,7 @@ def build_lighting():
     d_lit = g.tag("Lit Color · Adapted", g.cscale(d_lit, adapt)); d_shade = g.tag("Shade Color · Adapted", g.cscale(d_shade, adapt))
     g.section("Combine", "SHADING")
     light = g.tag("Lit / Shade Mix", g.mixc(m, d_shade, d_lit))
-    light = g.tag("Volume Gradient", g.cscale(light, g.lerp(g.inp["Volume"], 1.0, g.mul(m_soft, vis))))   # smooth gradient kept under the toon ramp (volume); 0 = pure toon
+    light = g.tag("Volume Gradient", g.cscale(light, g.lerp(g.inp["Volume"], 1.0, m_soft)))   # smooth gradient kept under the toon ramp (volume); 0 = pure toon
     g.section("Highlight Roll-off", "GRADE")
     # highlight roll-off (soft shoulder) so very bright scenes do not clip: f(x) = (1-exp(-a x)) / (1-exp(-a)),  f(1)=1
     a = g.inp["Rolloff"]; norm = g.tag("Roll-off Normalisation", g.div(1.0, g.sub(1.0, g.math("EXPONENT", g.mul(a, -1.0)))))
@@ -85,7 +106,11 @@ def build_lighting():
     for c_ in g.sepc(light):
         ch.append(g.mul(g.sub(1.0, g.math("EXPONENT", g.mul(g.mul(c_, a), -1.0))), norm))
     light = g.tag("Diffuse Light", g.combc(*ch))
-    g.out(Lit=m, Light=light, **{"Lit Soft": g.mul(m_soft, vis)})
+    g.section("Lighting Panel", "LIGHT")
+    panel_mix = g.tag("Panel · lit / shadow", g.mixc(m, _panel_wheel(g, "Shadow"), _panel_wheel(g, "Lit")))
+    light = g.tag("Panel · diffuse", g.cmul(light, panel_mix))
+    g.ng["sp_lighting_panel_v2"] = True
+    g.out(Lit=m, Light=light, **{"Lit Soft": m_soft})
     return g.ng
 
 
@@ -110,8 +135,15 @@ def build_rim():
     f = g.tag("Fresnel", g.pw(g.inv(ndv), g.inp["Exponent"]))
     f = g.tag("Rim Width", g.smooth(f, g.sub(1.0, g.inp["Width"]), 1.0))
     g.section("Light Position", "LIGHT")
-    back = g.tag("Light Behind", g.smooth(g.mul(g.vdot(g.inp["Light Dir"], g.inp["View"]), -1.0), -0.3, 0.9))  # light behind subject
-    side = g.tag("Facing Light", g.sat(g.mad(g.vdot(g.inp["Normal"], g.inp["Light Dir"]), 0.5, 0.5)))
+    rim_attr = g.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="Rim")
+    rim_attr.label = "Panel · Rim"
+    rim_scale = g.node("ShaderNodeVectorMath", operation="SCALE")
+    rim_scale.label = "Panel · Rim X/Y"
+    g.ng.links.new(rim_attr.outputs["Vector"], rim_scale.inputs[0])
+    rim_scale.inputs["Scale"].default_value = 10.0
+    rim_dir = g.tag("Rim direction", g.vnorm(g.vmath("ADD", g.inp["Light Dir"], rim_scale.outputs[0])))
+    back = g.tag("Light Behind", g.smooth(g.mul(g.vdot(rim_dir, g.inp["View"]), -1.0), -0.3, 0.9))  # light behind subject
+    side = g.tag("Facing Light", g.sat(g.mad(g.vdot(g.inp["Normal"], rim_dir), 0.5, 0.5)))
     inten = g.tag("Lit / Shaded Intensity", g.mixf(g.inp["Lit"], g.inp["Rim Shade Intensity"], g.inp["Rim Light Intensity"]))
     inten = g.tag("Rim Intensity", g.mul(inten, g.lerp(g.mx(back, side), 0.35, 1.0)))
     g.section("Rim Color", "LIGHT")
@@ -130,5 +162,9 @@ def build_rim():
     g.section("Combine", "RIM")
     direct = g.tag("Backlit Edge", g.mul(back, g.mul(g.pw(edge,3.8), g.smooth(side,0.4,0.95))))
     edge_col = g.tag("Edge Light", g.cscale(col, g.add(g.mul(f, inten),g.mul(direct,0.52))))
-    g.out(Rim=g.cscale(g.cadd(edge_col,box),a["Rim Gain"]))
+    rim_out = g.cscale(g.cadd(edge_col, box), a["Rim Gain"])
+    panel_rim = g.tag("Panel · lit / shadow", g.mixc(g.inp["Lit"], _panel_wheel(g, "RimShadow"), _panel_wheel(g, "RimLit")))
+    rim_out = g.tag("Panel · rim", g.cmul(rim_out, panel_rim))
+    g.ng["sp_lighting_panel_v2"] = True
+    g.out(Rim=rim_out)
     return g.ng

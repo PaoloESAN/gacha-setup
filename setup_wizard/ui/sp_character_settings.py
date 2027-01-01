@@ -409,12 +409,33 @@ def _outlines(arm):
 
 
 def _get_visible(arm):
-    return any(mod.show_viewport for mod in _outlines(arm))
+    return any(mod.show_render for mod in _outlines(arm))
 
 
 def _set_visible(arm, value):
     for mod in _outlines(arm):
         mod.show_render = mod.show_viewport = value
+    _redraw_view3d()
+
+
+def _get_outlines_viewport(arm):
+    return any(mod.show_viewport for mod in _outlines(arm))
+
+
+def _set_outlines_viewport(arm, value):
+    for mod in _outlines(arm):
+        mod.show_viewport = value
+    _redraw_view3d()
+
+
+def _get_rain_enabled(arm):
+    from ..sp_shader.optimize import is_rain_enabled
+    return is_rain_enabled(arm)
+
+
+def _set_rain_enabled(arm, value):
+    from ..sp_shader.optimize import set_rain_enabled
+    set_rain_enabled(arm, bool(value))
     _redraw_view3d()
 
 
@@ -435,6 +456,7 @@ def _draw_sp_shader(layout, arm, ctrl, is_anim):
 
     col = layout.column()
     col.enabled = not is_anim
+
     light = col.box()
     light.label(text="Lighting Mode", icon="LIGHT_SUN")
     light.prop(ctrl, "sp_local_lighting_mode", text="")
@@ -446,40 +468,30 @@ def _draw_sp_shader(layout, arm, ctrl, is_anim):
     slider(light, "Rim_Gain", "Rim Light")
     slider(light, "Key_Intensity", "Key Light")
     slider(light, "Ambient", "Ambient Light")
-    slider(light, "Cast_Shadows", "Cast Shadows")
-    if ctrl.get("_sp_sun"):
-        light.prop(ctrl["_sp_sun"].data, "angle", text="Shadow Softness")
-    label = "Update Shadows & Neck"
-    light.operator("silver_palace.update_shadows", text=label, icon="SHADING_RENDERED")
 
-    face = col.box()
-    face.label(text="Face", icon="FACESEL")
     if "SP_Blush" in ctrl:
+        face = col.box()
+        face.label(text="Face", icon="FACESEL")
         slider(face, "Blush", "Blush")
         face.prop(ctrl, '["SP_Blush_Color"]', text="Tint")
         slider(face, "Blush_Size", "Size")
         slider(face, "Blush_Nose", "Nose")
-    else:
-        face.operator("silver_palace.add_blush", icon="ADD")
-    from ..sp_shader.shadows import face_hair_shadows
-    if face_hair_shadows(arm) is not None:
-        face.prop(arm, "sp_face_hair_shadows", text="Hair Shadows on Face")
 
-    eyes = col.box()
-    eyes.label(text="Eyes", icon="HIDE_OFF")
     if "SP_Eye_Reflection" in ctrl and "SP_Eye_Catchlights" in ctrl:
+        eyes = col.box()
+        eyes.label(text="Eyes", icon="HIDE_OFF")
         slider(eyes, "Eye_Reflection", "Eye Reflections")
         slider(eyes, "Eye_Catchlights", "Catchlights")
-    else:
-        eyes.operator("silver_palace.update_eyes", icon="FILE_REFRESH")
 
     weather = col.box()
     weather.label(text="Weather", icon="WORLD")
-    weather.enabled = ctrl["SP_Daylight"] > 0
-    slider(weather, "Rain", "Rain")
-    slider(weather, "Residual_Wetness", "Residual Wetness")
-    slider(weather, "Drops", "Droplets")
-    if not weather.enabled:
+    weather.prop(arm, "sp_rain_enabled", text="Enable Rain / Wetness Shader")
+    w_col = weather.column(align=True)
+    w_col.enabled = ctrl["SP_Daylight"] > 0 and arm.sp_rain_enabled
+    slider(w_col, "Rain", "Rain")
+    slider(w_col, "Residual_Wetness", "Residual Wetness")
+    slider(w_col, "Drops", "Droplets")
+    if ctrl["SP_Daylight"] <= 0:
         col.label(text="Enable outdoor lighting for rain", icon="INFO")
 
     hair = col.box()
@@ -493,6 +505,7 @@ def _draw_sp_shader(layout, arm, ctrl, is_anim):
         outline = col.box()
         outline.prop(arm, "sp_outlines_visible", text="Outlines")
         if arm.sp_outlines_visible:
+            outline.prop(arm, "sp_outlines_viewport", text="Show in Viewport")
             outline.prop(arm, "sp_outline_thickness", text="Thickness", slider=True)
             slider(outline, "Power_State", "Power Tint")
 
@@ -808,6 +821,18 @@ def register():
     bpy.types.Object.sp_outlines_visible = BoolProperty(
         name="Outlines", get=_get_visible, set=_set_visible,
     )
+    bpy.types.Object.sp_outlines_viewport = BoolProperty(
+        name="Show Outlines in Viewport",
+        description="Toggle outlines in the 3D viewport while keeping them enabled in renders (improves viewport FPS)",
+        get=_get_outlines_viewport,
+        set=_set_outlines_viewport,
+    )
+    bpy.types.Object.sp_rain_enabled = BoolProperty(
+        name="Enable Rain / Wetness Shader",
+        description="Compile the procedural rain and droplets node graph (disable when dry for much faster shader compilation)",
+        get=_get_rain_enabled,
+        set=_set_rain_enabled,
+    )
     bpy.types.Object.sp_face_hair_shadows = BoolProperty(
         name="Hair Shadows on Face", get=_get_hair_shadows, set=_set_hair_shadows,
         description="Let the hair cast shadows on the face. The hat and the clothes always do",
@@ -878,12 +903,9 @@ def register():
 
 
 def unregister():
-    if hasattr(bpy.types.Object, "sp_local_lighting_mode"):
-        del bpy.types.Object.sp_local_lighting_mode
-    if hasattr(bpy.types.Object, "sp_outlines_visible"):
-        del bpy.types.Object.sp_outlines_visible
-    if hasattr(bpy.types.Object, "sp_face_hair_shadows"):
-        del bpy.types.Object.sp_face_hair_shadows
+    for attr in ("sp_local_lighting_mode", "sp_outlines_visible", "sp_outlines_viewport", "sp_rain_enabled", "sp_face_hair_shadows"):
+        if hasattr(bpy.types.Object, attr):
+            delattr(bpy.types.Object, attr)
     for attr in ("sp_shader_type", "sp_lighting_control_type", "sp_lighting_preset", "sp_enable_outlines"):
         if hasattr(bpy.types.Scene, attr):
             delattr(bpy.types.Scene, attr)

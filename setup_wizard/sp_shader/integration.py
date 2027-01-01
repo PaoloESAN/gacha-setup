@@ -183,7 +183,7 @@ def _control_collection(context, arm):
 
 
 def setup_light(context, arm, meshes, empty, ctrl):
-    """Light only this character, leaving the user's existing scene lights intact."""
+    """Tuck SP_Control into WGTS_* and orient the rig's Light Direction bone (no extra SP_Sun lights)."""
     arm["_sp_control"] = ctrl
     ctrl.use_fake_user = True
     target_coll = _control_collection(context, arm)
@@ -195,8 +195,6 @@ def setup_light(context, arm, meshes, empty, ctrl):
                 coll.objects.unlink(ctrl)
             except Exception:
                 pass
-    if ctrl.get("_sp_sun"):
-        return
     pose = arm.pose.bones.get("Light Direction")
     if pose:
         direction = Vector((0.494, -0.732, 0.469)).normalized()
@@ -204,28 +202,4 @@ def setup_light(context, arm, meshes, empty, ctrl):
         world = arm.matrix_world @ pose.matrix
         pose.matrix = arm.matrix_world.inverted() @ Matrix.LocRotScale(
             world.to_translation(), rotation, world.to_scale())
-    collection = next((c for c in arm.users_collection if not c.name.startswith("WGTS")), None) or ctrl.users_collection[0]
-    face = [o for o in meshes if "_Face" in o.name]
-    body = [o for o in meshes if o not in face]
-    receivers = bpy.data.collections.new("SP_NotFace")
-    for obj in body:
-        receivers.objects.link(obj)
-    data = bpy.data.lights.new("SP_Sun", "SUN")
-    data.energy, data.angle, data.color = 2.6, math.radians(3), (1.0, 0.97, 0.95)
-    shadows.configure_sun(data)
-    sun = bpy.data.objects.new("SP_Sun", data)
-    collection.objects.link(sun)
-    ctrl["_sp_sun"] = sun
-    sun.parent = empty
-    sun.rotation_euler.x = math.pi
-    sun.light_linking.receiver_collection = receivers
-    if face:
-        faces = bpy.data.collections.new("SP_FaceReceivers")
-        for obj in face:
-            faces.objects.link(obj)
-        twin = sun.copy()
-        twin.name = "SP_Sun_spface"
-        collection.objects.link(twin)
-        twin.light_linking.receiver_collection = faces
-        twin.light_linking.blocker_collection = receivers
     context.view_layer.update()

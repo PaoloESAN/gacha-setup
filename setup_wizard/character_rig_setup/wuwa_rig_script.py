@@ -2982,15 +2982,28 @@ def organize_rigify_bone_collections(rig_obj, orig_arm_name=None, char_name=None
             elif any(k in clean_low for k in ["prop", "weapon", "chibang", "wingcase", "hitcase", "hulu"]):
                 b2c_func(b_name, 21, "Props")
                 bone.hide = False
-            elif any(k in clean_low for k in ["piao", "qunzi", "skirt", "trousers", "cloth", "dress", "ribbon", "sleeve", "strap", "button", "belt", "tail", "shoulder_l_", "shoulder_r_"]):
+            elif any(k in clean_low for k in [
+                "piao", "qunzi", "skirt", "trousers", "cloth", "dress", "ribbon", "sleeve",
+                "strap", "button", "belt", "tail", "shoulder_l_", "shoulder_r_",
+                "shawl", "suit", "cloak", "cape", "coat", "jacket", "scarf", "vest",
+                "collar", "hem", "tassel", "sash", "apron", "overcoat", "hood", "mantle", "cuff",
+            ]):
                 b2c_func(b_name, 22, "Clothes")
                 bone.hide = False
             else:
                 parent_name = bone.parent.name.lower() if bone.parent else ""
+                ancestors_low = []
+                anc = bone.parent
+                while anc is not None:
+                    ancestors_low.append(anc.name.lower())
+                    anc = anc.parent
                 if any(h in parent_name for h in ["head", "neck", "hair", "toufa", "bang", "fringe"]):
                     b2c_func(b_name, 20, "Hair")
                     bone.hide = False
-                elif any(s in parent_name for s in ["pelvis", "spine", "piao", "skirt", "cloth"]):
+                elif any(
+                    any(s in an for s in ["pelvis", "spine", "piao", "skirt", "cloth", "shawl", "suit", "cloak", "cape", "coat", "dress"])
+                    for an in ancestors_low[:3]
+                ):
                     b2c_func(b_name, 22, "Clothes")
                     bone.hide = False
 
