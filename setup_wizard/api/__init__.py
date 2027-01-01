@@ -84,6 +84,7 @@ from setup_wizard.api.types import (
     LightsPlusExtensionSpec,
     ManualStepSpec,
     MaterialRule,
+    PIPELINE_STEP_SKIP_ALIASES,
     RigConfig,
     RigModifierSpec,
     RigProfileSpec,

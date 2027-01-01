@@ -23,19 +23,32 @@ if is_test_env:
     pytest_version = os.environ.get("PYTEST_VERSION")
     print(f"Pytest version: {pytest_version}")
 else:
+    import importlib
     import os
     import sys
 
     import bpy
 
-    # Clear cached submodules when Blender reloads/upgrades the addon in place
-    # so updated modules never import from stale submodule versions in sys.modules.
+    # Clear cached submodules and invalidate importlib's directory caches when
+    # Blender overwrites/reloads the addon in place (e.g. drag-and-drop .zip),
+    # otherwise Python's stale FileFinder cache can raise "No module named
+    # 'setup_wizard.operators'" right after the folder is replaced on disk.
+    _pkg_dir = os.path.dirname(os.path.abspath(__file__))
+    _pkg_parent = os.path.dirname(_pkg_dir)
+    if _pkg_parent not in sys.path:
+        sys.path.insert(0, _pkg_parent)
+    if __name__ in sys.modules:
+        sys.modules[__name__].__path__ = [_pkg_dir]
+        if __name__ != "setup_wizard":
+            sys.modules["setup_wizard"] = sys.modules[__name__]
+
     _pkg_prefixes = (f"{__name__}.", "setup_wizard.")
     for _mod_name in [
         name for name in list(sys.modules)
         if name.startswith(_pkg_prefixes)
     ]:
         sys.modules.pop(_mod_name, None)
+    importlib.invalidate_caches()
 
     import setup_wizard.addon_updater.addon_updater_ops as addon_updater_ops
     import setup_wizard.operators.genshin_setup_wizard
@@ -521,6 +534,8 @@ else:
         register_nte_properties()
         register_hna_properties()
         register_sp_properties()
+        from setup_wizard.materials.gacha_base_toon import register_gbt_ui
+        register_gbt_ui()
         setup_wizard.services.isolation.register()
         bpy.app.handlers.render_init[:] = [
             h for h in bpy.app.handlers.render_init
@@ -593,6 +608,8 @@ else:
         unregister_nte_properties()
         unregister_hna_properties()
         unregister_sp_properties()
+        from setup_wizard.materials.gacha_base_toon import unregister_gbt_ui
+        unregister_gbt_ui()
         try:
             from setup_wizard.sp_shader import rescue as _sp_rescue
             _sp_rescue.unregister()

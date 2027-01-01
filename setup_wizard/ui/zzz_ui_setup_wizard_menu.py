@@ -966,7 +966,7 @@ def _zzz_shader_enum_items(self, context):
     try:
         from setup_wizard.api.registries import get_registry_hub
         for sdef in get_registry_hub().shaders_for_game("ZENLESS_ZONE_ZERO"):
-            if sdef.builtin or sdef.id in ("zzz_legacy_v7", "zzz_kythera_v2"):
+            if sdef.builtin or not getattr(sdef, "user_selectable", True) or sdef.id in ("zzz_legacy_v7", "zzz_kythera_v2"):
                 continue
             author = str((sdef.metadata or {}).get("author") or "").strip()
             desc = f"{sdef.display_name} by {author}" if author else sdef.display_name

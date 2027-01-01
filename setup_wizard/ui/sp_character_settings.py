@@ -763,7 +763,7 @@ def _sp_shader_enum_items(self, context):
     try:
         from setup_wizard.api.registries import get_registry_hub
         for sdef in get_registry_hub().shaders_for_game("SILVER_PALACE"):
-            if sdef.builtin or sdef.id in ("sp_quality", "sp_performance"):
+            if sdef.builtin or not getattr(sdef, "user_selectable", True) or sdef.id in ("sp_quality", "sp_performance"):
                 continue
             author = str((sdef.metadata or {}).get("author") or "").strip()
             desc = f"{sdef.display_name} by {author}" if author else sdef.display_name
@@ -780,7 +780,7 @@ def draw_sp_shader_choice(layout, scene):
     has_ext = False
     try:
         from setup_wizard.api.registries import get_registry_hub
-        has_ext = any(not s.builtin for s in get_registry_hub().shaders_for_game("SILVER_PALACE"))
+        has_ext = any(not s.builtin and getattr(s, "user_selectable", True) for s in get_registry_hub().shaders_for_game("SILVER_PALACE"))
     except Exception:
         pass
     if not hasattr(scene, "sp_shader_type") or (not new_shader_available() and not has_ext):

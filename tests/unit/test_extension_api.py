@@ -635,3 +635,184 @@ def test_isolation_api_prioritizes_isolated_and_normalizes_idname(monkeypatch):
     assert ran == ["ran_in_worker"]
 
 
+@pytest.mark.unit
+def test_extension_shader_global_settings_and_effective_resolution(tmp_path):
+    from setup_wizard.api.helpers import MaterialsAPI
+    from setup_wizard.api.registries import RegistryHub
+    from setup_wizard.api.types import GameDefinition, ShaderDefinition
+    from setup_wizard.core.user_store import UserConfigStore
+    from setup_wizard.ui.global_settings import (
+        list_games_with_selectable_extension_shaders,
+        set_game_default_shader_preference,
+    )
+
+    hub = RegistryHub()
+    hub.games.register(
+        "NEVERNESS_TO_EVERNESS",
+        GameDefinition(
+            id="NEVERNESS_TO_EVERNESS",
+            display_name="Neverness to Everness",
+            short_name="NTE",
+            default_shader_id="nte_default",
+            builtin=True,
+        ),
+        builtin=True,
+    )
+    hub.shaders.register(
+        "nte_default",
+        ShaderDefinition(
+            id="nte_default",
+            game_id="NEVERNESS_TO_EVERNESS",
+            display_name="NTE Built-in",
+            builtin=True,
+        ),
+        builtin=True,
+    )
+    hub.shaders.register(
+        "nte_mmd_v1",
+        ShaderDefinition(
+            id="nte_mmd_v1",
+            game_id="NEVERNESS_TO_EVERNESS",
+            display_name="NTE MMD Shader",
+            builtin=False,
+        ),
+        extension_id="nte_mmd_shader",
+    )
+    hub.shaders.register(
+        "universal_toon",
+        ShaderDefinition(
+            id="universal_toon",
+            game_id="*",
+            display_name="Universal Toon",
+            builtin=False,
+        ),
+        extension_id="univ_ext",
+    )
+
+    # 1. Global Settings must list NTE with BOTH its game-specific extension shader AND any
+    #    user-selectable universal multishader so every game can be configured one-by-one.
+    selectable = list_games_with_selectable_extension_shaders(hub=hub)
+    game_ids = [g.id for g, _shds in selectable]
+    assert "NEVERNESS_TO_EVERNESS" in game_ids
+    nte_shaders = dict((g.id, shds) for g, shds in selectable)["NEVERNESS_TO_EVERNESS"]
+    assert [s.id for s in nte_shaders] == ["nte_mmd_v1", "universal_toon"]
+
+    # Developer-only base shaders (user_selectable=False) must NOT pollute user Global Settings selectors
+    hub.shaders.register(
+        "dev_base_toon",
+        ShaderDefinition(
+            id="dev_base_toon",
+            game_id="*",
+            display_name="Dev Base Toon",
+            builtin=False,
+            user_selectable=False,
+        ),
+        extension_id="dev_ext",
+    )
+    selectable_after = list_games_with_selectable_extension_shaders(hub=hub)
+    nte_after = dict((g.id, shds) for g, shds in selectable_after)["NEVERNESS_TO_EVERNESS"]
+    assert "dev_base_toon" not in [s.id for s in nte_after]
+
+    # 2. Setting default shader persists in UserConfigStore and resolves when override is DEFAULT
+    store = UserConfigStore(config_dir=tmp_path)
+    assert MaterialsAPI.resolve_effective_extension_shader_id(
+        "NEVERNESS_TO_EVERNESS", "DEFAULT", store=store, hub=hub
+    ) is None
+
+    # Explicit override works even without Global Settings default
+    assert MaterialsAPI.resolve_effective_extension_shader_id(
+        "NEVERNESS_TO_EVERNESS", "nte_mmd_v1", store=store, hub=hub
+    ) == "nte_mmd_v1"
+
+    # Saving default via Global Settings helper makes DEFAULT resolve to nte_mmd_v1
+    set_game_default_shader_preference("NEVERNESS_TO_EVERNESS", "nte_mmd_v1", store=store)
+    assert store.get_preferred_shader("NEVERNESS_TO_EVERNESS", include_universal=False) == "nte_mmd_v1"
+    assert MaterialsAPI.resolve_effective_extension_shader_id(
+        "NEVERNESS_TO_EVERNESS", "DEFAULT", store=store, hub=hub
+    ) == "nte_mmd_v1"
+
+    # BUILTIN override forces built-in shader for a single run
+    assert MaterialsAPI.resolve_effective_extension_shader_id(
+        "NEVERNESS_TO_EVERNESS", "BUILTIN", store=store, hub=hub
+    ) is None
+
+    # Universal multishader takes precedence over per-game default
+    store.set_universal_shader_override("universal_toon")
+    assert MaterialsAPI.resolve_effective_extension_shader_id(
+        "NEVERNESS_TO_EVERNESS", "DEFAULT", store=store, hub=hub
+    ) == "universal_toon"
+    assert store.get_preferred_shader("NEVERNESS_TO_EVERNESS", include_universal=False) == "nte_mmd_v1"
+
+    # Clearing per-game default reverts cleanly
+    store.set_universal_shader_override("")
+    set_game_default_shader_preference("NEVERNESS_TO_EVERNESS", "", store=store)
+    assert MaterialsAPI.resolve_effective_extension_shader_id(
+        "NEVERNESS_TO_EVERNESS", "DEFAULT", store=store, hub=hub
+    ) is None
+
+
+@pytest.mark.unit
+def test_shader_definition_skip_pipeline_steps():
+    from setup_wizard import api as sw_api
+
+    # Extension shader with portable skip aliases
+    mmd = sw_api.ShaderDefinition(
+        id="nte_mmd_v1",
+        game_id="NEVERNESS_TO_EVERNESS",
+        display_name="NTE MMD Shader",
+        skip_pipeline_steps=("builtin_materials", "outlines", "head_driver", "compositor"),
+    )
+    assert mmd.skips_compositor is True
+    assert mmd.should_skip_step("import_materials") is True
+    assert mmd.should_skip_step("replace_default_materials") is True
+    assert mmd.should_skip_step("nte_setup_outlines") is True
+    assert mmd.should_skip_step("setup_head_driver") is True
+    assert mmd.should_skip_step("nte_setup_compositor_nodes") is True
+    # Model import, textures, and rigging are never skipped
+    assert mmd.should_skip_step("import_character_model") is False
+    assert mmd.should_skip_step("import_character_textures") is False
+    assert mmd.should_skip_step("rig_character") is False
+
+    # Non-builtin extension shader skips game compositor by default unless opted in
+    ext_default = sw_api.ShaderDefinition(
+        id="ext_default",
+        game_id="NEVERNESS_TO_EVERNESS",
+        display_name="Ext Default",
+    )
+    assert ext_default.skips_compositor is True
+    assert ext_default.should_skip_step("nte_setup_compositor_nodes") is True
+    assert ext_default.should_skip_step("nte_setup_outlines") is False
+
+    # Explicit opt-in via metadata={"use_game_compositor": True} keeps game compositor
+    ext_with_comp = sw_api.ShaderDefinition(
+        id="ext_comp",
+        game_id="NEVERNESS_TO_EVERNESS",
+        display_name="Ext With Comp",
+        metadata={"use_game_compositor": True},
+    )
+    assert ext_with_comp.skips_compositor is False
+    assert ext_with_comp.should_skip_step("nte_setup_compositor_nodes") is False
+
+    # Built-in shaders do NOT skip compositor by default
+    builtin_sh = sw_api.ShaderDefinition(
+        id="nte_yh_shader",
+        game_id="NEVERNESS_TO_EVERNESS",
+        display_name="YH Shader",
+        builtin=True,
+    )
+    assert builtin_sh.skips_compositor is False
+    assert builtin_sh.should_skip_step("nte_setup_compositor_nodes") is False
+
+    # Exact config_ui.json step name works directly too
+    exact = sw_api.ShaderDefinition(
+        id="ext_exact",
+        game_id="GENSHIN_IMPACT",
+        display_name="Ext Exact",
+        skip_pipeline_steps=("vertex_paint_face_see_through_effect",),
+    )
+    assert exact.should_skip_step("vertex_paint_face_see_through_effect") is True
+    assert exact.should_skip_step("import_outlines") is False
+
+
+
+

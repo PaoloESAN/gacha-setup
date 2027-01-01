@@ -102,9 +102,32 @@ def validate_extension(
                     errors.append(f"Game '{gdef.id}' wizard_operator '{gdef.wizard_operator}' is not registered in bpy.ops.")
 
     # 2. Shaders
+    shader_selector_games: Dict[str, List[str]] = {}
     for sdef in shaders:
+        if not sdef.display_name:
+            errors.append(
+                f"Shader '{sdef.id}' has an empty display_name (dropdown labels in Global Settings would be blank)."
+            )
         if sdef.blend_path and not Path(sdef.blend_path).is_file():
             errors.append(f"Shader '{sdef.id}' blend_path does not exist: {sdef.blend_path}")
+        if not sdef.is_universal:
+            target_gids = list(sdef.game_ids) if sdef.game_ids else ([sdef.game_id] if sdef.game_id else [])
+            for gid in target_gids:
+                if gid and target.games.get(gid) is None:
+                    warnings.append(
+                        f"Shader '{sdef.id}' targets unregistered game_id '{gid}'."
+                    )
+        if getattr(sdef, "user_selectable", True) and not sdef.builtin:
+            matched_games = [
+                g.id for g in target.games.values()
+                if sdef.applies_to_game(g.id)
+            ]
+            shader_selector_games[sdef.id] = matched_games
+            if target.games.values() and not matched_games:
+                errors.append(
+                    f"User-selectable shader '{sdef.id}' did not match any registered game "
+                    f"(game_id='{sdef.game_id}', game_ids={sdef.game_ids})."
+                )
 
     # 3. Widget packs
     for wpack in widget_packs:
@@ -134,6 +157,7 @@ def validate_extension(
         "ok": len(errors) == 0,
         "extension_id": ext_id,
         "counts": counts,
+        "shader_selector_games": shader_selector_games,
         "errors": errors,
         "warnings": warnings,
     }

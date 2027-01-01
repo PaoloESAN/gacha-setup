@@ -96,6 +96,50 @@ class GameDefinition:
         object.__setattr__(self, "metadata", _freeze_mapping(self.metadata))
 
 
+# Semantic step-group aliases accepted by ShaderDefinition.skip_pipeline_steps.
+# Extension shader authors can pass these portable group names (or exact
+# config_ui.json step names) to skip built-in game shader steps cleanly instead
+# of writing manual post-cleanup code in on_apply_shader.
+PIPELINE_STEP_SKIP_ALIASES: Mapping[str, Tuple[str, ...]] = MappingProxyType({
+    "builtin_materials": (
+        "import_materials",
+        "replace_default_materials",
+        "import_material_data",
+        "rename_shader_materials",
+        "hna_apply_material_settings",
+    ),
+    "outlines": (
+        "import_outlines",
+        "import_outline_lightmaps",
+        "setup_geometry_nodes",
+        "nte_setup_outlines",
+        "ake_setup_outlines",
+        "sp_setup_outlines",
+    ),
+    "head_driver": (
+        "setup_head_driver",
+        "zzz_setup_head_driver",
+        "wuwa_setup_head_driver",
+        "sp_setup_head_driver",
+    ),
+    "compositor": (
+        "compositing_node_setup",
+        "post_processing_default_settings",
+        "nte_setup_compositor_nodes",
+        "ake_setup_compositor_nodes",
+    ),
+    "lighting_panel": (
+        "move_lighting_panel_to_char_collection",
+    ),
+    "color_management": (
+        "set_color_management_to_standard",
+    ),
+    "ssr": (
+        "set_up_screen_space_reflections",
+    ),
+})
+
+
 @dataclass(frozen=True)
 class ShaderDefinition:
     """Immutable definition of a shader variant for one, several, or all games.
@@ -124,7 +168,9 @@ class ShaderDefinition:
     slot_to_socket: Mapping[str, Tuple[str, ...]] = field(default_factory=lambda: MappingProxyType({}))
     role_templates: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     on_apply_shader: Optional[Callable[..., Any]] = None
+    skip_pipeline_steps: Tuple[str, ...] = ()
     builtin: bool = False
+    user_selectable: bool = True
     metadata: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self) -> None:
@@ -140,7 +186,37 @@ class ShaderDefinition:
         frozen_sock_map = {k: tuple(v) for k, v in (self.slot_to_socket or {}).items()}
         object.__setattr__(self, "slot_to_socket", MappingProxyType(frozen_sock_map))
         object.__setattr__(self, "role_templates", _freeze_mapping(self.role_templates))
+        norm_skips = tuple(
+            str(s).strip().lower() for s in (self.skip_pipeline_steps or ()) if str(s).strip()
+        )
+        object.__setattr__(self, "skip_pipeline_steps", norm_skips)
         object.__setattr__(self, "metadata", _freeze_mapping(self.metadata))
+
+    @property
+    def skips_compositor(self) -> bool:
+        """True when the game's built-in shader compositor should be skipped."""
+        if (self.metadata or {}).get("use_game_compositor") is True:
+            return False
+        if "compositor" in self.skip_pipeline_steps:
+            return True
+        comp_steps = PIPELINE_STEP_SKIP_ALIASES["compositor"]
+        if any(s in self.skip_pipeline_steps for s in comp_steps):
+            return True
+        return not self.builtin
+
+    def should_skip_step(self, step_name: str) -> bool:
+        """Return True if ``step_name`` (from config_ui.json) should be skipped for this shader."""
+        norm = str(step_name or "").strip().lower()
+        if not norm:
+            return False
+        if norm in self.skip_pipeline_steps:
+            return True
+        for token in self.skip_pipeline_steps:
+            if norm in PIPELINE_STEP_SKIP_ALIASES.get(token, ()):
+                return True
+        if self.skips_compositor and norm in PIPELINE_STEP_SKIP_ALIASES["compositor"]:
+            return True
+        return False
 
     @property
     def is_universal(self) -> bool:

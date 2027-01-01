@@ -11,7 +11,7 @@ Organized into 4 tabs:
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from setup_wizard.api.registries import get_registry_hub
 from setup_wizard.api.types import GeneralPreferences, RigConfig, ShaderDefaultOverride
@@ -102,6 +102,80 @@ def _resolve_extension_display_meta(eid: str) -> Dict[str, str]:
         "version": version,
         "authors": authors,
     }
+
+
+def _shader_is_compatible(shader_def: Any, blender_ver: Optional[Tuple[int, ...]] = None) -> bool:
+    """Return True if ``shader_def`` is compatible with the current (or given) Blender version."""
+    ver: Optional[Tuple[int, ...]] = None
+    if blender_ver is not None:
+        ver = tuple(blender_ver)
+    else:
+        try:
+            import bpy
+            ver = tuple(bpy.app.version)
+        except Exception:
+            ver = None
+    if ver is None:
+        return True
+    min_v = getattr(shader_def, "min_blender_version", None)
+    max_v = getattr(shader_def, "max_blender_version", None)
+    if min_v and ver < tuple(min_v):
+        return False
+    if max_v and ver > tuple(max_v):
+        return False
+    return True
+
+
+def list_games_with_selectable_extension_shaders(
+    *,
+    hub: Any = None,
+    exclude_games: Tuple[str, ...] = ("GENSHIN_IMPACT", "ZENLESS_ZONE_ZERO", "SILVER_PALACE"),
+) -> List[Tuple[Any, List[Any]]]:
+    """Return ``(GameDefinition, [compatible_ext_shaders])`` for games that have selectable extension/multishader options.
+
+    Any game (built-in or extension) with at least one compatible, user-selectable non-builtin shader
+    (including universal ``game_id="*"`` multishaders) is included so users can configure each game
+    independently inside ``Global Settings -> Shaders -> Default Shaders``.
+    """
+    target_hub = hub or get_registry_hub()
+    excluded = {str(g).strip().upper() for g in exclude_games}
+    results: List[Tuple[Any, List[Any]]] = []
+    for g in target_hub.games.values():
+        if str(g.id).strip().upper() in excluded:
+            continue
+        ext_shaders = [
+            s for s in target_hub.shaders_for_game(g.id)
+            if not s.builtin and getattr(s, "user_selectable", True) and _shader_is_compatible(s)
+        ]
+        if ext_shaders:
+            results.append((g, ext_shaders))
+    return results
+
+
+def set_game_default_shader_preference(
+    game_id: str,
+    shader_id: str,
+    *,
+    store: Optional[UserConfigStore] = None,
+    context: Any = None,
+) -> str:
+    """Persist the default shader preference for ``game_id`` (empty string = built-in default)."""
+    target_store = store or UserConfigStore()
+    gid = str(game_id or "").strip().upper()
+    sid = str(shader_id or "").strip()
+    target_store.set_preferred_shader(gid, sid)
+    scene = getattr(context, "scene", None) if context is not None else None
+    if scene is not None and hasattr(scene, "gacha_ext_shader_override"):
+        cur_game = str(getattr(scene, "game_type_dropdown", "") or "").strip().upper()
+        if cur_game == gid:
+            try:
+                scene.gacha_ext_shader_override = sid if sid else "BUILTIN"
+            except Exception:
+                try:
+                    scene.gacha_ext_shader_override = "BUILTIN"
+                except Exception:
+                    pass
+    return sid
 
 
 _PROTECTED_EXTENSION_IDS = frozenset({"", "builtin", "setup_wizard", "gacha_setup"})
@@ -341,8 +415,8 @@ def dialog_fields_to_rig_config(
 
 try:
     import bpy
-    from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
-    from bpy.types import Operator
+    from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
+    from bpy.types import Operator, PropertyGroup
 except ImportError:
     bpy = None
 
@@ -405,35 +479,13 @@ if bpy is not None:
         _GAME_ENUM_CACHE = items
         return _GAME_ENUM_CACHE
 
-    def _shader_is_compatible(shader_def, blender_ver=None) -> bool:
-        ver = tuple(blender_ver if blender_ver is not None else bpy.app.version)
-        min_v = getattr(shader_def, "min_blender_version", None)
-        max_v = getattr(shader_def, "max_blender_version", None)
-        if min_v and ver < tuple(min_v):
-            return False
-        if max_v and ver > tuple(max_v):
-            return False
-        return True
-
-    _UNIVERSAL_SHADER_ENUM_CACHE = []
-
-    def _universal_shader_items(self, context):
-        global _UNIVERSAL_SHADER_ENUM_CACHE
-        hub = get_registry_hub()
-        items = [("NONE", "Per-Game Defaults", "Use each game's own default shader")]
-        for s in hub.universal_shaders():
-            if _shader_is_compatible(s):
-                items.append((s.id, s.display_name or s.id, f"Universal multishader: {s.display_name or s.id}"))
-        _UNIVERSAL_SHADER_ENUM_CACHE = items
-        return _UNIVERSAL_SHADER_ENUM_CACHE
-
     def _gi_shader_items(self, context):
         global _GI_SHADER_ENUM_CACHE
         hub = get_registry_hub()
         items = [
             (s.id, s.display_name, f"Genshin shader: {s.display_name}")
             for s in hub.shaders_for_game("GENSHIN_IMPACT")
-            if _shader_is_compatible(s)
+            if getattr(s, "user_selectable", True) and _shader_is_compatible(s)
         ]
         if not items:
             items = [("gi_primotoon_v4", "PrimoToon v4.0 (Quality)", "Default GI shader")]
@@ -449,7 +501,7 @@ if bpy is not None:
         items.append(("sp_performance", "Performance (Zutomi & Gladius Tyrfing)", "Zutomi and Gladius Tyrfing's Silver Palace shader"))
         hub = get_registry_hub()
         for s in hub.shaders_for_game("SILVER_PALACE"):
-            if s.builtin or s.id in ("sp_shader", "sp_quality", "sp_performance"):
+            if s.builtin or not getattr(s, "user_selectable", True) or s.id in ("sp_shader", "sp_quality", "sp_performance"):
                 continue
             if _shader_is_compatible(s):
                 items.append((s.id, s.display_name, f"Silver Palace shader: {s.display_name}"))
@@ -462,12 +514,44 @@ if bpy is not None:
         items = [
             (s.id, s.display_name, f"ZZZ shader: {s.display_name}")
             for s in hub.shaders_for_game("ZENLESS_ZONE_ZERO")
-            if _shader_is_compatible(s)
+            if getattr(s, "user_selectable", True) and _shader_is_compatible(s)
         ]
         if not items:
             items = [("zzz_legacy_v7", "Legacy v7 (Default)", "Default ZZZ shader")]
         _ZZZ_SHADER_ENUM_CACHE = items
         return _ZZZ_SHADER_ENUM_CACHE
+
+    _EXTRA_SHADER_ENUM_CACHE: Dict[str, List[Tuple[str, str, str]]] = {}
+
+    def _extra_game_shader_items(self, context):
+        gid = str(getattr(self, "game_id", "") or "").strip().upper()
+        hub = get_registry_hub()
+        gdef = hub.games.get(gid)
+        default_label = "Built-in (Default)"
+        if gdef is not None and gdef.default_shader_id:
+            def_s = hub.shaders.get(gdef.default_shader_id)
+            if def_s is not None and def_s.display_name:
+                default_label = f"{def_s.display_name} (Default)"
+        items: List[Tuple[str, str, str]] = [
+            ("BUILTIN", default_label, f"Use {gdef.display_name if gdef else gid}'s built-in default shader"),
+        ]
+        if gid:
+            for s in hub.shaders_for_game(gid):
+                if s.builtin or not getattr(s, "user_selectable", True):
+                    continue
+                if _shader_is_compatible(s):
+                    items.append((s.id, s.display_name or s.id, f"{s.display_name or s.id}"))
+        _EXTRA_SHADER_ENUM_CACHE[gid] = items
+        return _EXTRA_SHADER_ENUM_CACHE[gid]
+
+    class GACHA_PG_GameShaderChoice(PropertyGroup):
+        game_id: StringProperty(default="")
+        game_name: StringProperty(default="")
+        shader_id: EnumProperty(
+            name="Shader",
+            description="Default shader used when setting up characters for this game",
+            items=_extra_game_shader_items,
+        )
 
     class GACHA_OT_OpenGlobalSettings(Operator):
         """Configure General UI, default shaders, unified rig options, and extensions"""
@@ -510,11 +594,6 @@ if bpy is not None:
         )
 
         # Shaders tab
-        universal_shader_override: EnumProperty(
-            name="Universal Shader (All Games)",
-            description="Optional multishader override applied across all games (built-in and extension games)",
-            items=lambda self, context: _universal_shader_items(self, context),
-        )
         gi_default_shader: EnumProperty(
             name="Genshin Impact",
             description="Default shader used when setting up Genshin Impact characters",
@@ -530,6 +609,7 @@ if bpy is not None:
             description="Default shader used when setting up Silver Palace characters",
             items=_sp_shader_items,
         )
+        extra_game_shaders: CollectionProperty(type=GACHA_PG_GameShaderChoice)
 
         # Rig tab
         widget_pack_id: EnumProperty(
@@ -663,15 +743,7 @@ if bpy is not None:
                     except Exception:
                         pass
 
-            gi_pref = store.get_preferred_shader("GENSHIN_IMPACT")
-            univ_pref = store.get_universal_shader_override() or "NONE"
-            try:
-                self.universal_shader_override = univ_pref
-            except Exception:
-                try:
-                    self.universal_shader_override = "NONE"
-                except Exception:
-                    pass
+            gi_pref = store.get_preferred_shader("GENSHIN_IMPACT", include_universal=False)
             if gi_pref:
                 try:
                     self.gi_default_shader = gi_pref
@@ -693,6 +765,21 @@ if bpy is not None:
                     self.sp_default_shader = sp_pref
                 except Exception:
                     pass
+
+            # Populate dropdown rows for all other games that have selectable extension / multishader options
+            self.extra_game_shaders.clear()
+            hub = get_registry_hub()
+            for g, ext_shaders in list_games_with_selectable_extension_shaders(hub=hub):
+                item = self.extra_game_shaders.add()
+                item.game_id = g.id
+                item.game_name = g.display_name
+                cur = store.get_preferred_shader(g.id, include_universal=False) or ""
+                valid_ids = {s.id for s in ext_shaders}
+                try:
+                    item.shader_id = cur if cur in valid_ids else "BUILTIN"
+                except Exception:
+                    item.shader_id = "BUILTIN"
+
             global _ACTIVE_GLOBAL_SETTINGS_DIALOG
             _ACTIVE_GLOBAL_SETTINGS_DIALOG = self
             return context.window_manager.invoke_props_dialog(self, width=540)
@@ -730,9 +817,9 @@ if bpy is not None:
             new_cfg = dialog_fields_to_rig_config(fields, existing_widget_overrides=existing.widget_overrides)
             store.save_rig_config(new_cfg)
 
-            # 3. Save Universal override + GI / ZZZ / SP default shaders
-            univ_val = getattr(self, "universal_shader_override", "NONE")
-            store.set_universal_shader_override("" if univ_val in ("", "NONE") else univ_val)
+            # 3. Save GI / ZZZ / SP default shaders (clear legacy universal override so per-game choices rule)
+            if store.get_universal_shader_override():
+                store.set_universal_shader_override("")
 
             if self.gi_default_shader:
                 store.set_preferred_shader("GENSHIN_IMPACT", self.gi_default_shader)
@@ -750,10 +837,15 @@ if bpy is not None:
             if self.zzz_default_shader:
                 store.set_preferred_shader("ZENLESS_ZONE_ZERO", self.zzz_default_shader)
                 if hasattr(context.scene, "zzz_shader_type"):
-                    if self.zzz_default_shader.startswith("zzz_kythera"):
-                        context.scene.zzz_shader_type = "KYTHERA"
-                    elif self.zzz_default_shader.startswith("zzz_legacy"):
-                        context.scene.zzz_shader_type = "LEGACY"
+                    try:
+                        if self.zzz_default_shader.startswith("zzz_kythera"):
+                            context.scene.zzz_shader_type = "KYTHERA"
+                        elif self.zzz_default_shader.startswith("zzz_legacy"):
+                            context.scene.zzz_shader_type = "LEGACY"
+                        else:
+                            context.scene.zzz_shader_type = self.zzz_default_shader
+                    except Exception:
+                        pass
 
             if self.sp_default_shader:
                 store.set_preferred_shader("SILVER_PALACE", self.sp_default_shader)
@@ -767,6 +859,10 @@ if bpy is not None:
                             context.scene.sp_shader_type = self.sp_default_shader
                     except Exception:
                         pass
+
+            for item in self.extra_game_shaders:
+                chosen = "" if item.shader_id in ("", "BUILTIN") else item.shader_id
+                set_game_default_shader_preference(item.game_id, chosen, store=store, context=context)
 
             self.report({"INFO"}, "Saved Gacha Setup global defaults.")
             return {"FINISHED"}
@@ -884,34 +980,24 @@ if bpy is not None:
             layout = self.layout
             hub = get_registry_hub()
 
-            univ_shaders = [s for s in hub.universal_shaders() if _shader_is_compatible(s)]
-            if univ_shaders:
-                box_univ = layout.box()
-                box_univ.label(text="Universal Multishader (All Games)", icon="WORLD")
-                box_univ.prop(self, "universal_shader_override", text="All Games")
-
             box_shd = layout.box()
             box_shd.label(text="Default Shaders", icon="SHADING_RENDERED")
-            box_shd.prop(self, "gi_default_shader", text="Genshin Impact")
-            zzz_compat = [s for s in hub.shaders_for_game("ZENLESS_ZONE_ZERO") if _shader_is_compatible(s)]
-            if len(zzz_compat) > 1:
-                box_shd.prop(self, "zzz_default_shader", text="Zenless Zone Zero")
-            if len(_sp_shader_items(self, None)) > 1:
-                box_shd.prop(self, "sp_default_shader", text="Silver Palace")
-
-            # Show additional games only if extensions added extra shaders for them
-            extra_games = [
-                g for g in hub.games.values()
-                if g.id not in ("GENSHIN_IMPACT", "ZENLESS_ZONE_ZERO", "SILVER_PALACE")
-                and len([s for s in hub.shaders_for_game(g.id) if _shader_is_compatible(s)]) > 1
+            col_shd = box_shd.column(align=False)
+            col_shd.use_property_split = True
+            col_shd.use_property_decorate = False
+            col_shd.prop(self, "gi_default_shader", text="Genshin Impact")
+            zzz_compat = [
+                s for s in hub.shaders_for_game("ZENLESS_ZONE_ZERO")
+                if getattr(s, "user_selectable", True) and _shader_is_compatible(s)
             ]
-            if extra_games:
-                box_ext_shd = layout.box()
-                box_ext_shd.label(text="Games with Extension Shaders", icon="PLUGIN")
-                store = UserConfigStore()
-                for g in extra_games:
-                    cur = store.get_preferred_shader(g.id) or g.default_shader_id
-                    box_ext_shd.label(text=f"{g.display_name}: {cur}")
+            if len(zzz_compat) > 1:
+                col_shd.prop(self, "zzz_default_shader", text="Zenless Zone Zero")
+            if len(_sp_shader_items(self, None)) > 1:
+                col_shd.prop(self, "sp_default_shader", text="Silver Palace")
+
+            # Identical native dropdown for every other game that has selectable extension/multishader options
+            for item in self.extra_game_shaders:
+                col_shd.prop(item, "shader_id", text=item.game_name)
 
             store = UserConfigStore()
             locked = [ov for ov in store.load_shader_defaults() if ov.locked]
@@ -1023,24 +1109,24 @@ if bpy is not None:
                         for uid in hub.utilities.ids()
                         if hub.utilities.get_extension_id(uid) == eid
                     )
-                    title = f"{display_name}  v{ver}" if ver else display_name
-                    if util_count:
-                        title = f"{title}  ({util_count} utilities)"
 
                     card = box_ext.box()
                     upd_source = hub.extension_updaters.get(eid)
                     res = upd_results.get(eid)
+                    has_update = res is not None and res.update_available
+
                     row_ext = card.row(align=True)
-                    if res is not None and res.update_available:
-                        row_ext.label(text=f"{title}  •  {res.latest_version} available", icon="IMPORT")
-                        if res.is_local_pack:
+                    row_ext.label(
+                        text=display_name,
+                        icon="IMPORT" if has_update else "CHECKMARK",
+                    )
+                    if has_update:
+                        if res.is_local_pack or res.download_url:
                             upd_btn = row_ext.operator("gacha.update_extensions", text="Update", icon="IMPORT")
                             upd_btn.extension_id = eid
-                        elif res.homepage_url or res.download_url:
+                        elif res.homepage_url:
                             link_btn = row_ext.operator("wm.url_open", text="Open", icon="URL")
-                            link_btn.url = res.homepage_url or res.download_url
-                    else:
-                        row_ext.label(text=title, icon="CHECKMARK")
+                            link_btn.url = res.homepage_url
                     if upd_source is not None:
                         chk_btn = row_ext.operator(
                             "gacha.check_extension_update",
@@ -1051,6 +1137,19 @@ if bpy is not None:
                     rem_btn = row_ext.operator("gacha.remove_extension", text="", icon="TRASH")
                     rem_btn.extension_id = eid
                     rem_btn.display_name = display_name
+
+                    ver_parts = []
+                    if ver:
+                        ver_parts.append(f"v{ver}")
+                    if has_update and res.latest_version:
+                        ver_parts.append(f"{res.latest_version} available")
+                    if util_count:
+                        ver_parts.append(f"{util_count} utilities")
+                    if ver_parts:
+                        sub_ver = card.row()
+                        sub_ver.scale_y = 0.8
+                        sub_ver.label(text=f"    {'  •  '.join(ver_parts)}")
+
                     if authors:
                         sub = card.row()
                         sub.scale_y = 0.8
@@ -1438,9 +1537,15 @@ if bpy is not None:
                         updated += 1
                     else:
                         errors.append(msg)
+                elif res.download_url:
+                    ok, msg = mgr.update_external_addon(res.extension_id)
+                    if ok:
+                        updated += 1
+                    else:
+                        errors.append(msg)
                 else:
                     external += 1
-                    url = res.homepage_url or res.download_url
+                    url = res.homepage_url
                     if url:
                         try:
                             bpy.ops.wm.url_open(url=url)
@@ -1456,10 +1561,36 @@ if bpy is not None:
                 self.report({"INFO"}, summary)
             return {"FINISHED"}
 
+    class GACHA_OT_SetGameDefaultShader(Operator):
+        """Set the default shader for a game with extension-registered shaders"""
+
+        bl_idname = "gacha.set_game_default_shader"
+        bl_label = "Set Game Default Shader"
+        bl_options = {"INTERNAL"}
+
+        game_id: StringProperty(default="")
+        shader_id: StringProperty(default="")
+
+        def execute(self, context):
+            gid = str(self.game_id or "").strip().upper()
+            sid = str(self.shader_id or "").strip()
+            if not gid:
+                return {"CANCELLED"}
+            set_game_default_shader_preference(gid, sid, context=context)
+            hub = get_registry_hub()
+            gdef = hub.games.get(gid)
+            gname = gdef.display_name if gdef else gid
+            sdef = hub.shaders.get(sid) if sid else None
+            sname = (sdef.display_name if sdef else sid) if sid else "Built-in"
+            self.report({"INFO"}, f"{gname} default shader: {sname}")
+            return {"FINISHED"}
+
     CLASSES = (
+        GACHA_PG_GameShaderChoice,
         GACHA_OT_OpenGlobalSettings,
         GACHA_OT_SelectDefaultGame,
         CSW_MT_DefaultGameSelectorMenu,
+        GACHA_OT_SetGameDefaultShader,
         GACHA_OT_SetAllGamesVisibility,
         GACHA_OT_ToggleHiddenGame,
         GACHA_OT_ToggleHiddenUtility,

@@ -30,6 +30,55 @@ Use this skill whenever the user wants to create, adapt, or debug a **Blender 4.
    )
    ```
    (`launch_job` automatically normalizes `self.bl_idname` such as `MY_GAME_OT_setup_wizard_ui` → `my_game.setup_wizard_ui`, forwards `directory`/`filepath`, shows progress/log UI, and caches the resulting `.blend`.)
+10. **Mandatory Gacha Setup Rig, Outliner & Face Panel Standard (`sw_api.rig.finalize_extension_rig`)**: Whenever your extension builds a custom rig (or finishes a character setup), **always** call `sw_api.rig.finalize_extension_rig(...)` at the end so your game matches every built-in game's polish out of the box:
+    - **Unified bone shapes & sticks**: applies Gacha Setup's active `WidgetPack` (`RootShape.blend`) + `RigConfig`, and sets `display_type = 'STICK'` + `show_in_front = True`.
+    - **Standard bone collections**: places unclassified/internal deform bones into **`Others`** (hidden alongside `DEF`/`MCH`/`ORG`/`Props`).
+    - **`Light Direction` bone**: wires the shader's `Light Direction` empty directly into a `Light Direction` pose bone on the armature.
+    - **Generic 3D Shape Keys Face Panel**: automatically generates the standard HSR/NTE/AKE/SP 3D shape-key face panel whenever any mesh on the character has shape keys (`add_shapekey_panel=True`).
+    - **Spotless Outliner**: leaves **only** the main `<CharacterName>` collection containing `<CharacterName>Rig` (with all meshes parented under it) and a single hidden/excluded `WGTS_<CharacterName>` subcollection holding all widgets, lighting empties, and helper objects (zero stray subcollections).
+    ```python
+    sw_api.rig.finalize_extension_rig(
+        context,
+        final_rig,
+        character_name=char_name,
+        game_id=GAME_ID,
+        meshes=all_meshes,
+        helper_collections=temp_helper_cols,
+        light_direction_game_type="ZENLESS_ZONE_ZERO",  # or your shader's base game
+        add_shapekey_panel=True,
+        apply_widget_pack=True,
+        stick_display=True,
+        widget_scale=height_scale,  # optional: e.g. <1.0 for chibi rigs
+    )
+    ```
+11. **Built-in Universal Base Toon Shader & Outlines (`gacha_base_toon`)**: If your new game doesn't have a custom shader `.blend`, you do **not** need to build one from scratch! Use Gacha Setup's built-in **Light-Direction-only** toon suite (`sw_api.materials.BASE_TOON_SHADER_ID = "gacha_base_toon"`), which ships 7 specialized templates (`GBT - Body`, `GBT - Skin`, `GBT - Face` with auto-SDF or body-matched shading, `GBT - Hair` with subtle angel-ring highlight, `GBT - Eyes`, `GBT - Metal`, `GBT - Glass`), zero `ShaderToRGB`, automatic `GBT - Light Vectors` GN + rig `Light Direction` bone at `(0,0,0)`, **optional Geometry Nodes inverted-hull outlines (`GBT - Outline`, EEVEE & Cycles safe, tinted per material, camera-distance scalable)**, and automatic `Character Settings -> Gacha Base Toon` controls:
+    ```python
+    sw_api.materials.apply_base_toon(
+        context,
+        armature,
+        game_id=GAME_ID,
+        textures_dir=char_dir,
+        material_jsons=json_index,                 # optional: auto-tunes Skin/Metal/Glass/Emission/AlphaClip
+        texture_map_by_material=per_mat_tex_paths, # optional: {"mat_name": {"diffuse": p, "normal": p, "mask": p}}
+        add_outlines=True,                         # optional: adds GBT - Outline GN + live Character Settings controls
+        outline_thickness=0.0022,
+        outline_color_mode="auto",                 # "auto" (base texture on cloth/hair + JSON color on face), "texture", or "custom"
+        outline_colors={"face": (0.25, 0.06, 0.06, 1.0)},  # optional per-material or per-role linear RGBA overrides
+    )
+    # Or attach outlines separately on any character / custom shader:
+    sw_api.materials.apply_base_toon_outlines(
+        context,
+        armature,
+        thickness=0.0022,
+        face_thickness_scale=0.60,
+        hair_thickness_scale=0.80,
+        use_distance_scale=True,
+        use_vertex_color=True,                     # reads Col.A to auto-thin/hide mouth corners, eyes & fine tips
+        outline_color_mode="auto",
+        materials_dir=char_dir,                    # auto-reads _OutlineColor from Unity/GI/HSR/UE JSONs
+        outline_colors=None,
+    )
+    ```
 
 ## UI & UX Philosophy (Where Every Control Belongs)
 
@@ -197,9 +246,12 @@ scope.register_shader(
         required_slots=("diffuse", "normal"),
         optional_slots=("lightmap", "shadow_ramp", "emissive"),
         slot_to_node={"diffuse": "SW_Diffuse", "normal": "SW_Normal"},
+        # Optional: skip built-in shader steps cleanly instead of post-cleanup in on_apply_shader
+        skip_pipeline_steps=("builtin_materials", "outlines", "head_driver", "compositor"),
     )
 )
 ```
+- **Skipping built-in game shader steps (`skip_pipeline_steps`)**: Portable aliases (`sw_api.PIPELINE_STEP_SKIP_ALIASES`): `"builtin_materials"`, `"outlines"`, `"head_driver"`, `"compositor"`, `"lighting_panel"`, `"color_management"`, `"ssr"` (or any exact `config_ui.json` step name). Non-builtin shaders automatically skip the game's built-in compositor unless `metadata={"use_game_compositor": True}` is set.
 - **Locked Shader Default Overrides**:
 ```python
 scope.register_shader_default_override(

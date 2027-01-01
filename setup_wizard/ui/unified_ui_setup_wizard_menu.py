@@ -125,22 +125,6 @@ class CSW_PT_Updater_UI_Layout(Panel):
                 icon="IMPORT",
             )
 
-        try:
-            from setup_wizard.extensions.updater import get_extension_update_manager
-
-            ext_updates = get_extension_update_manager().get_available_updates()
-            if ext_updates:
-                ext_alert_col = box.column(align=True)
-                ext_alert_col.alert = True
-                op_upd_ext = ext_alert_col.operator(
-                    "gacha.update_extensions",
-                    text=f"Update Extensions ({len(ext_updates)})",
-                    icon="IMPORT",
-                )
-                op_upd_ext.extension_id = ""
-        except Exception:
-            pass
-
         # Split row: Check for Updates button + compact popover chevron for options
         upd_row = box.row(align=True)
         btn_row = upd_row.row(align=True)
@@ -264,21 +248,65 @@ def _dynamic_game_items(self, context):
 _EXT_SHADER_ITEMS_CACHE = []
 
 
+def _sync_ext_shader_for_game(scene, game_id: str) -> None:
+    """Sync ``scene.gacha_ext_shader_override`` to the user's configured default shader for ``game_id``."""
+    if scene is None or not hasattr(scene, "gacha_ext_shader_override"):
+        return
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.core.user_store import UserConfigStore
+        hub = get_registry_hub()
+        pref_id = UserConfigStore().get_preferred_shader(game_id, include_universal=False) or ""
+        pref_sdef = hub.shaders.get(pref_id) if pref_id else None
+        target = (
+            pref_id
+            if (
+                pref_sdef is not None
+                and not pref_sdef.builtin
+                and getattr(pref_sdef, "user_selectable", True)
+                and pref_sdef.applies_to_game(game_id)
+            )
+            else "BUILTIN"
+        )
+        scene.gacha_ext_shader_override = target
+    except Exception:
+        try:
+            scene.gacha_ext_shader_override = "BUILTIN"
+        except Exception:
+            pass
+
+
+def _on_game_type_dropdown_update(self, context):
+    _sync_ext_shader_for_game(self, getattr(self, "game_type_dropdown", ""))
+
+
 def _dynamic_ext_shader_items(self, context):
-    """Dynamic shader selector for any game with extension-provided alternative shaders."""
+    """Normalized shader dropdown for any game with extension-provided alternative shaders.
+
+    Always shows the game's real built-in shader name first (id='BUILTIN'), followed by each
+    user-selectable extension/multishader with zero duplicates and no generic 'Built-in Shader' row.
+    """
     global _EXT_SHADER_ITEMS_CACHE
-    items = [("DEFAULT", "Default Shader", "Use the built-in shader for this game")]
+    items = []
     try:
         selected_game = getattr(self, "game_type_dropdown", GameType.GENSHIN_IMPACT.name)
         from setup_wizard.api.registries import get_registry_hub
-        for sdef in get_registry_hub().shaders_for_game(selected_game):
-            if sdef.builtin:
+        hub = get_registry_hub()
+        gdef = hub.games.get(selected_game)
+        builtin_label = "Default Shader"
+        if gdef is not None and gdef.default_shader_id:
+            def_s = hub.shaders.get(gdef.default_shader_id)
+            if def_s is not None and def_s.display_name:
+                builtin_label = def_s.display_name
+        items.append(("BUILTIN", builtin_label, f"Use {gdef.display_name if gdef else selected_game}'s built-in shader"))
+        for sdef in hub.shaders_for_game(selected_game):
+            if sdef.builtin or not getattr(sdef, "user_selectable", True):
                 continue
             author = str((sdef.metadata or {}).get("author") or "").strip()
             desc = f"{sdef.display_name} by {author}" if author else sdef.display_name
             items.append((sdef.id, sdef.display_name, desc))
     except Exception:
-        pass
+        items = [("BUILTIN", "Default Shader", "Use the built-in shader for this game")]
     _EXT_SHADER_ITEMS_CACHE = items
     return items
 
@@ -296,6 +324,7 @@ class CSW_PT_Unified_Character_Setup_Wizard_UI_Layout(Panel):
         items=_dynamic_game_items,
         name='Game',
         description='Setup for the selected game',
+        update=_on_game_type_dropdown_update,
     )
 
     bpy.types.Scene.gacha_ext_shader_override = EnumProperty(
@@ -429,7 +458,7 @@ def draw_file_browser_setup_settings(layout, context, game_type=None, operator=N
         has_zzz_ext = False
         try:
             from setup_wizard.api.registries import get_registry_hub
-            has_zzz_ext = any(not s.builtin for s in get_registry_hub().shaders_for_game(selected_game))
+            has_zzz_ext = any(not s.builtin and getattr(s, "user_selectable", True) for s in get_registry_hub().shaders_for_game(selected_game))
         except Exception:
             pass
         if (bpy.app.version >= (5, 2, 0) or has_zzz_ext) and hasattr(context.scene, "zzz_shader_type"):
@@ -465,16 +494,22 @@ def draw_file_browser_setup_settings(layout, context, game_type=None, operator=N
         ext_shaders = []
         try:
             from setup_wizard.api.registries import get_registry_hub
-            ext_shaders = [s for s in get_registry_hub().shaders_for_game(selected_game) if not s.builtin]
+            ext_shaders = [s for s in get_registry_hub().shaders_for_game(selected_game) if not s.builtin and getattr(s, "user_selectable", True)]
         except Exception:
             pass
         if ext_shaders and hasattr(context.scene, "gacha_ext_shader_override"):
             settings_col.prop(context.scene, "gacha_ext_shader_override", text="Shader")
             ov = getattr(context.scene, "gacha_ext_shader_override", "DEFAULT")
-            if ov != "DEFAULT":
+            eff_id = None
+            try:
+                from setup_wizard import api as sw_api
+                eff_id = sw_api.materials.resolve_effective_extension_shader_id(selected_game, ov)
+            except Exception:
+                eff_id = None if ov in ("", "DEFAULT", "BUILTIN") else ov
+            if eff_id:
                 try:
                     from setup_wizard.api.registries import get_registry_hub
-                    sdef = get_registry_hub().shaders.get(ov)
+                    sdef = get_registry_hub().shaders.get(eff_id)
                     if sdef is not None:
                         author = str((sdef.metadata or {}).get("author") or "").strip()
                         draw_shader_credit_row(

@@ -232,6 +232,280 @@ class RigAPI:
         return apply_rootshapes_pack(rig, blend_path=blend_path)
 
     @staticmethod
+    def finalize_extension_rig(
+        context: Any,
+        rig: Any,
+        *,
+        character_name: str = "",
+        game_id: str = "",
+        meshes: Optional[Sequence[Any]] = None,
+        helper_objects: Optional[Sequence[Any]] = None,
+        helper_collections: Optional[Sequence[Any]] = None,
+        light_direction_game_type: Optional[str] = None,
+        add_shapekey_panel: bool = True,
+        apply_widget_pack: bool = True,
+        stick_display: bool = True,
+        widget_scale: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Apply Gacha Setup's unified post-rigging standards to any extension rig.
+
+        Standardizes custom or base extension rigs so they look and behave like built-in games:
+          1. Stamps game metadata (``gacha_setup_game_type``, ``gacha_game_type``, ``gacha_game``).
+          2. Sets ``display_type = 'STICK'`` and ``show_in_front = True`` for clean bone display.
+          3. Applies Gacha Setup's unified ``WidgetPack`` (``RootShape.blend``) + active ``RigConfig``.
+          4. Normalizes secondary/unclassified bone collections (``Others``, ``DEF``/``MCH``/``ORG`` hidden).
+          5. Wires the ``Light Direction`` bone directly into the armature when a light empty exists.
+          6. Builds the generic 3D Shape Keys Face Panel (HSR/NTE/AKE/SP style) if any mesh has shape keys.
+          7. Cleans up the Outliner: one visible ``<character_name>`` collection containing ``rig`` +
+             character meshes, plus one excluded ``WGTS_<character_name>`` subcollection holding all
+             widget meshes and helper/lighting objects.
+        """
+        import bpy
+
+        if rig is None or getattr(rig, "type", "") != "ARMATURE":
+            return {"ok": False, "reason": "invalid_armature"}
+
+        char_name = (character_name or rig.name.removesuffix("Rig")).strip() or rig.name
+        if game_id:
+            rig["gacha_setup_game_type"] = game_id
+            rig["gacha_game_type"] = game_id
+            rig["gacha_game"] = game_id
+
+        # 1. Clean stick display + in-front visibility
+        if stick_display:
+            try:
+                rig.data.display_type = "STICK"
+            except Exception:
+                pass
+        rig.show_in_front = True
+
+        # Discover meshes bound to rig if not explicitly provided
+        if meshes is None:
+            char_meshes = [
+                o
+                for o in bpy.data.objects
+                if o.type == "MESH"
+                and (
+                    o.parent == rig
+                    or any(m.type == "ARMATURE" and m.object == rig for m in o.modifiers)
+                )
+            ]
+        else:
+            char_meshes = [o for o in meshes if o is not None and getattr(o, "type", "") == "MESH"]
+
+        # 2. Apply unified RootShape.blend WidgetPack + active RigConfig
+        widgets_applied = 0
+        if apply_widget_pack:
+            try:
+                from setup_wizard.rigging.config import (
+                    apply_rig_config_to_armature,
+                    resolve_active_rig_config,
+                )
+                from setup_wizard.rigging.widget_packs import apply_widget_pack_to_rig
+
+                cfg = resolve_active_rig_config(context)
+                widgets_applied = int(apply_widget_pack_to_rig(rig, cfg.widget_pack_id) or 0)
+                apply_rig_config_to_armature(rig, cfg, game_id=game_id)
+            except Exception as exc:
+                print(f"[GACHA API] finalize_extension_rig widget/config notice: {exc}")
+
+        if widget_scale is not None and widget_scale > 0:
+            s = float(widget_scale)
+            root_pb = rig.pose.bones.get("root")
+            if root_pb is not None:
+                try:
+                    cur = root_pb.custom_shape_scale_xyz
+                    root_pb.custom_shape_scale_xyz = (cur[0] * s, cur[1] * s, cur[2] * s)
+                except Exception:
+                    pass
+
+        # 3. Wire Light Direction bone directly onto the armature (so artist controls light in Pose Mode)
+        light_dir_wired = False
+        try:
+            from setup_wizard.character_rig_setup.light_direction_bone import (
+                setup_light_direction_bone,
+            )
+
+            ld_game = light_direction_game_type or game_id or "GENSHIN_IMPACT"
+            light_dir_wired = bool(setup_light_direction_bone(context, ld_game, rig_obj=rig))
+        except Exception as exc:
+            print(f"[GACHA API] finalize_extension_rig Light Direction notice: {exc}")
+
+        # 4. Generic 3D Shape Keys Face Panel (HSR / NTE / AKE / SP style) if any mesh has shape keys
+        shapekey_controls = 0
+        if add_shapekey_panel:
+            face_mesh = next(
+                (
+                    m
+                    for m in char_meshes
+                    if m.data
+                    and getattr(m.data, "shape_keys", None)
+                    and len(m.data.shape_keys.key_blocks) > 1
+                ),
+                None,
+            )
+            if face_mesh is not None:
+                try:
+                    from setup_wizard.character_rig_setup.nte_face_rig import nte_face_rig_main
+
+                    shapekey_controls = int(nte_face_rig_main(armature=rig, faceobj=face_mesh) or 0)
+                except Exception as exc:
+                    print(f"[GACHA API] finalize_extension_rig Shape Keys Panel notice: {exc}")
+
+        # 5. Normalize bone collections: merge "Other" -> "Others", keep hidden deform/misc bones out of pose layers
+        rig_data = rig.data
+        others_col = rig_data.collections.get("Others")
+        other_singular = rig_data.collections.get("Other")
+        if others_col is None and other_singular is not None:
+            other_singular.name = "Others"
+            others_col = other_singular
+        elif others_col is None:
+            others_col = rig_data.collections.new("Others")
+        elif other_singular is not None and other_singular != others_col:
+            for b in list(other_singular.bones):
+                others_col.assign(b)
+                other_singular.unassign(b)
+            try:
+                rig_data.collections.remove(other_singular)
+            except Exception:
+                pass
+        others_col.is_visible = False
+
+        hidden_prefixes = ("DEF-", "MCH-", "ORG-", "Bip001", "PelvisTwist", "UpperArmTwist", "ForearmTwist")
+        for bone in rig_data.bones:
+            if not bone.collections:
+                others_col.assign(bone)
+            elif any(bone.name.startswith(p) for p in hidden_prefixes):
+                # Ensure internal deform/mechanism bones stay out of visible pose layers
+                for col in list(bone.collections):
+                    if col.name not in ("DEF", "MCH", "ORG", "DEF (Original)", "Others"):
+                        col.unassign(bone)
+                if not bone.collections:
+                    others_col.assign(bone)
+
+        for cname in ("DEF", "MCH", "ORG", "DEF (Original)", "Others", "Props"):
+            c = rig_data.collections.get(cname)
+            if c is not None:
+                c.is_visible = False
+        for cname in ("Head", "Torso", "Root", "Arm.L (IK)", "Arm.R (IK)", "Leg.L (IK)", "Leg.R (IK)", "Fingers"):
+            c = rig_data.collections.get(cname)
+            if c is not None:
+                c.is_visible = True
+
+        # 6. Clean Outliner: single <char_name> collection with rig+meshes + excluded WGTS_<char_name>
+        main_col = bpy.data.collections.get(char_name)
+        if main_col is None:
+            main_col = next(
+                (c for c in rig.users_collection if not c.name.upper().startswith("WGTS")),
+                None,
+            )
+        if main_col is None:
+            main_col = bpy.data.collections.new(char_name)
+        if main_col.name != char_name:
+            main_col.name = char_name
+        if main_col.name not in context.scene.collection.children:
+            try:
+                context.scene.collection.children.link(main_col)
+            except Exception:
+                pass
+
+        wgts_name = f"WGTS_{char_name}"
+        wgts_col = bpy.data.collections.get(wgts_name)
+        if wgts_col is None:
+            wgts_col = bpy.data.collections.new(wgts_name)
+        if wgts_col.name not in main_col.children:
+            try:
+                if wgts_col.name in context.scene.collection.children:
+                    context.scene.collection.children.unlink(wgts_col)
+            except Exception:
+                pass
+            try:
+                main_col.children.link(wgts_col)
+            except Exception:
+                pass
+
+        def _move_obj_only(obj: Any, dst_col: Any) -> None:
+            if obj is None:
+                return
+            for old_c in list(obj.users_collection):
+                if old_c != dst_col:
+                    try:
+                        old_c.objects.unlink(obj)
+                    except Exception:
+                        pass
+            if obj.name not in dst_col.objects:
+                try:
+                    dst_col.objects.link(obj)
+                except Exception:
+                    pass
+
+        # Put rig and all character meshes directly in main_col (meshes parented to rig)
+        _move_obj_only(rig, main_col)
+        for m in char_meshes:
+            _move_obj_only(m, main_col)
+
+        # Gather all widget objects referenced by rig + any explicit helper objects/collections -> wgts_col
+        to_wgts = set()
+        for pb in rig.pose.bones:
+            if pb.custom_shape is not None:
+                to_wgts.add(pb.custom_shape)
+        for h in (helper_objects or ()):
+            if h is not None and h != rig and h not in char_meshes:
+                to_wgts.add(h)
+
+        # Collect stray WGTS_* / helper collections created by Rigify, widget packs, or shaders
+        cols_to_drain = list(helper_collections or ())
+        for child_c in list(main_col.children):
+            if child_c != wgts_col:
+                cols_to_drain.append(child_c)
+        for c in list(bpy.data.collections):
+            if c == main_col or c == wgts_col:
+                continue
+            if c.name.startswith("WGTS_") and (rig.name in c.name or char_name in c.name or "Metarig_" in c.name):
+                cols_to_drain.append(c)
+
+        for hc in cols_to_drain:
+            if hc is None or hc == main_col or hc == wgts_col:
+                continue
+            for obj in list(hc.all_objects):
+                if obj != rig and obj not in char_meshes:
+                    to_wgts.add(obj)
+
+        for obj in to_wgts:
+            _move_obj_only(obj, wgts_col)
+            obj.hide_viewport = True
+            obj.hide_render = True
+
+        # Remove now-empty drained helper/sub-collections so Outliner stays spotless
+        for hc in cols_to_drain:
+            if hc is None or hc == main_col or hc == wgts_col:
+                continue
+            try:
+                if len(hc.all_objects) == 0:
+                    bpy.data.collections.remove(hc)
+            except Exception:
+                pass
+
+        # Hide and exclude WGTS_<char_name> in ViewLayer (matching all built-in games)
+        wgts_col.hide_viewport = True
+        wgts_col.hide_render = True
+        try:
+            from setup_wizard.rigging.post_rigify_passes import disable_collection
+
+            disable_collection(wgts_col.name)
+        except Exception:
+            pass
+
+        return {
+            "ok": True,
+            "character_collection": main_col.name,
+            "wgts_collection": wgts_col.name,
+            "widgets_applied": widgets_applied,
+            "light_direction_wired": light_dir_wired,
+            "shapekey_controls": shapekey_controls,
+        }
+
+    @staticmethod
     def apply_rootshapes_colors(rig: Any) -> int:
         from setup_wizard.rigging.widget_packs import apply_rootshapes_colors
 
@@ -770,6 +1044,68 @@ class MaterialsAPI:
         )
 
     @staticmethod
+    def resolve_effective_extension_shader_id(
+        game_id: str,
+        explicit_override: str = "",
+        *,
+        preferred_shader_id: Optional[str] = None,
+        store: Any = None,
+        hub: Optional[RegistryHub] = None,
+    ) -> Optional[str]:
+        """Resolve which non-builtin extension shader (if any) should be applied for ``game_id``.
+
+        Precedence:
+        1. ``explicit_override == "BUILTIN"`` -> ``None`` (user forced built-in shader for this run).
+        2. Explicit non-builtin shader ID in ``explicit_override`` (not in ``DEFAULT``/``NONE``/built-in enum tokens).
+        3. Built-in enum tokens (``NEW``/``OLD``/``LEGACY``/``KYTHERA``): only a universal multishader (``"*"``)
+           or explicit ``preferred_shader_id`` universal shader applies.
+        4. ``DEFAULT`` / ``""`` / ``NONE``: uses ``preferred_shader_id`` (if passed) or
+           ``UserConfigStore.get_preferred_shader(game_id)`` (which checks universal ``"*"`` first, then per-game).
+        """
+        target_hub = hub or get_registry_hub()
+        game = str(game_id or "").strip().upper()
+        ov = str(explicit_override or "").strip()
+
+        if ov == "BUILTIN":
+            return None
+
+        builtin_enum_tokens = {"NEW", "OLD", "LEGACY", "KYTHERA"}
+        candidate = ""
+        if ov and ov not in ("DEFAULT", "NONE") and ov not in builtin_enum_tokens:
+            candidate = ov
+        elif ov in builtin_enum_tokens:
+            # User explicitly chose a built-in GI/ZZZ/SP variant; only apply universal multishader if set.
+            if preferred_shader_id:
+                ps = target_hub.shaders.get(str(preferred_shader_id).strip())
+                if ps is not None and not ps.builtin and ps.is_universal:
+                    candidate = ps.id
+            if not candidate:
+                try:
+                    from setup_wizard.core.user_store import UserConfigStore
+                    u = (store or UserConfigStore()).get_universal_shader_override() or ""
+                    candidate = str(u).strip()
+                except Exception:
+                    candidate = ""
+        else:
+            if preferred_shader_id:
+                candidate = str(preferred_shader_id).strip()
+            else:
+                try:
+                    from setup_wizard.core.user_store import UserConfigStore
+                    candidate = str((store or UserConfigStore()).get_preferred_shader(game) or "").strip()
+                except Exception:
+                    candidate = ""
+
+        if not candidate:
+            return None
+        sdef = target_hub.shaders.get(candidate)
+        if sdef is None or sdef.builtin:
+            return None
+        if game and not sdef.applies_to_game(game):
+            return None
+        return sdef.id
+
+    @staticmethod
     def apply_shader_to_character(
         context: Any,
         armature: Any,
@@ -828,13 +1164,32 @@ class MaterialsAPI:
         ) or (next(iter(loaded_templates.values()), None) if loaded_templates else None)
 
         def _extract_images_by_slot(mat_obj: Any) -> Dict[str, Any]:
-            """Extract already-loaded bpy.data.images from a material keyed by canonical slot."""
+            """Extract already-loaded bpy.data.images from a material via links AND canonical slot tokens."""
             from setup_wizard.materials.contracts import STANDARD_TEXTURE_SLOTS
 
             found: Dict[str, Any] = {}
             nt = getattr(mat_obj, "node_tree", None) if getattr(mat_obj, "use_nodes", False) else None
             if nt is None:
                 return found
+            # Pass 1: Trace active links from Principled BSDF / Shader inputs (works for ANY FBX/GLTF filename!)
+            for node in nt.nodes:
+                if getattr(node, "type", "") != "TEX_IMAGE" or getattr(node, "image", None) is None:
+                    continue
+                img = node.image
+                for out_sock in getattr(node, "outputs", ()):
+                    for lk in getattr(out_sock, "links", ()):
+                        to_node = lk.to_node
+                        to_sock_low = str(getattr(lk.to_socket, "name", "") or "").lower()
+                        to_type = getattr(to_node, "type", "")
+                        if to_type == "NORMAL_MAP" or "normal" in to_sock_low or "bump" in to_sock_low:
+                            found.setdefault("normal", img)
+                        elif "emission" in to_sock_low:
+                            found.setdefault("emission", img)
+                        elif any(k in to_sock_low for k in ("base color", "basecolor", "diffuse", "albedo")):
+                            found.setdefault("diffuse", img)
+                        elif any(k in to_sock_low for k in ("lightmap", "metallic", "roughness", "mask")):
+                            found.setdefault("lightmap", img)
+            # Pass 2: Canonical node/image token matching for anything not wired to Principled BSDF
             for node in nt.nodes:
                 if getattr(node, "type", "") != "TEX_IMAGE":
                     continue
@@ -982,6 +1337,339 @@ class MaterialsAPI:
         except Exception:
             pass
         return result
+
+    BASE_TOON_SHADER_ID = "gacha_base_toon"
+
+    @staticmethod
+    def apply_base_toon(
+        context: Any,
+        armature: Any,
+        *,
+        game_id: Optional[str] = None,
+        textures_dir: Optional[str | Path] = None,
+        meshes: Optional[Sequence[Any]] = None,
+        material_jsons: Optional[Dict[str, Dict[str, Any]]] = None,
+        texture_map_by_material: Optional[Dict[str, Dict[str, str | Path]]] = None,
+        isolate_node_trees: bool = True,
+        add_outlines: bool = False,
+        outline_thickness: float = 0.0022,
+        outline_distance_scale: bool = True,
+        outline_color_mode: str = "auto",
+        outline_colors: Optional[Dict[str, Sequence[float]]] = None,
+        hub: Optional[RegistryHub] = None,
+    ) -> Dict[str, Any]:
+        """Apply the built-in universal ``Gacha Base Toon`` (Light Direction only) shader suite.
+
+        Designed so extension developers never have to author a custom shader from scratch:
+          - Automatically classifies every material (using name + optional ``material_jsons``)
+            into the 7 specialized toon templates: Body, Skin, Face (auto-SDF or body-matched),
+            Hair (angel-ring highlight), Eyes, Metal (stylized chrome), and Glass/VFX.
+          - Binds textures from ``texture_map_by_material`` (per-material slot -> path),
+            carried-over images, or ``textures_dir`` auto-detection.
+          - Wires ``GBT - Light Vectors`` GN so the rig's ``Light Direction`` bone controls lighting.
+          - Exposes live controls automatically in ``Character Settings -> Gacha Base Toon``.
+        """
+        import bpy
+        from setup_wizard.materials.contracts import STANDARD_TEXTURE_SLOTS
+        from setup_wizard.materials.gacha_base_toon import (
+            BASE_TOON_BLEND_PATH,
+            BASE_TOON_ROLE_TEMPLATES,
+            BASE_TOON_SHADER_ID,
+            BASE_TOON_SLOT_TO_NODE,
+            apply_gacha_base_toon_adapter,
+            classify_base_toon_role,
+        )
+        from setup_wizard.materials.scope import _is_helper_obj
+
+        if not BASE_TOON_BLEND_PATH.is_file():
+            raise FileNotFoundError(f"Gacha Base Toon blend missing: {BASE_TOON_BLEND_PATH}")
+
+        target_hub = hub or get_registry_hub()
+        effective_game = str(game_id or "").strip().upper()
+        if not effective_game and armature is not None:
+            effective_game = str(
+                armature.get("gacha_setup_game_type")
+                or armature.get("gacha_game_type")
+                or armature.get("gacha_game")
+                or ""
+            ).strip().upper()
+
+        target_meshes = (
+            [m for m in meshes if m is not None and getattr(m, "type", "") == "MESH"]
+            if meshes is not None
+            else [m for m in CharacterAPI.get_meshes(armature) if not _is_helper_obj(m)]
+        )
+        if not target_meshes:
+            return {"shader_id": BASE_TOON_SHADER_ID, "materials_replaced": 0, "textures_bound": 0, "materials": {}}
+
+        wanted_tmpls = set(BASE_TOON_ROLE_TEMPLATES.values())
+        loaded_templates: Dict[str, Any] = {}
+        temp_mats: List[Any] = []
+        with bpy.data.libraries.load(str(BASE_TOON_BLEND_PATH), link=False) as (data_from, data_to):
+            data_to.materials = [n for n in data_from.materials if n in wanted_tmpls]
+        for m in (data_to.materials or ()):
+            if m is None:
+                continue
+            base = m.name.split(".")[0] if m.name not in wanted_tmpls and m.name.split(".")[0] in wanted_tmpls else m.name
+            loaded_templates[base] = m
+            temp_mats.append(m)
+
+        default_tmpl = loaded_templates.get("GBT - Body") or next(iter(loaded_templates.values()), None)
+
+        def _load_img(path_val: Any, colorspace: str) -> Any:
+            p = Path(path_val).resolve()
+            if not p.is_file():
+                return None
+            resolved = str(p)
+            for img in bpy.data.images:
+                try:
+                    if img.filepath and str(Path(bpy.path.abspath(img.filepath)).resolve()) == resolved:
+                        return img
+                except Exception:
+                    continue
+            img = bpy.data.images.load(resolved, check_existing=True)
+            try:
+                img.colorspace_settings.name = colorspace
+            except Exception:
+                pass
+            return img
+
+        def _extract_existing_imgs(mat_obj: Any) -> Dict[str, Any]:
+            found: Dict[str, Any] = {}
+            nt = getattr(mat_obj, "node_tree", None) if getattr(mat_obj, "use_nodes", False) else None
+            if nt is None:
+                return found
+            # Pass 1: Trace active Principled BSDF / Shader links (preserves arbitrary FBX filenames like 16.png, 1.png, Pistol.png!)
+            for nd in nt.nodes:
+                if getattr(nd, "type", "") != "TEX_IMAGE" or nd.image is None:
+                    continue
+                for out_sock in getattr(nd, "outputs", ()):
+                    for lk in getattr(out_sock, "links", ()):
+                        to_node = lk.to_node
+                        to_sock_low = str(getattr(lk.to_socket, "name", "") or "").lower()
+                        to_type = getattr(to_node, "type", "")
+                        if to_type == "NORMAL_MAP" or "normal" in to_sock_low or "bump" in to_sock_low:
+                            found.setdefault("normal", nd.image)
+                        elif "emission" in to_sock_low:
+                            found.setdefault("emission", nd.image)
+                        elif any(k in to_sock_low for k in ("base color", "basecolor", "diffuse", "albedo")):
+                            found.setdefault("diffuse", nd.image)
+                        elif any(k in to_sock_low for k in ("lightmap", "metallic", "roughness", "mask")):
+                            found.setdefault("lightmap", nd.image)
+            # Pass 2: Canonical node/image token matching
+            for nd in nt.nodes:
+                if getattr(nd, "type", "") != "TEX_IMAGE" or nd.image is None:
+                    continue
+                hay = f"{nd.name} {nd.label} {nd.image.name}".lower()
+                for slot_id, spec in STANDARD_TEXTURE_SLOTS.items():
+                    if slot_id in found:
+                        continue
+                    if any(tok.lower() in hay for tok in spec.tokens) or slot_id in hay:
+                        found[slot_id] = nd.image
+                        break
+            return found
+
+        replaced: Dict[Any, Tuple[Any, str, str, Dict[str, Any]]] = {}
+        classified: Dict[str, str] = {}
+        mats_replaced = 0
+
+        for mesh_obj in target_meshes:
+            if not getattr(mesh_obj, "data", None) or not mesh_obj.data.materials:
+                continue
+            for idx, orig_mat in enumerate(list(mesh_obj.data.materials)):
+                if orig_mat is None:
+                    continue
+                if orig_mat in replaced:
+                    mesh_obj.data.materials[idx] = replaced[orig_mat][0]
+                    continue
+                orig_name = orig_mat.name
+                low = orig_name.lower()
+                if any(tok in low for tok in ("outline", "color wheel", "lighting panel", "wgt")):
+                    continue
+
+                mjson = None
+                if material_jsons:
+                    mjson = material_jsons.get(low) or material_jsons.get(low.split(".")[0])
+                role = classify_base_toon_role(orig_name, mjson)
+                tmpl_name = BASE_TOON_ROLE_TEMPLATES.get(role, "GBT - Body")
+                tmpl = loaded_templates.get(tmpl_name) or default_tmpl
+                carried = _extract_existing_imgs(orig_mat)
+
+                if tmpl is not None:
+                    new_mat = tmpl.copy()
+                    new_mat.name = f"GBT_{orig_name}"
+                    mesh_obj.data.materials[idx] = new_mat
+                    mats_replaced += 1
+                else:
+                    new_mat = orig_mat
+                replaced[orig_mat] = (new_mat, orig_name, role, carried)
+                classified[new_mat.name] = role
+
+        for tm in temp_mats:
+            try:
+                if tm.users == 0:
+                    bpy.data.materials.remove(tm)
+            except Exception:
+                pass
+
+        if isolate_node_trees and armature is not None:
+            try:
+                CharacterAPI.ensure_node_trees_isolated(armature)
+            except Exception:
+                pass
+
+        bound_total = 0
+        applied_mats: List[Any] = []
+        for new_mat, orig_name, _role, carried in replaced.values():
+            applied_mats.append(new_mat)
+            nt = getattr(new_mat, "node_tree", None) if getattr(new_mat, "use_nodes", False) else None
+            if nt is None:
+                continue
+            bound_slots: set[str] = set()
+
+            # 1. Explicit per-material texture map (e.g. parsed from custom JSONs)
+            explicit_map = None
+            if texture_map_by_material:
+                explicit_map = (
+                    texture_map_by_material.get(orig_name)
+                    or texture_map_by_material.get(orig_name.lower())
+                    or texture_map_by_material.get(orig_name.split(".")[0].lower())
+                )
+            if explicit_map:
+                for slot_id, tpath in explicit_map.items():
+                    node_name = BASE_TOON_SLOT_TO_NODE.get(slot_id, f"SW_{slot_id.capitalize()}")
+                    nd = nt.nodes.get(node_name)
+                    if nd is None or getattr(nd, "type", "") != "TEX_IMAGE":
+                        continue
+                    spec = STANDARD_TEXTURE_SLOTS.get(slot_id)
+                    cs = spec.default_colorspace if spec else ("sRGB" if slot_id in ("diffuse", "emission") else "Non-Color")
+                    img = _load_img(tpath, cs)
+                    if img is not None:
+                        nd.image = img
+                        bound_slots.add(slot_id)
+                        bound_total += 1
+
+            # 2. Carried-over images from replaced materials
+            for slot_id, img in carried.items():
+                if slot_id in bound_slots:
+                    continue
+                node_name = BASE_TOON_SLOT_TO_NODE.get(slot_id, f"SW_{slot_id.capitalize()}")
+                nd = nt.nodes.get(node_name)
+                if nd is not None and getattr(nd, "type", "") == "TEX_IMAGE" and nd.image is None:
+                    nd.image = img
+                    bound_slots.add(slot_id)
+                    bound_total += 1
+
+            # 3. Part-aware directory auto-detection fallback (only when explicit JSON map didn't specify textures)
+            if textures_dir is not None and not explicit_map:
+                from setup_wizard.materials.gacha_base_toon import resolve_base_toon_textures
+
+                detected = resolve_base_toon_textures(
+                    textures_dir,
+                    orig_name,
+                    game_id=effective_game,
+                )
+                for slot_id, tpath in detected.items():
+                    if slot_id in bound_slots:
+                        continue
+                    node_name = BASE_TOON_SLOT_TO_NODE.get(slot_id, f"SW_{slot_id.capitalize()}")
+                    nd = nt.nodes.get(node_name)
+                    if nd is None or getattr(nd, "type", "") != "TEX_IMAGE" or nd.image is not None:
+                        continue
+                    spec = STANDARD_TEXTURE_SLOTS.get(slot_id)
+                    cs = spec.default_colorspace if spec else ("sRGB" if slot_id in ("diffuse", "emission") else "Non-Color")
+                    img = _load_img(tpath, cs)
+                    if img is not None:
+                        nd.image = img
+                        bound_slots.add(slot_id)
+                        bound_total += 1
+
+        if armature is not None:
+            try:
+                armature["gacha_active_shader_id"] = BASE_TOON_SHADER_ID
+                if getattr(armature, "data", None) is not None:
+                    armature.data["gacha_active_shader_id"] = BASE_TOON_SHADER_ID
+            except Exception:
+                pass
+
+        adapter_res = apply_gacha_base_toon_adapter(
+            armature=armature,
+            meshes=target_meshes,
+            materials=applied_mats,
+            game_id=effective_game,
+            context=context,
+            material_jsons=material_jsons,
+        )
+
+        outlines_res: Dict[str, Any] = {}
+        if add_outlines:
+            outlines_res = MaterialsAPI.apply_base_toon_outlines(
+                context,
+                armature,
+                meshes=target_meshes,
+                thickness=outline_thickness,
+                use_distance_scale=outline_distance_scale,
+                outline_color_mode=outline_color_mode,
+                outline_colors=outline_colors,
+                material_jsons=material_jsons,
+                materials_dir=textures_dir,
+            )
+
+        return {
+            "shader_id": BASE_TOON_SHADER_ID,
+            "game_id": effective_game,
+            "materials_replaced": mats_replaced,
+            "textures_bound": bound_total,
+            "materials": classified,
+            **adapter_res,
+            **({"outlines": outlines_res} if outlines_res else {}),
+        }
+
+    @staticmethod
+    def apply_base_toon_outlines(
+        context: Any,
+        armature: Any,
+        *,
+        meshes: Optional[Sequence[Any]] = None,
+        thickness: float = 0.0022,
+        face_thickness_scale: float = 0.60,
+        hair_thickness_scale: float = 0.80,
+        use_distance_scale: bool = True,
+        use_vertex_color: bool = True,
+        outline_color_mode: str = "auto",
+        outline_colors: Optional[Dict[str, Sequence[float]]] = None,
+        material_jsons: Optional[Dict[str, Dict[str, Any]]] = None,
+        materials_dir: Optional[str | Path] = None,
+        camera: Any = None,
+        exclude_roles: Sequence[str] = ("glass", "eye", "outline"),
+    ) -> Dict[str, Any]:
+        """Attach ``GBT - Outline`` Geometry Nodes inverted-hull outlines (EEVEE & Cycles safe).
+
+        Supports both **Base Texture auto-matching** (darkened ``SW_Diffuse`` per pixel) and
+        **Custom / JSON per-material outline colors** (``_OutlineColor`` from Unity/Genshin/HSR/HI3
+        or UE/flat JSONs, or explicit ``outline_colors={"face": (r,g,b,1), ...}``):
+          - ``outline_color_mode="auto"`` (default): base texture on body/cloth/hair + JSON/custom color on face.
+          - ``outline_color_mode="texture"``: base texture on all parts (except explicit ``outline_colors``).
+          - ``outline_color_mode="custom"``: JSON/custom color on all parts that define one.
+        """
+        from setup_wizard.materials.gacha_base_toon import apply_base_toon_outlines
+
+        return apply_base_toon_outlines(
+            context,
+            armature,
+            meshes=meshes,
+            thickness=thickness,
+            face_thickness_scale=face_thickness_scale,
+            hair_thickness_scale=hair_thickness_scale,
+            use_distance_scale=use_distance_scale,
+            use_vertex_color=use_vertex_color,
+            outline_color_mode=outline_color_mode,
+            outline_colors=outline_colors,
+            material_jsons=material_jsons,
+            materials_dir=materials_dir,
+            camera=camera,
+            exclude_roles=exclude_roles,
+        )
 
 
 class FaceRigAPI:

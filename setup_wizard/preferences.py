@@ -17,11 +17,6 @@ class CharacterSetupWizardAddonPreferences(bpy.types.AddonPreferences):
         description="Check for experimental beta releases in addition to stable versions",
         default=False,
     )
-    check_extension_updates: bpy.props.BoolProperty(
-        name="Check Extension Updates",
-        description="Also check registered extensions with an update URL when checking or auto-checking for updates",
-        default=False,
-    )
     updater_interval_months: bpy.props.IntProperty(
         name="Months",
         description="Number of months between checking for updates",

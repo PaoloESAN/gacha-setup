@@ -418,6 +418,113 @@ class ExtensionUpdateManager:
                     pass
                 return False, f"Update failed for '{extension_id}' (rolled back): {exc}"
 
+    def update_external_addon(
+        self,
+        extension_id: str,
+        *,
+        hub: Optional[RegistryHub] = None,
+        downloader: Optional[Callable[[str, Path], Path]] = None,
+    ) -> Tuple[bool, str]:
+        """Download and install an external Blender 4.2+ extension or legacy addon in-place."""
+        target = hub or get_registry_hub()
+        source = target.extension_updaters.get(extension_id)
+        if source is None:
+            return False, f"No update source registered for '{extension_id}'."
+
+        with self._lock:
+            result = self._results.get(extension_id)
+        if result is None or not result.download_url:
+            result = self.check_source(source)
+        if result.error:
+            return False, f"Failed to check '{extension_id}': {result.error}"
+        if not result.download_url:
+            return False, f"No downloadable .zip URL found for '{extension_id}'."
+
+        dl_fn = downloader or _default_downloader
+        with tempfile.TemporaryDirectory(prefix="sw_ext_addon_upd_") as tmp_str:
+            tmp_dir = Path(tmp_str)
+            zip_path = tmp_dir / f"{extension_id}.zip"
+            extract_dir = tmp_dir / "extracted"
+            extract_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                dl_fn(result.download_url, zip_path)
+                _safe_extract_zip(zip_path, extract_dir)
+            except Exception as exc:
+                return False, f"Failed to download/validate '{extension_id}': {exc}"
+
+            # Detect Blender 4.2+ Extension (blender_manifest.toml at root or 1 level deep)
+            manifest_root: Optional[Path] = None
+            if (extract_dir / "blender_manifest.toml").is_file():
+                manifest_root = extract_dir
+            else:
+                subdirs = [p for p in extract_dir.iterdir() if p.is_dir()]
+                for sub in subdirs:
+                    if (sub / "blender_manifest.toml").is_file():
+                        manifest_root = sub
+                        break
+
+            try:
+                import bpy
+
+                if manifest_root is not None and hasattr(bpy.ops, "extensions") and hasattr(bpy.ops.extensions, "package_install_files"):
+                    install_zip = zip_path
+                    if manifest_root != extract_dir:
+                        # Blender's package_install_files expects blender_manifest.toml at archive root
+                        install_zip = tmp_dir / f"{extension_id}_pkg.zip"
+                        with zipfile.ZipFile(install_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+                            for p in sorted(manifest_root.rglob("*")):
+                                if p.is_file():
+                                    zf.write(p, p.relative_to(manifest_root).as_posix())
+
+                    repo_name = "user_default"
+                    try:
+                        for addon in bpy.context.preferences.addons:
+                            mod = str(addon.module)
+                            if mod.startswith("bl_ext.") and mod.endswith(f".{extension_id}"):
+                                parts = mod.split(".")
+                                if len(parts) >= 3:
+                                    repo_name = parts[1]
+                                    break
+                    except Exception:
+                        pass
+
+                    res_op = bpy.ops.extensions.package_install_files(
+                        repo=repo_name,
+                        filepath=str(install_zip),
+                        enable_on_install=True,
+                        overwrite=True,
+                    )
+                    if "FINISHED" not in set(res_op or ()):
+                        return False, f"Blender extension installer returned {res_op} for '{extension_id}'."
+                else:
+                    res_op = bpy.ops.preferences.addon_install(
+                        filepath=str(zip_path),
+                        overwrite=True,
+                    )
+                    if "FINISHED" not in set(res_op or ()):
+                        return False, f"Blender addon installer returned {res_op} for '{extension_id}'."
+                    try:
+                        bpy.ops.preferences.addon_enable(module=extension_id)
+                    except Exception:
+                        pass
+            except Exception as exc:
+                return False, f"Failed to install update for '{extension_id}': {exc}"
+
+            new_ver = result.latest_version.lstrip("vV") or result.latest_version
+            with self._lock:
+                self._results[extension_id] = ExtensionUpdateResult(
+                    extension_id=extension_id,
+                    name=source.name,
+                    current_version=new_ver,
+                    latest_version=result.latest_version,
+                    update_available=False,
+                    download_url="",
+                    homepage_url=result.homepage_url,
+                    is_local_pack=False,
+                )
+                self._save_status()
+            return True, f"Updated '{source.name}' to {result.latest_version}."
+
 
 _GLOBAL_UPDATE_MANAGER: Optional[ExtensionUpdateManager] = None
 

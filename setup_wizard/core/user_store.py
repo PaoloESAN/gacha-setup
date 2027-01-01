@@ -128,14 +128,15 @@ class UserConfigStore:
             preferred.pop("*", None)
         self._write_json(self.shader_defaults_path, data)
 
-    def get_preferred_shader(self, game_id: str) -> Optional[str]:
+    def get_preferred_shader(self, game_id: str, *, include_universal: bool = True) -> Optional[str]:
         data = self._read_json_safe(self.shader_defaults_path)
         preferred = data.get("preferred_shaders", {})
         if not isinstance(preferred, dict):
             return None
-        universal = preferred.get("*")
-        if universal:
-            return str(universal)
+        if include_universal:
+            universal = preferred.get("*")
+            if universal:
+                return str(universal)
         val = preferred.get(str(game_id).strip().upper())
         return str(val) if val else None
 

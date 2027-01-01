@@ -537,78 +537,107 @@ def run_setup():
             else nullcontext()
         )
 
-        with override_ctx:
-            if game == "MILASTRA_WONDERLAND":
-                milastra_steps = order.get("GENSHIN_OT_setup_wizard_ui") or steps
-                milastra_source = JOB.get("milastra_source") or character_dir
-                op_kwargs = {"gender": JOB.get("milastra_gender", "GIRL")}
-                if milastra_source and os.path.isfile(milastra_source) and milastra_source.lower().endswith(".zip"):
-                    op_kwargs["filepath"] = milastra_source
-                else:
-                    op_kwargs["directory"] = milastra_source
-                with checked_workflow(import_order, milastra_steps):
-                    bpy.ops.milastra_wonderland.setup_wizard_ui("EXEC_DEFAULT", **op_kwargs)
-            elif not steps:
-                # Extension-owned wizard operator (not defined in config_ui.json ui_order)
-                op_group = getattr(bpy.ops, prefix, None)
-                ext_op = getattr(op_group, suffix, None) if op_group is not None else None
-                if ext_op is None:
-                    raise RuntimeError(f"Extension wizard operator '{wizard_name}' is not registered.")
-                op_kwargs = dict(JOB.get("operator_kwargs") or {})
-                try:
-                    valid_props = set(ext_op.get_rna_type().properties.keys())
-                except Exception:
-                    valid_props = set()
-                if selected_file and os.path.isfile(selected_file) and "filepath" in valid_props and "filepath" not in op_kwargs:
-                    op_kwargs["filepath"] = selected_file
-                if character_dir and "directory" in valid_props and "directory" not in op_kwargs:
-                    op_kwargs["directory"] = character_dir
-                if valid_props:
-                    op_kwargs = {k: v for k, v in op_kwargs.items() if k in valid_props}
-                res = ext_op("EXEC_DEFAULT", **op_kwargs)
-                if "FINISHED" not in res:
-                    raise RuntimeError(f"Extension operator '{wizard_name}' returned {res}")
-            else:
-                with checked_workflow(import_order, steps):
-                    if selected_file and os.path.isfile(selected_file):
-                        import_op = import_order.ComponentFunctionFactory.create_component_function(
-                            "import_character_model"
-                        )
-                        import_op(
-                            "EXEC_DEFAULT",
-                            filepath=selected_file,
-                            file_directory=character_dir,
-                            next_step_idx=1,
-                            invoker_type="invoke_next_step_ui",
-                            high_level_step_name=wizard_name,
-                            game_type=game,
-                        )
-                    else:
-                        import_order.NextStepInvoker().invoke(
-                            0,
-                            "invoke_next_step_ui",
-                            file_path_to_cache=character_dir,
-                            high_level_step_name=wizard_name,
-                            game_type=game,
-                        )
-
-        # If the user selected a non-builtin extension shader (e.g. a 3rd Genshin/ZZZ/SP shader),
-        # apply it now via the normalized MaterialsAPI so textures & role templates are bound cleanly.
+        # Resolve any active non-builtin extension shader BEFORE running the pipeline so
+        # ShaderDefinition.skip_pipeline_steps can skip built-in shader steps (outlines,
+        # head_driver, compositor, builtin_materials, etc.) cleanly without running them first.
+        selected_shader_id = None
+        selected_shader_def = None
         try:
             from setup_wizard import api as sw_api
-            hub = sw_api.get_registry_hub()
-            selected_shader_id = ""
             if game in ("GENSHIN_IMPACT", "MILASTRA_WONDERLAND"):
-                selected_shader_id = str(JOB.get("gi_shader_type") or "")
+                explicit_ov = str(JOB.get("gi_shader_type") or "")
             elif game == "ZENLESS_ZONE_ZERO":
-                selected_shader_id = str(JOB.get("zzz_shader_type") or "")
+                explicit_ov = str(JOB.get("zzz_shader_type") or "")
             elif game == "SILVER_PALACE":
-                selected_shader_id = str(JOB.get("sp_shader_type") or "")
+                explicit_ov = str(JOB.get("sp_shader_type") or "")
             else:
-                ext_ov = str(JOB.get("ext_shader_override") or "")
-                selected_shader_id = "" if ext_ov in ("", "DEFAULT") else ext_ov
-            sdef = hub.shaders.get(selected_shader_id) if selected_shader_id else None
-            if sdef is not None and not sdef.builtin:
+                explicit_ov = str(JOB.get("ext_shader_override") or "")
+            selected_shader_id = sw_api.materials.resolve_effective_extension_shader_id(
+                game,
+                explicit_ov,
+                preferred_shader_id=JOB.get("preferred_shader_id") or None,
+            )
+            if selected_shader_id:
+                selected_shader_def = sw_api.get_registry_hub().shaders.get(selected_shader_id)
+        except Exception as exc_sh_pre:
+            print(f"[GACHA SETUP WORKER] Pre-resolve extension shader notice: {exc_sh_pre!r}", flush=True)
+
+        if hasattr(import_order, "set_active_extension_shader_override"):
+            import_order.set_active_extension_shader_override(selected_shader_id or "")
+
+        try:
+            with override_ctx:
+                if game == "MILASTRA_WONDERLAND":
+                    milastra_steps = order.get("GENSHIN_OT_setup_wizard_ui") or steps
+                    expected_milastra = [
+                        s for s in milastra_steps
+                        if selected_shader_def is None or not selected_shader_def.should_skip_step(s)
+                    ]
+                    milastra_source = JOB.get("milastra_source") or character_dir
+                    op_kwargs = {"gender": JOB.get("milastra_gender", "GIRL")}
+                    if milastra_source and os.path.isfile(milastra_source) and milastra_source.lower().endswith(".zip"):
+                        op_kwargs["filepath"] = milastra_source
+                    else:
+                        op_kwargs["directory"] = milastra_source
+                    with checked_workflow(import_order, expected_milastra):
+                        bpy.ops.milastra_wonderland.setup_wizard_ui("EXEC_DEFAULT", **op_kwargs)
+                elif not steps:
+                    # Extension-owned wizard operator (not defined in config_ui.json ui_order)
+                    op_group = getattr(bpy.ops, prefix, None)
+                    ext_op = getattr(op_group, suffix, None) if op_group is not None else None
+                    if ext_op is None:
+                        raise RuntimeError(f"Extension wizard operator '{wizard_name}' is not registered.")
+                    op_kwargs = dict(JOB.get("operator_kwargs") or {})
+                    try:
+                        valid_props = set(ext_op.get_rna_type().properties.keys())
+                    except Exception:
+                        valid_props = set()
+                    if selected_file and os.path.isfile(selected_file) and "filepath" in valid_props and "filepath" not in op_kwargs:
+                        op_kwargs["filepath"] = selected_file
+                    if character_dir and "directory" in valid_props and "directory" not in op_kwargs:
+                        op_kwargs["directory"] = character_dir
+                    if valid_props:
+                        op_kwargs = {k: v for k, v in op_kwargs.items() if k in valid_props}
+                    res = ext_op("EXEC_DEFAULT", **op_kwargs)
+                    if "FINISHED" not in res:
+                        raise RuntimeError(f"Extension operator '{wizard_name}' returned {res}")
+                else:
+                    expected_steps = [
+                        s for s in steps
+                        if selected_shader_def is None or not selected_shader_def.should_skip_step(s)
+                    ]
+                    with checked_workflow(import_order, expected_steps):
+                        if selected_file and os.path.isfile(selected_file):
+                            import_op = import_order.ComponentFunctionFactory.create_component_function(
+                                "import_character_model"
+                            )
+                            import_op(
+                                "EXEC_DEFAULT",
+                                filepath=selected_file,
+                                file_directory=character_dir,
+                                next_step_idx=1,
+                                invoker_type="invoke_next_step_ui",
+                                high_level_step_name=wizard_name,
+                                game_type=game,
+                            )
+                        else:
+                            import_order.NextStepInvoker().invoke(
+                                0,
+                                "invoke_next_step_ui",
+                                file_path_to_cache=character_dir,
+                                high_level_step_name=wizard_name,
+                                game_type=game,
+                            )
+        finally:
+            if hasattr(import_order, "set_active_extension_shader_override"):
+                import_order.set_active_extension_shader_override("")
+
+        # If the user selected a non-builtin extension shader (explicitly or via Global Settings default /
+        # universal multishader), apply it now via the normalized MaterialsAPI so textures & role templates
+        # are bound cleanly.
+        try:
+            if selected_shader_id:
+                from setup_wizard import api as sw_api
                 armatures = [
                     o for o in bpy.context.scene.objects
                     if o.type == "ARMATURE"
@@ -620,7 +649,7 @@ def run_setup():
                         bpy.context,
                         target_arm,
                         selected_shader_id,
-                        game_id=game_type,
+                        game_id=game,
                         textures_dir=character_dir,
                     )
                     print(f"[GACHA SETUP WORKER] Applied extension shader '{selected_shader_id}': {res}", flush=True)
@@ -631,7 +660,7 @@ def run_setup():
             from setup_wizard.api.events import emit_event
             emit_event(
                 "character_setup_finished",
-                game_id=game_type,
+                game_id=game,
                 character_directory=character_dir,
                 context=bpy.context,
             )

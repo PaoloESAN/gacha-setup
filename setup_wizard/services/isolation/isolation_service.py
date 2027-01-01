@@ -118,12 +118,19 @@ def snapshot_settings(scene, game_type=""):
     current_game = game_type or getattr(scene, "game_type_dropdown", "ZENLESS_ZONE_ZERO")
     from setup_wizard.utils.genshin_shader_selection import get_genshin_shader_selection
     from setup_wizard.utils.sp_shader_selection import get_sp_shader_selection
+    preferred_shader_id = ""
+    try:
+        from setup_wizard.core.user_store import UserConfigStore
+        preferred_shader_id = UserConfigStore().get_preferred_shader(current_game) or ""
+    except Exception:
+        preferred_shader_id = ""
     values = {
         "game_type": current_game,
         "sp_shader_type": get_sp_shader_selection(scene),
         "gi_shader_type": get_genshin_shader_selection(scene),
         "zzz_shader_type": getattr(scene, "zzz_shader_type", "LEGACY"),
         "ext_shader_override": getattr(scene, "gacha_ext_shader_override", "DEFAULT"),
+        "preferred_shader_id": preferred_shader_id,
         "enable_hair_clothes_physics": physics,
         "hair_physics_influence": hair,
         "clothes_physics_influence": clothes,
@@ -737,8 +744,35 @@ def append_result(
     imported_texts = [text for text in bpy.data.texts if text not in existing_texts]
     rig_stats = rig_ui_manager.initialize_rig_uis(all_imported_objects, texts=imported_texts)
 
+    # Check if the imported character uses a non-builtin extension shader.
+    # Built-in game compositors (e.g. NTE YH Shader compositor) are tuned for the
+    # game's built-in shader and should NOT be forced onto extension shaders unless
+    # the shader explicitly opts in via metadata={"use_game_compositor": True}.
+    skip_game_compositor = False
+    try:
+        from setup_wizard import api as sw_api
+        hub = sw_api.get_registry_hub()
+        for obj in all_imported_objects:
+            if obj and obj.type == "ARMATURE":
+                active_sid = str(
+                    obj.get("gacha_active_shader_id")
+                    or (obj.data.get("gacha_active_shader_id") if getattr(obj, "data", None) else "")
+                    or ""
+                ).strip()
+                if active_sid:
+                    sdef = hub.shaders.get(active_sid)
+                    if sdef is not None and sdef.skips_compositor:
+                        skip_game_compositor = True
+                        break
+    except Exception:
+        pass
+
     # 3. Synchronize scene-level settings (Color Management, EEVEE SSR, Compositor nodes)
-    sync_scene_environment(target_scene=target, game_type=game_type)
+    sync_scene_environment(
+        target_scene=target,
+        game_type=game_type,
+        skip_compositor=skip_game_compositor,
+    )
 
     # 4. Exclude and hide widget collections (unchecks the viewport checkbox in outliner)
     exclude_widget_collections(target)
@@ -840,7 +874,7 @@ def exclude_widget_collections(scene=None):
             pass
 
 
-def sync_scene_environment(target_scene=None, game_type=""):
+def sync_scene_environment(target_scene=None, game_type="", *, skip_compositor: bool = False):
     """
     Synchronizes scene-level configurations to the main active Blender scene:
     1. Color Management: Standard view transform and sRGB display device.
@@ -922,10 +956,11 @@ def sync_scene_environment(target_scene=None, game_type=""):
         print(f"[GACHA SETUP] Render settings notice: {ex}")
 
     # 4. Compositor Post-Processing Nodes
-    try:
-        _setup_scene_compositor(scene, game_type)
-    except Exception as ex:
-        print(f"[GACHA SETUP] Compositor sync notice: {ex}")
+    if not skip_compositor:
+        try:
+            _setup_scene_compositor(scene, game_type)
+        except Exception as ex:
+            print(f"[GACHA SETUP] Compositor sync notice: {ex}")
 
 
 def _setup_scene_compositor(scene, game_type):

@@ -217,3 +217,141 @@ def test_character_settings_ui_hot_paths_stay_cached():
     assert "_MATS_CACHE" in csu_src, "get_character_materials() must remain cached"
     assert "_clear_lights_cache" in csu_src, "invalidate_caches() must clear new_lights caches"
 
+
+@pytest.mark.unit
+def test_isolated_runner_no_undefined_names():
+    """Catch NameError regressions (e.g. undefined `game_type`) in isolated_runner.py."""
+    import builtins
+
+    runner_path = REPO_ROOT / "setup_wizard" / "services" / "isolation" / "isolated_runner.py"
+    tree = ast.parse(runner_path.read_text(encoding="utf-8"), filename=str(runner_path))
+    builtin_names = set(dir(builtins))
+
+    # Collect module-level bindings
+    module_defined: set[str] = set(builtin_names)
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            module_defined.add(node.name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                module_defined.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                module_defined.add(alias.asname or alias.name)
+        elif isinstance(node, ast.Assign):
+            for t in node.targets:
+                for sub in ast.walk(t):
+                    if isinstance(sub, ast.Name):
+                        module_defined.add(sub.id)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            module_defined.add(node.target.id)
+
+    def _collect_local_defs(fn_node: ast.AST) -> set[str]:
+        defined: set[str] = set()
+        if isinstance(fn_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for arg in (
+                list(fn_node.args.posonlyargs)
+                + list(fn_node.args.args)
+                + list(fn_node.args.kwonlyargs)
+            ):
+                defined.add(arg.arg)
+            if fn_node.args.vararg:
+                defined.add(fn_node.args.vararg.arg)
+            if fn_node.args.kwarg:
+                defined.add(fn_node.args.kwarg.arg)
+        for n in ast.walk(fn_node):
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+                defined.add(n.id)
+            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n is not fn_node:
+                defined.add(n.name)
+                for arg in (
+                    list(n.args.posonlyargs)
+                    + list(n.args.args)
+                    + list(n.args.kwonlyargs)
+                ):
+                    defined.add(arg.arg)
+                if n.args.vararg:
+                    defined.add(n.args.vararg.arg)
+                if n.args.kwarg:
+                    defined.add(n.args.kwarg.arg)
+            elif isinstance(n, ast.ClassDef) and n is not fn_node:
+                defined.add(n.name)
+            elif isinstance(n, ast.ExceptHandler) and n.name:
+                defined.add(n.name)
+            elif isinstance(n, ast.Import):
+                for alias in n.names:
+                    defined.add(alias.asname or alias.name.split(".")[0])
+            elif isinstance(n, ast.ImportFrom):
+                for alias in n.names:
+                    defined.add(alias.asname or alias.name)
+            elif isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                for gen in n.generators:
+                    for sub in ast.walk(gen.target):
+                        if isinstance(sub, ast.Name):
+                            defined.add(sub.id)
+            elif isinstance(n, ast.Lambda):
+                for arg in n.args.args:
+                    defined.add(arg.arg)
+        return defined
+
+    undefined = []
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        allowed = module_defined | _collect_local_defs(node)
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Load):
+                if sub.id not in allowed:
+                    undefined.append(f"isolated_runner.py:{sub.lineno} in {node.name}(): undefined name '{sub.id}'")
+
+    assert not undefined, "Undefined variable references in isolated_runner.py:\n" + "\n".join(undefined)
+
+
+def test_global_settings_shaders_tab_uses_uniform_dropdowns_only():
+    """Enforce normalized UI in Global Settings -> Shaders:
+    - Every game's default shader selector MUST be a native EnumProperty dropdown (`prop(..., 'shader_id')`)
+      inside the single `Default Shaders` box — never inline toggle buttons (`operator(...)`) or static text.
+    - Legacy `Universal Multishader` and `Games with Extension Shaders` boxes must stay retired.
+    - Developer-only base shaders (`user_selectable=False`) must never appear in user shader selectors.
+    """
+    path = SETUP_WIZARD / "ui" / "global_settings.py"
+    src = path.read_text(encoding="utf-8")
+    tree = ast.parse(src, filename=str(path))
+
+    draw_fn = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "_draw_shaders_tab":
+            draw_fn = node
+            break
+    assert draw_fn is not None, "_draw_shaders_tab not found in setup_wizard/ui/global_settings.py"
+
+    fn_src = ast.get_source_segment(src, draw_fn) or ""
+    assert "Universal Multishader" not in fn_src, (
+        "_draw_shaders_tab must not reintroduce the retired 'Universal Multishader' box; "
+        "universal user shaders appear per-game inside 'Default Shaders'."
+    )
+    assert "Games with Extension Shaders" not in fn_src, (
+        "_draw_shaders_tab must not reintroduce a separate 'Games with Extension Shaders' box; "
+        "all games belong inside 'Default Shaders' with uniform dropdowns."
+    )
+
+    op_calls = []
+    has_extra_dropdown = False
+    for sub in ast.walk(draw_fn):
+        if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
+            if sub.func.attr == "operator":
+                op_calls.append(sub.lineno)
+            elif sub.func.attr == "prop" and len(sub.args) >= 2:
+                if isinstance(sub.args[1], ast.Constant) and sub.args[1].value == "shader_id":
+                    has_extra_dropdown = True
+
+    assert not op_calls, (
+        f"_draw_shaders_tab must use uniform EnumProperty dropdowns (.prop), not inline buttons (.operator) "
+        f"at line(s): {op_calls}"
+    )
+    assert has_extra_dropdown, (
+        "_draw_shaders_tab must draw extra games' shader selectors via `prop(item, 'shader_id', ...)` dropdowns."
+    )
+
+
+

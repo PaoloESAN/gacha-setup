@@ -7,8 +7,21 @@ from typing import Optional
 
 from setup_wizard import api as sw_api
 from setup_wizard.api.registries import RegistryHub, get_registry_hub
-from setup_wizard.api.types import UtilityActionSpec, WidgetPackSpec
+from setup_wizard.api.types import (
+    SettingsSectionSpec,
+    ShaderDefinition,
+    UtilityActionSpec,
+    WidgetPackSpec,
+)
 from setup_wizard.games import register_all_builtin_games
+from setup_wizard.materials.gacha_base_toon import (
+    BASE_TOON_BLEND_PATH,
+    BASE_TOON_ROLE_TEMPLATES,
+    BASE_TOON_SHADER_ID,
+    BASE_TOON_SLOT_TO_NODE,
+    apply_gacha_base_toon_adapter,
+    draw_gacha_base_toon_settings,
+)
 
 SETUP_WIZARD_ROOT = Path(__file__).resolve().parents[1]
 ROOT_SHAPE_BLEND = SETUP_WIZARD_ROOT / "character_rig_setup" / "RootShape.blend"
@@ -101,6 +114,52 @@ def register_builtin_definitions(hub: Optional[RegistryHub] = None) -> RegistryH
 
     for face_spec in BUILTIN_FACE_RIG_SPECS:
         sw_api.register_face_rig_engine(face_spec, extension_id="builtin", hub=target)
+
+    # Built-in universal Light-Direction-only Base Toon shader suite (works on all built-in & extension games).
+    sw_api.register_shader(
+        ShaderDefinition(
+            id=BASE_TOON_SHADER_ID,
+            game_id="*",
+            display_name="Gacha Base Toon (LightDir)",
+            blend_path=str(BASE_TOON_BLEND_PATH),
+            is_default=False,
+            min_blender_version=(4, 1, 0),
+            material_prefix="GBT_",
+            supports_lights_plus=False,
+            light_dir_attribute="lightDir",
+            required_slots=("diffuse",),
+            optional_slots=("lightmap", "mask", "normal", "emission", "sdf"),
+            slot_to_node=BASE_TOON_SLOT_TO_NODE,
+            role_templates=BASE_TOON_ROLE_TEMPLATES,
+            on_apply_shader=apply_gacha_base_toon_adapter,
+            builtin=True,
+            user_selectable=False,
+            metadata={
+                "author": "Gacha Setup (inspired by LS Cherry)",
+                "description": (
+                    "Universal Light-Direction-only toon shader suite with 7 presets "
+                    "(Body, Skin, Face/SDF, Hair, Eyes, Metal, Glass) and zero ShaderToRGB."
+                ),
+            },
+        ),
+        extension_id="builtin",
+        hub=target,
+    )
+    sw_api.register_settings_section(
+        SettingsSectionSpec(
+            id="gacha_base_toon_settings",
+            game_id="*",
+            shader_ids=(BASE_TOON_SHADER_ID,),
+            title="Gacha Base Toon",
+            category="shader",
+            icon="SHADING_RENDERED",
+            order=25,
+            draw_callback=draw_gacha_base_toon_settings,
+            builtin=True,
+        ),
+        extension_id="builtin",
+        hub=target,
+    )
 
     register_all_builtin_games(hub=target)
     return target

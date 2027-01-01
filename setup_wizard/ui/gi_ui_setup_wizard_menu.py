@@ -2012,7 +2012,7 @@ def _gi_shader_enum_items(self, context):
         from setup_wizard.api.registries import get_registry_hub
         hub = get_registry_hub()
         for sdef in hub.shaders_for_game("GENSHIN_IMPACT"):
-            if sdef.builtin or sdef.id in ("gi_primotoon_v4", "gi_starriia_v34"):
+            if sdef.builtin or not getattr(sdef, "user_selectable", True) or sdef.id in ("gi_primotoon_v4", "gi_starriia_v34"):
                 continue
             author = str((sdef.metadata or {}).get("author") or "").strip()
             desc = f"{sdef.display_name} by {author}" if author else sdef.display_name
