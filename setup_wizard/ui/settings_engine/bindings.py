@@ -270,14 +270,18 @@ def has_visible_extension_sections(
     game_id: str,
     *,
     hub: Optional[RegistryHub] = None,
+    placement: Optional[str] = None,
 ) -> bool:
     """Return True only if at least one extension SettingsSectionSpec will actually draw for ``arm``."""
     target_hub = hub or get_registry_hub()
     sections = target_hub.settings_sections_for_game(game_id)
     if not sections:
         return False
+    norm_place = str(placement).strip().upper() if placement else None
     active_shader_id = str(read_armature_prop_compat(arm, "gacha_active_shader_id", default="") or "")
     for sec in sections:
+        if norm_place and str(getattr(sec, "placement", "BOTTOM") or "BOTTOM").strip().upper() != norm_place:
+            continue
         if getattr(sec, "shader_ids", ()) and active_shader_id not in sec.shader_ids:
             continue
         sec_cat_id, _, _ = resolve_section_category(sec)
@@ -303,13 +307,23 @@ def draw_registered_extension_sections(
     *,
     hub: Optional[RegistryHub] = None,
     include_profile_ui: bool = True,
+    placement: Optional[str] = None,
 ) -> int:
     """Draw any extension-registered SettingsSectionSpecs (and character profile UI) for ``game_id``."""
     target_hub = hub or get_registry_hub()
     sections = target_hub.settings_sections_for_game(game_id)
+    norm_place = str(placement).strip().upper() if placement else None
+    if norm_place is None:
+        # When drawing all placements together (extension games), TOP sections render before BOTTOM.
+        sections = sorted(
+            sections,
+            key=lambda s: (0 if str(getattr(s, "placement", "BOTTOM")).upper() == "TOP" else 1, getattr(s, "order", 100)),
+        )
     active_shader_id = str(read_armature_prop_compat(arm, "gacha_active_shader_id", default="") or "")
     drawn = 0
     for sec in sections:
+        if norm_place and str(getattr(sec, "placement", "BOTTOM") or "BOTTOM").strip().upper() != norm_place:
+            continue
         if getattr(sec, "shader_ids", ()) and active_shader_id not in sec.shader_ids:
             continue
         poll_fn = getattr(sec, "poll", None)

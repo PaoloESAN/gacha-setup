@@ -11,15 +11,21 @@ def new_shader_available():
 def default_sp_shader():
     try:
         from setup_wizard.core.user_store import UserConfigStore
+        from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.api.helpers import MaterialsAPI
+        hub = get_registry_hub()
         pref = UserConfigStore().get_preferred_shader("SILVER_PALACE")
-        if pref:
-            if pref in ("NEW", "sp_quality"):
-                return "NEW" if new_shader_available() else "OLD"
-            if pref in ("OLD", "sp_performance"):
-                return "OLD"
-            from setup_wizard.api.registries import get_registry_hub
-            if get_registry_hub().shaders.get(pref) is not None:
+        if pref and pref not in ("NEW", "OLD", "sp_quality", "sp_performance"):
+            sdef = hub.shaders.get(pref)
+            if sdef is not None and not sdef.builtin and sdef.is_compatible_with_blender():
                 return pref
+        ext_def = MaterialsAPI.get_preferred_extension_default_shader("SILVER_PALACE", hub=hub)
+        if ext_def is not None:
+            return ext_def.id
+        if pref in ("NEW", "sp_quality"):
+            return "NEW" if new_shader_available() else "OLD"
+        if pref in ("OLD", "sp_performance"):
+            return "OLD"
     except Exception:
         pass
     return 'NEW' if new_shader_available() else 'OLD'

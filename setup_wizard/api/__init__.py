@@ -28,7 +28,7 @@ from setup_wizard.api.events import (
 )
 
 try:
-    from setup_wizard import bl_info as _BL_INFO
+    from setup_wizard import ADDON_INFO as _BL_INFO
     version: tuple = tuple(_BL_INFO.get("version", (4, 0, 0)))
 except Exception:
     version = (4, 0, 0)

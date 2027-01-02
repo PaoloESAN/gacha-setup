@@ -122,6 +122,7 @@ description: Ucapan terima kasih, kontributor, dan kredit aset.
 - **Yolu**
 - **[Dimi sama](https://github.com/Dimi-Sama)** — [GitHub](https://github.com/Dimi-Sama)
 - **[@seraphyaa](https://www.instagram.com/seraphyaa/)** — Detail Milastra · [Instagram](https://www.instagram.com/seraphyaa/)
+- **[@lvoxx](https://github.com/lvoxx)** — Framework shader dasar untuk pengembang · [GitHub](https://github.com/lvoxx)
 
 <div class="disclaimer-text">
   <strong>Pernyataan:</strong> Alat ini merupakan proyek sumber terbuka independen dan tidak berafiliasi dengan, didukung, atau disponsori oleh HoYoverse, Kuro Games, Hotta Studio, Perfect World Games, maupun Hypergryph. Seluruh aset gim, merek dagang, dan nama karakter merupakan milik pemiliknya masing-masing. Add-on ini tidak menyertakan aset atau model berhak cipta.

@@ -45,7 +45,7 @@ if bpy is not None:
                     return True
                 if getattr(arm, "gacha_settings_tab", "CHARACTER") != "CHARACTER":
                     return False
-                return has_visible_extension_sections(context, arm, game_id, hub=hub)
+                return has_visible_extension_sections(context, arm, game_id, hub=hub, placement="BOTTOM")
             except Exception:
                 return False
 
@@ -68,7 +68,13 @@ if bpy is not None:
                 if draw_character_settings_tabs(layout, context):
                     return
             draw_registered_extension_sections(
-                layout, context, arm, game_id, hub=hub, include_profile_ui=not is_builtin
+                layout,
+                context,
+                arm,
+                game_id,
+                hub=hub,
+                include_profile_ui=not is_builtin,
+                placement="BOTTOM" if is_builtin else None,
             )
 
     CLASSES = (GACHA_PT_ExtensionCharacterSettings,)

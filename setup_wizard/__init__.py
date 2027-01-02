@@ -3,7 +3,7 @@ import os
 bl_info = {
     "name": "Gacha Setup",
     "author": "Mken, OctavoPE, Enthralpy, Zutomi",
-    "version": (4, 0, 0),
+    "version": (4, 0, 1),
     "blender": (4, 1, 0),
     "location": "3D View > Sidebar > Gacha Setup",
     "description": "An addon to streamline the character model setup process for Gacha games in Blender 4.1+",
@@ -14,6 +14,16 @@ bl_info = {
     "license": "GPL-3.0-or-later",
     "tracker_url": "",
 }
+
+# Blender 4.2+/5.x deletes `mod.bl_info` on extension packages (`bl_ext.*`) right
+# before calling `register()`. Keep a separate copy so internal code never hits
+# `NameError: name 'bl_info' is not defined` when installed as a Blender Extension.
+ADDON_INFO = dict(bl_info)
+
+
+def get_addon_info():
+    """Return addon metadata dict even after Blender strips `bl_info` on extensions."""
+    return ADDON_INFO
 
 is_test_env = (
     os.environ.get("PYTEST_VERSION") is not None
@@ -562,7 +572,7 @@ else:
         except Exception:
             pass
         addon_icon_manager.register_icons()
-        addon_updater_ops.register(bl_info)
+        addon_updater_ops.register(ADDON_INFO)
         try:
             from setup_wizard.sp_shader import rescue as _sp_rescue
             _sp_rescue.register()

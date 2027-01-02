@@ -57,15 +57,25 @@ def draw_character_settings_tabs(layout, context):
         draw_face_settings(layout, arm, context)
         return True
     layout.separator()
+    try:
+        from setup_wizard.ui.character_settings_utils import detect_armature_game
+        game = detect_armature_game(arm) or ""
+        if game in SUPPORTED_GAMES:
+            from setup_wizard.ui.settings_engine.bindings import draw_registered_extension_sections
+            draw_registered_extension_sections(
+                layout, context, arm, game, include_profile_ui=False, placement="TOP"
+            )
+    except Exception:
+        pass
     return False
 
 
 @lru_cache(maxsize=1)
 def _original_bone_layers_draw():
     """Reuse the original rig layout, including paired buttons and solo stars."""
-    from setup_wizard import bl_info
+    from setup_wizard import ADDON_INFO
     from setup_wizard.character_rig_setup.rig_ui_utils import build_rig_layers_ui_code
-    version = '.'.join(map(str, bl_info['version']))
+    version = '.'.join(map(str, ADDON_INFO['version']))
     body = build_rig_layers_ui_code('', version)
     namespace = {'bpy': bpy, 'rig_id': ''}
     exec(compile('def draw(self, context):' + body + '\n',

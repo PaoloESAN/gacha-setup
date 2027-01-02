@@ -5,15 +5,21 @@ import bpy
 def default_genshin_shader(version=None):
     try:
         from setup_wizard.core.user_store import UserConfigStore
+        from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.api.helpers import MaterialsAPI
+        hub = get_registry_hub()
         pref = UserConfigStore().get_preferred_shader("GENSHIN_IMPACT")
+        if pref and pref not in ("NEW", "OLD", "gi_primotoon_v4", "gi_starriia_v34"):
+            sdef = hub.shaders.get(pref)
+            if sdef is not None and not sdef.builtin and sdef.is_compatible_with_blender(version):
+                return pref
+        ext_def = MaterialsAPI.get_preferred_extension_default_shader("GENSHIN_IMPACT", hub=hub, blender_version=version)
+        if ext_def is not None:
+            return ext_def.id
         if pref == "gi_primotoon_v4":
             return 'NEW'
         if pref == "gi_starriia_v34":
             return 'OLD'
-        if pref:
-            from setup_wizard.api.registries import get_registry_hub
-            if get_registry_hub().shaders.get(pref) is not None:
-                return pref
     except Exception:
         pass
     version = bpy.app.version if version is None else version

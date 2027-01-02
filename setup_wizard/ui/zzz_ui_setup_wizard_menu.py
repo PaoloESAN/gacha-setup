@@ -959,20 +959,33 @@ _ZZZ_SHADER_ITEMS_CACHE = []
 
 def _zzz_shader_enum_items(self, context):
     global _ZZZ_SHADER_ITEMS_CACHE
-    items = [
+    base_items = [
         ("LEGACY", "Default Shader", "Use Default ZZZ Setup Shader"),
         ("KYTHERA", "Toon Shader", "Use Kythera's ZZZ Toon Shader (Face Shader + General Shader)"),
     ]
+    ext_items = []
+    preferred_id = None
     try:
         from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.api.helpers import MaterialsAPI
+        pref_sdef = MaterialsAPI.get_preferred_extension_default_shader("ZENLESS_ZONE_ZERO")
+        preferred_id = pref_sdef.id if pref_sdef is not None else None
         for sdef in get_registry_hub().shaders_for_game("ZENLESS_ZONE_ZERO"):
             if sdef.builtin or not getattr(sdef, "user_selectable", True) or sdef.id in ("zzz_legacy_v7", "zzz_kythera_v2"):
                 continue
+            if not sdef.is_compatible_with_blender():
+                continue
             author = str((sdef.metadata or {}).get("author") or "").strip()
             desc = f"{sdef.display_name} by {author}" if author else sdef.display_name
-            items.append((sdef.id, sdef.display_name, desc))
+            ext_items.append((sdef.id, sdef.display_name, desc))
     except Exception:
         pass
+    if preferred_id:
+        first = [it for it in ext_items if it[0] == preferred_id]
+        rest = [it for it in ext_items if it[0] != preferred_id]
+        items = first + base_items + rest
+    else:
+        items = base_items + ext_items
     _ZZZ_SHADER_ITEMS_CACHE = items
     return items
 

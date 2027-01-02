@@ -1044,6 +1044,41 @@ class MaterialsAPI:
         )
 
     @staticmethod
+    def safe_ueformat_import():
+        """Context manager guarding UEFormat against FModel list-rooted material JSONs."""
+        try:
+            from setup_wizard.operators.genshin_import_character_model import _safe_ueformat_material_json
+            return _safe_ueformat_material_json()
+        except Exception:
+            from contextlib import nullcontext
+            return nullcontext()
+
+    @staticmethod
+    def get_preferred_extension_default_shader(
+        game_id: str,
+        *,
+        hub: Optional[RegistryHub] = None,
+        blender_version: Optional[Tuple[int, ...]] = None,
+    ) -> Optional[Any]:
+        """Return the last-registered compatible extension shader with ``prefer_as_default=True``.
+
+        When multiple extensions register ``prefer_as_default=True`` for the same game,
+        the most recently registered one wins (last-registered prevails).
+        """
+        target_hub = hub or get_registry_hub()
+        game = str(game_id or "").strip().upper()
+        winner = None
+        for sdef in target_hub.shaders_for_game(game):
+            if sdef.builtin or not getattr(sdef, "user_selectable", True):
+                continue
+            if not getattr(sdef, "prefer_as_default", False):
+                continue
+            if not sdef.is_compatible_with_blender(blender_version):
+                continue
+            winner = sdef
+        return winner
+
+    @staticmethod
     def resolve_effective_extension_shader_id(
         game_id: str,
         explicit_override: str = "",
@@ -1051,6 +1086,7 @@ class MaterialsAPI:
         preferred_shader_id: Optional[str] = None,
         store: Any = None,
         hub: Optional[RegistryHub] = None,
+        blender_version: Optional[Tuple[int, ...]] = None,
     ) -> Optional[str]:
         """Resolve which non-builtin extension shader (if any) should be applied for ``game_id``.
 
@@ -1060,7 +1096,9 @@ class MaterialsAPI:
         3. Built-in enum tokens (``NEW``/``OLD``/``LEGACY``/``KYTHERA``): only a universal multishader (``"*"``)
            or explicit ``preferred_shader_id`` universal shader applies.
         4. ``DEFAULT`` / ``""`` / ``NONE``: uses ``preferred_shader_id`` (if passed) or
-           ``UserConfigStore.get_preferred_shader(game_id)`` (which checks universal ``"*"`` first, then per-game).
+           ``UserConfigStore.get_preferred_shader(game_id)`` (which checks universal ``"*"`` first, then per-game),
+           and if still unset falls back to the last-registered compatible extension shader with
+           ``prefer_as_default=True``.
         """
         target_hub = hub or get_registry_hub()
         game = str(game_id or "").strip().upper()
@@ -1095,6 +1133,13 @@ class MaterialsAPI:
                     candidate = str((store or UserConfigStore()).get_preferred_shader(game) or "").strip()
                 except Exception:
                     candidate = ""
+            cand_sdef = target_hub.shaders.get(candidate) if candidate else None
+            if not candidate or cand_sdef is None or cand_sdef.builtin:
+                pref_ext = MaterialsAPI.get_preferred_extension_default_shader(
+                    game, hub=target_hub, blender_version=blender_version
+                )
+                if pref_ext is not None:
+                    candidate = pref_ext.id
 
         if not candidate:
             return None
@@ -1102,6 +1147,8 @@ class MaterialsAPI:
         if sdef is None or sdef.builtin:
             return None
         if game and not sdef.applies_to_game(game):
+            return None
+        if not sdef.is_compatible_with_blender(blender_version):
             return None
         return sdef.id
 
@@ -1305,7 +1352,7 @@ class MaterialsAPI:
         except Exception:
             pass
 
-        # Invoke optional shader-specific game adapter hook (e.g., multishader channel mapping)
+        # Invoke optional shader-specific game adapter hook (e.g., procedural shaders or multishader mapping)
         if callable(getattr(sdef, "on_apply_shader", None)):
             applied_mats = [entry[0] for entry in replaced_map.values()]
             sdef.on_apply_shader(
@@ -1314,6 +1361,7 @@ class MaterialsAPI:
                 materials=applied_mats,
                 game_id=effective_game_id,
                 context=context,
+                textures_dir=str(textures_dir) if textures_dir is not None else None,
             )
 
         result = {

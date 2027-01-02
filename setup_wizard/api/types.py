@@ -108,6 +108,9 @@ PIPELINE_STEP_SKIP_ALIASES: Mapping[str, Tuple[str, ...]] = MappingProxyType({
         "rename_shader_materials",
         "hna_apply_material_settings",
     ),
+    "builtin_textures": (
+        "import_character_textures",
+    ),
     "outlines": (
         "import_outlines",
         "import_outline_lightmaps",
@@ -170,6 +173,8 @@ class ShaderDefinition:
     role_templates: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     on_apply_shader: Optional[Callable[..., Any]] = None
     skip_pipeline_steps: Tuple[str, ...] = ()
+    replaces_builtin_shader: bool = False
+    prefer_as_default: bool = False
     builtin: bool = False
     user_selectable: bool = True
     metadata: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
@@ -223,6 +228,10 @@ class ShaderDefinition:
         norm = str(step_name or "").strip().lower()
         if not norm:
             return False
+        if self.replaces_builtin_shader:
+            for group in ("builtin_materials", "builtin_textures", "outlines"):
+                if norm in PIPELINE_STEP_SKIP_ALIASES.get(group, ()):
+                    return True
         if norm in self.skip_pipeline_steps:
             return True
         for token in self.skip_pipeline_steps:
@@ -231,6 +240,25 @@ class ShaderDefinition:
         if self.skips_compositor and norm in PIPELINE_STEP_SKIP_ALIASES["compositor"]:
             return True
         return False
+
+    def is_compatible_with_blender(self, blender_version: Optional[Tuple[int, ...]] = None) -> bool:
+        """Return True if this shader is compatible with ``blender_version`` (or current Blender)."""
+        ver: Optional[Tuple[int, ...]] = None
+        if blender_version is not None:
+            ver = tuple(blender_version)
+        else:
+            try:
+                import bpy
+                ver = tuple(bpy.app.version)
+            except Exception:
+                ver = None
+        if ver is None:
+            return True
+        if self.min_blender_version and ver < tuple(self.min_blender_version):
+            return False
+        if self.max_blender_version and ver > tuple(self.max_blender_version):
+            return False
+        return True
 
     @property
     def is_universal(self) -> bool:
@@ -475,6 +503,7 @@ class SettingsSectionSpec:
     category: str = ""
     icon: str = "PREFERENCES"
     order: int = 100
+    placement: str = "BOTTOM"  # "TOP" | "BOTTOM"
     controls: Tuple[Mapping[str, Any], ...] = ()
     draw_callback: Optional[Callable[[Any, Any, Any], None]] = None
     poll: Optional[Callable[[Any, Any], bool]] = None
@@ -485,6 +514,10 @@ class SettingsSectionSpec:
         object.__setattr__(self, "game_ids", norm_ids)
         norm_shaders = tuple(str(s).strip() for s in (self.shader_ids or ()) if str(s).strip())
         object.__setattr__(self, "shader_ids", norm_shaders)
+        norm_place = str(self.placement or "BOTTOM").strip().upper()
+        if norm_place not in ("TOP", "BOTTOM"):
+            norm_place = "BOTTOM"
+        object.__setattr__(self, "placement", norm_place)
         frozen_controls = tuple(_freeze_mapping(c) for c in (self.controls or ()))
         object.__setattr__(self, "controls", frozen_controls)
 

@@ -192,7 +192,8 @@ def _get_current_addon_version():
     """Return the current setup_wizard version string (e.g. '4.0.0')."""
     try:
         import setup_wizard
-        ver = tuple(getattr(setup_wizard, "bl_info", {}).get("version", ()))
+        _sw_info = getattr(setup_wizard, "ADDON_INFO", None) or getattr(setup_wizard, "bl_info", None) or {}
+        ver = tuple(_sw_info.get("version", ()))
         if ver:
             return ".".join(str(x) for x in ver)
     except Exception:

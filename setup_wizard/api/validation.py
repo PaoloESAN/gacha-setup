@@ -148,10 +148,11 @@ def validate_extension(
 
     # 6. Utilities
     for util in utilities:
-        if util.operator_id and check_blender_ops:
-            exists = _check_blender_operator_exists(util.operator_id)
+        op_id = getattr(util, "operator", "") or ""
+        if op_id and check_blender_ops:
+            exists = _check_blender_operator_exists(op_id)
             if exists is False:
-                errors.append(f"Utility '{util.id}' operator_id '{util.operator_id}' is not registered in bpy.ops.")
+                errors.append(f"Utility '{util.id}' operator '{op_id}' is not registered in bpy.ops.")
 
     return {
         "ok": len(errors) == 0,

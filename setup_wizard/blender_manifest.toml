@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "setup_wizard"
-version = "4.0.0"
+version = "4.0.1"
 name = "Gacha Setup"
 tagline = "Streamline character model setup for Gacha games in Blender 4.1+"
 maintainer = "Mken, OctavoPE, Enthralpy, Zutomi"
