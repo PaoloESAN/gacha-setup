@@ -3,7 +3,7 @@ import bpy
 from bpy.props import EnumProperty
 from bpy.types import Panel
 
-from setup_wizard import bl_info
+from setup_wizard import ADDON_INFO
 from setup_wizard.addon_updater import addon_updater_ops
 from setup_wizard.domain.game_types import GameType
 from setup_wizard.ui.addon_icon_manager import get_addon_icon_id
@@ -77,7 +77,7 @@ class CSW_PT_Updater_UI_Layout(Panel):
         # Text Info
         text_col = header_row.column()
 
-        raw_version = bl_info.get("version", (0, 0, 0))
+        raw_version = ADDON_INFO.get("version", (0, 0, 0))
         if len(raw_version) >= 4:
             ver_text = f"v{raw_version[0]}.{raw_version[1]}.{raw_version[2]} Beta {raw_version[3]}"
         else:

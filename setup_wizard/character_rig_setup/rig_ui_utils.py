@@ -672,13 +672,14 @@ def ensure_character_collection(context, rig_obj, char_name):
 def get_setup_wizard_version():
     """Retrieves setup wizard version tuple and returns formatted string (e.g. 'v3.3.0')."""
     try:
-        from .. import bl_info
-        setup_version_tuple = bl_info.get("version", (0, 0, 0))
+        from .. import ADDON_INFO
+        setup_version_tuple = ADDON_INFO.get("version", (0, 0, 0))
     except Exception:
         matching_mods = [
             mod.bl_info
             for mod in addon_utils.modules()
-            if mod.bl_info.get("name") in ("Gacha Setup", "Gacha Blender Setup", "HoYoverse Setup Wizard")
+            if getattr(mod, "bl_info", None)
+            and mod.bl_info.get("name") in ("Gacha Setup", "Gacha Blender Setup", "HoYoverse Setup Wizard")
         ]
         if matching_mods:
             setup_version_tuple = matching_mods[0].get("version", (0, 0, 0))

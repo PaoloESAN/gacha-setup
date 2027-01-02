@@ -63,9 +63,9 @@ def draw_character_settings_tabs(layout, context):
 @lru_cache(maxsize=1)
 def _original_bone_layers_draw():
     """Reuse the original rig layout, including paired buttons and solo stars."""
-    from setup_wizard import bl_info
+    from setup_wizard import ADDON_INFO
     from setup_wizard.character_rig_setup.rig_ui_utils import build_rig_layers_ui_code
-    version = '.'.join(map(str, bl_info['version']))
+    version = '.'.join(map(str, ADDON_INFO['version']))
     body = build_rig_layers_ui_code('', version)
     namespace = {'bpy': bpy, 'rig_id': ''}
     exec(compile('def draw(self, context):' + body + '\n',

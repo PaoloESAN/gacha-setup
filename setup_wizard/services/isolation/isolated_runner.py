@@ -193,7 +193,8 @@ def ensure_gacha_registered():
         except Exception as exc:
             print(f"[GACHA SETUP WORKER] Local extension loader notice: {exc!r}", flush=True)
 
-    detected = tuple(setup_wizard.bl_info.get("version", (0, 0, 0)))
+    _sw_info = getattr(setup_wizard, "ADDON_INFO", None) or getattr(setup_wizard, "bl_info", None) or {}
+    detected = tuple(_sw_info.get("version", (0, 0, 0)))
     write_status(
         "GACHA_READY",
         "Gacha Setup ready.",

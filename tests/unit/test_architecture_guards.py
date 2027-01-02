@@ -307,6 +307,55 @@ def test_isolated_runner_no_undefined_names():
     assert not undefined, "Undefined variable references in isolated_runner.py:\n" + "\n".join(undefined)
 
 
+@pytest.mark.unit
+def test_extension_bl_info_deletion_safety():
+    """Blender 4.2+/5.x deletes `mod.bl_info` on extension packages right before `register()`.
+
+    Ensure `bl_info` remains an AST dict literal (for Blender 4.1), `ADDON_INFO` is
+    defined, `register()` never reads `bl_info`, and no submodule imports `bl_info`
+    from `setup_wizard`.
+    """
+    init_path = REPO_ROOT / "setup_wizard" / "__init__.py"
+    init_tree = ast.parse(init_path.read_text(encoding="utf-8"), filename=str(init_path))
+
+    bl_info_assign = next(
+        (
+            n for n in init_tree.body
+            if isinstance(n, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "bl_info" for t in n.targets)
+        ),
+        None,
+    )
+    assert bl_info_assign is not None, "setup_wizard/__init__.py must define bl_info"
+    # Must be parseable by ast.literal_eval for Blender 4.1 addon_utils
+    parsed = ast.literal_eval(bl_info_assign.value)
+    assert isinstance(parsed, dict) and "version" in parsed
+
+    # register() must never reference `bl_info` directly
+    for node in ast.walk(init_tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "register":
+            bad_refs = [
+                sub.lineno
+                for sub in ast.walk(node)
+                if isinstance(sub, ast.Name) and sub.id == "bl_info"
+            ]
+            assert not bad_refs, f"register() references bl_info directly at lines {bad_refs} (use ADDON_INFO)"
+
+    # No submodule may do `from setup_wizard import bl_info` or `from .. import bl_info`
+    bad_imports = []
+    for py_file in sorted(SETUP_WIZARD.rglob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                if any(a.name == "bl_info" for a in node.names):
+                    bad_imports.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}")
+    assert not bad_imports, (
+        "Submodules must import ADDON_INFO instead of bl_info (deleted by Blender 4.2+/5.x extensions): "
+        + ", ".join(bad_imports)
+    )
+
+
+
 def test_global_settings_shaders_tab_uses_uniform_dropdowns_only():
     """Enforce normalized UI in Global Settings -> Shaders:
     - Every game's default shader selector MUST be a native EnumProperty dropdown (`prop(..., 'shader_id')`)
