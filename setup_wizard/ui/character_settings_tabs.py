@@ -57,6 +57,16 @@ def draw_character_settings_tabs(layout, context):
         draw_face_settings(layout, arm, context)
         return True
     layout.separator()
+    try:
+        from setup_wizard.ui.character_settings_utils import detect_armature_game
+        game = detect_armature_game(arm) or ""
+        if game in SUPPORTED_GAMES:
+            from setup_wizard.ui.settings_engine.bindings import draw_registered_extension_sections
+            draw_registered_extension_sections(
+                layout, context, arm, game, include_profile_ui=False, placement="TOP"
+            )
+    except Exception:
+        pass
     return False
 
 

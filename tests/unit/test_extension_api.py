@@ -827,5 +827,110 @@ def test_shader_definition_skip_pipeline_steps():
     assert exact.should_skip_step("import_outlines") is False
 
 
+@pytest.mark.unit
+def test_prefer_as_default_last_wins_replaces_builtin_and_placement(tmp_path):
+    from setup_wizard import api as sw_api
+    from setup_wizard.api.helpers import MaterialsAPI
+    from setup_wizard.api.registries import RegistryHub
+    from setup_wizard.api.validation import validate_extension
+    from setup_wizard.core.user_store import UserConfigStore
+    from setup_wizard.ui.settings_engine.bindings import has_visible_extension_sections
+
+    hub = RegistryHub()
+    hub.games.register(
+        "SILVER_PALACE",
+        sw_api.GameDefinition(
+            id="SILVER_PALACE",
+            display_name="Silver Palace",
+            short_name="SP",
+            default_shader_id="sp_quality",
+            builtin=True,
+        ),
+        builtin=True,
+    )
+
+    # 1. replaces_builtin_shader=True automatically skips built-in material, texture, and outline steps
+    sh_a = sw_api.ShaderDefinition(
+        id="sp_ext_a",
+        game_id="SILVER_PALACE",
+        display_name="SP Ext A",
+        prefer_as_default=True,
+        replaces_builtin_shader=True,
+        min_blender_version=(4, 1, 0),
+    )
+    assert sh_a.should_skip_step("import_materials") is True
+    assert sh_a.should_skip_step("replace_default_materials") is True
+    assert sh_a.should_skip_step("import_character_textures") is True
+    assert sh_a.should_skip_step("sp_setup_outlines") is True
+    assert sh_a.should_skip_step("import_character_model") is False
+    assert sh_a.should_skip_step("rig_character") is False
+
+    # 2. prefer_as_default: last-registered compatible shader wins
+    hub.shaders.register(sh_a.id, sh_a, extension_id="ext_a")
+    assert MaterialsAPI.get_preferred_extension_default_shader("SILVER_PALACE", hub=hub, blender_version=(5, 2, 0)).id == "sp_ext_a"
+
+    sh_b = sw_api.ShaderDefinition(
+        id="sp_ext_b",
+        game_id="SILVER_PALACE",
+        display_name="SP Ext B",
+        prefer_as_default=True,
+        min_blender_version=(4, 1, 0),
+    )
+    hub.shaders.register(sh_b.id, sh_b, extension_id="ext_b")
+    assert MaterialsAPI.get_preferred_extension_default_shader("SILVER_PALACE", hub=hub, blender_version=(5, 2, 0)).id == "sp_ext_b"
+
+    # Version-gated shader (5.3+) only wins on 5.3+
+    sh_c = sw_api.ShaderDefinition(
+        id="sp_ext_c_53",
+        game_id="SILVER_PALACE",
+        display_name="SP V18 (5.3 Native)",
+        prefer_as_default=True,
+        replaces_builtin_shader=True,
+        min_blender_version=(5, 3, 0),
+    )
+    hub.shaders.register(sh_c.id, sh_c, extension_id="ext_c")
+    assert MaterialsAPI.get_preferred_extension_default_shader("SILVER_PALACE", hub=hub, blender_version=(5, 2, 0)).id == "sp_ext_b"
+    assert MaterialsAPI.get_preferred_extension_default_shader("SILVER_PALACE", hub=hub, blender_version=(5, 3, 1)).id == "sp_ext_c_53"
+
+    store = UserConfigStore(config_dir=tmp_path)
+    assert MaterialsAPI.resolve_effective_extension_shader_id(
+        "SILVER_PALACE", "DEFAULT", store=store, hub=hub, blender_version=(5, 3, 1)
+    ) == "sp_ext_c_53"
+    assert MaterialsAPI.resolve_effective_extension_shader_id(
+        "SILVER_PALACE", "BUILTIN", store=store, hub=hub, blender_version=(5, 3, 1)
+    ) is None
+
+    # 3. SettingsSectionSpec placement ("TOP" vs "BOTTOM") + shader_ids filtering
+    sec_top = sw_api.SettingsSectionSpec(
+        id="sp_v18_top",
+        game_id="SILVER_PALACE",
+        title="Silver Palace V18",
+        shader_ids=("sp_ext_c_53",),
+        placement="TOP",
+        draw_callback=lambda box, ctx, arm: None,
+    )
+    hub.settings_sections.register(sec_top.id, sec_top, extension_id="ext_c")
+    arm_v18 = {"gacha_active_shader_id": "sp_ext_c_53"}
+    arm_other = {"gacha_active_shader_id": "sp_quality"}
+    assert has_visible_extension_sections(None, arm_v18, "SILVER_PALACE", hub=hub, placement="TOP") is True
+    assert has_visible_extension_sections(None, arm_v18, "SILVER_PALACE", hub=hub, placement="BOTTOM") is False
+    assert has_visible_extension_sections(None, arm_other, "SILVER_PALACE", hub=hub, placement="TOP") is False
+
+    # 4. UtilityActionSpec validation no longer crashes on util.operator_id
+    util = sw_api.UtilityActionSpec(
+        id="sp_import_weapon_util",
+        display_name="Import SP Weapon",
+        operator="sp53.import_weapon",
+    )
+    hub.utilities.register(util.id, util, extension_id="ext_c")
+    report = validate_extension("ext_c", hub=hub, check_blender_ops=False)
+    assert report["ok"] is True, report["errors"]
+
+    # 5. safe_ueformat_import() works as a context manager
+    with MaterialsAPI.safe_ueformat_import():
+        pass
+
+
+
 
 

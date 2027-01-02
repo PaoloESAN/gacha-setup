@@ -2004,21 +2004,34 @@ _GI_SHADER_ITEMS_CACHE = []
 
 def _gi_shader_enum_items(self, context):
     global _GI_SHADER_ITEMS_CACHE
-    items = [
+    base_items = [
         ('NEW', 'Quality', 'PrimoToon v4.0 by Festivity'),
         ('OLD', 'Performance', 'Festivity and starriia v3.4 for better performance'),
     ]
+    ext_items = []
+    preferred_id = None
     try:
         from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.api.helpers import MaterialsAPI
         hub = get_registry_hub()
+        pref_sdef = MaterialsAPI.get_preferred_extension_default_shader("GENSHIN_IMPACT")
+        preferred_id = pref_sdef.id if pref_sdef is not None else None
         for sdef in hub.shaders_for_game("GENSHIN_IMPACT"):
             if sdef.builtin or not getattr(sdef, "user_selectable", True) or sdef.id in ("gi_primotoon_v4", "gi_starriia_v34"):
                 continue
+            if not sdef.is_compatible_with_blender():
+                continue
             author = str((sdef.metadata or {}).get("author") or "").strip()
             desc = f"{sdef.display_name} by {author}" if author else sdef.display_name
-            items.append((sdef.id, sdef.display_name, desc))
+            ext_items.append((sdef.id, sdef.display_name, desc))
     except Exception:
         pass
+    if preferred_id:
+        first = [it for it in ext_items if it[0] == preferred_id]
+        rest = [it for it in ext_items if it[0] != preferred_id]
+        items = first + base_items + rest
+    else:
+        items = base_items + ext_items
     _GI_SHADER_ITEMS_CACHE = items
     return items
 

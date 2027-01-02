@@ -254,20 +254,22 @@ def _sync_ext_shader_for_game(scene, game_id: str) -> None:
         return
     try:
         from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.api.helpers import MaterialsAPI
         from setup_wizard.core.user_store import UserConfigStore
         hub = get_registry_hub()
         pref_id = UserConfigStore().get_preferred_shader(game_id, include_universal=False) or ""
         pref_sdef = hub.shaders.get(pref_id) if pref_id else None
-        target = (
-            pref_id
-            if (
-                pref_sdef is not None
-                and not pref_sdef.builtin
-                and getattr(pref_sdef, "user_selectable", True)
-                and pref_sdef.applies_to_game(game_id)
-            )
-            else "BUILTIN"
-        )
+        if (
+            pref_sdef is not None
+            and not pref_sdef.builtin
+            and getattr(pref_sdef, "user_selectable", True)
+            and pref_sdef.applies_to_game(game_id)
+            and pref_sdef.is_compatible_with_blender()
+        ):
+            target = pref_id
+        else:
+            ext_def = MaterialsAPI.get_preferred_extension_default_shader(game_id, hub=hub)
+            target = ext_def.id if ext_def is not None else "BUILTIN"
         scene.gacha_ext_shader_override = target
     except Exception:
         try:
@@ -283,14 +285,16 @@ def _on_game_type_dropdown_update(self, context):
 def _dynamic_ext_shader_items(self, context):
     """Normalized shader dropdown for any game with extension-provided alternative shaders.
 
-    Always shows the game's real built-in shader name first (id='BUILTIN'), followed by each
-    user-selectable extension/multishader with zero duplicates and no generic 'Built-in Shader' row.
+    Always shows the game's real built-in shader name (id='BUILTIN') alongside each compatible
+    user-selectable extension/multishader with zero duplicates. If an extension shader sets
+    ``prefer_as_default=True``, the last-registered compatible one is placed first.
     """
     global _EXT_SHADER_ITEMS_CACHE
     items = []
     try:
         selected_game = getattr(self, "game_type_dropdown", GameType.GENSHIN_IMPACT.name)
         from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.api.helpers import MaterialsAPI
         hub = get_registry_hub()
         gdef = hub.games.get(selected_game)
         builtin_label = "Default Shader"
@@ -298,13 +302,24 @@ def _dynamic_ext_shader_items(self, context):
             def_s = hub.shaders.get(gdef.default_shader_id)
             if def_s is not None and def_s.display_name:
                 builtin_label = def_s.display_name
-        items.append(("BUILTIN", builtin_label, f"Use {gdef.display_name if gdef else selected_game}'s built-in shader"))
+        builtin_item = ("BUILTIN", builtin_label, f"Use {gdef.display_name if gdef else selected_game}'s built-in shader")
+        ext_items = []
+        pref_sdef = MaterialsAPI.get_preferred_extension_default_shader(selected_game, hub=hub)
+        preferred_id = pref_sdef.id if pref_sdef is not None else None
         for sdef in hub.shaders_for_game(selected_game):
             if sdef.builtin or not getattr(sdef, "user_selectable", True):
                 continue
+            if not sdef.is_compatible_with_blender():
+                continue
             author = str((sdef.metadata or {}).get("author") or "").strip()
             desc = f"{sdef.display_name} by {author}" if author else sdef.display_name
-            items.append((sdef.id, sdef.display_name, desc))
+            ext_items.append((sdef.id, sdef.display_name, desc))
+        if preferred_id:
+            first = [it for it in ext_items if it[0] == preferred_id]
+            rest = [it for it in ext_items if it[0] != preferred_id]
+            items = first + [builtin_item] + rest
+        else:
+            items = [builtin_item] + ext_items
     except Exception:
         items = [("BUILTIN", "Default Shader", "Use the built-in shader for this game")]
     _EXT_SHADER_ITEMS_CACHE = items
@@ -494,7 +509,10 @@ def draw_file_browser_setup_settings(layout, context, game_type=None, operator=N
         ext_shaders = []
         try:
             from setup_wizard.api.registries import get_registry_hub
-            ext_shaders = [s for s in get_registry_hub().shaders_for_game(selected_game) if not s.builtin and getattr(s, "user_selectable", True)]
+            ext_shaders = [
+                s for s in get_registry_hub().shaders_for_game(selected_game)
+                if not s.builtin and getattr(s, "user_selectable", True) and s.is_compatible_with_blender()
+            ]
         except Exception:
             pass
         if ext_shaders and hasattr(context.scene, "gacha_ext_shader_override"):

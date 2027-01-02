@@ -232,6 +232,12 @@ scope.register_shader(
 ```
 
 - **25 supported texture slots** (`sw_api.materials.list_standard_slots()`): `diffuse`, `lightmap`, `normal`, `materialmap`, `shadow_ramp`, `shadow_ramp_warm`, `shadow_ramp_cool`, `weapon_ramp`, `metalmap`, `mra`, `facemap`, `sdf`, `face_shadow`, `face_expression`, `stockings`, `emissive`, `alpha`, `night_soul_mask`, `nyx_ramp`, `vfx_diffuse`, `glass_diffuse`, `lut`, `heao`, `detail`, `specular`.
+- **Procedural & full-replacement shaders (`v4.0.1+`)**:
+  - `replaces_builtin_shader=True` automatically skips built-in material, texture, and outline steps (`builtin_materials`, `builtin_textures`, `outlines`) in both Isolated and Legacy modes so your `on_apply_shader(armature, meshes, materials, game_id, context, textures_dir)` builds the character cleanly in a single pass.
+  - `prefer_as_default=True` (optional) places your compatible shader first and selects it by default for its game — if multiple extensions set `prefer_as_default=True` for the same game, the **last-registered** one wins.
+  - `min_blender_version` / `max_blender_version` are filtered automatically in both Setup Settings and Global Settings.
+  - `SettingsSectionSpec(placement="TOP", shader_ids=("my_shader_id",))` injects your custom Character Settings controls directly at the top of a built-in game's Character Settings panel (only for characters using your shader, with zero monkey-patching).
+  - `with sw_api.materials.safe_ueformat_import():` guards `bpy.ops.uf.import_uemodel(...)` against FModel list-rooted material JSONs.
 - **Validate your shader**: `sw_api.materials.validate_shader(material, shader_def)`.
 - **Goo Engine support**: `sw_api.engine.is_goo_engine()` and `sw_api.engine.apply_goo_link_variants(material)`.
 

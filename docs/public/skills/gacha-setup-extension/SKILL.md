@@ -225,6 +225,8 @@ scope.register_settings_section(
         title="Face & Expressions",
         icon="MESH_MONKEY",
         order=20,
+        placement="TOP",                      # "TOP" (top of native Character Settings) or "BOTTOM" (default)
+        shader_ids=("my_shader_id",),         # Optional: show only on characters using these shader IDs
         draw_callback=draw_char_section,
     )
 )
@@ -246,12 +248,19 @@ scope.register_shader(
         required_slots=("diffuse", "normal"),
         optional_slots=("lightmap", "shadow_ramp", "emissive"),
         slot_to_node={"diffuse": "SW_Diffuse", "normal": "SW_Normal"},
-        # Optional: skip built-in shader steps cleanly instead of post-cleanup in on_apply_shader
+        # Optional: procedural / full-replacement shader flags (v4.0.1+)
+        min_blender_version=(4, 1, 0),            # Filtered automatically in Setup Settings & Global Settings
+        prefer_as_default=False,                  # True = place first & default (last-registered wins)
+        replaces_builtin_shader=False,            # True = auto-skip builtin_materials + builtin_textures + outlines
+        on_apply_shader=None,                     # Called with (armature, meshes, materials, game_id, context, textures_dir)
+        # Or fine-grained skip_pipeline_steps instead of replaces_builtin_shader
         skip_pipeline_steps=("builtin_materials", "outlines", "head_driver", "lighting_panel", "compositor"),
     )
 )
 ```
-- **Skipping built-in game shader steps (`skip_pipeline_steps`)**: Portable aliases (`sw_api.PIPELINE_STEP_SKIP_ALIASES`): `"builtin_materials"`, `"outlines"`, `"head_driver"`, `"lighting_panel"` (skips 3D Lighting Panel attachment during rigging), `"face_rig"` (skips built-in face rig generation), `"compositor"`, `"color_management"`, `"ssr"` (or any exact `config_ui.json` step name). Non-builtin shaders automatically skip the game's built-in compositor unless `metadata={"use_game_compositor": True}` is set.
+- **Skipping built-in game shader steps (`skip_pipeline_steps` / `replaces_builtin_shader`)**: Portable aliases (`sw_api.PIPELINE_STEP_SKIP_ALIASES`): `"builtin_materials"`, `"builtin_textures"`, `"outlines"`, `"head_driver"`, `"lighting_panel"` (skips 3D Lighting Panel attachment during rigging), `"face_rig"` (skips built-in face rig generation), `"compositor"`, `"color_management"`, `"ssr"` (or any exact `config_ui.json` step name). Setting `replaces_builtin_shader=True` automatically skips `"builtin_materials"`, `"builtin_textures"`, and `"outlines"` in both Isolated and Legacy modes so `on_apply_shader` builds everything in one pass. Non-builtin shaders automatically skip the game's built-in compositor unless `metadata={"use_game_compositor": True}` is set.
+- **Forcing an extension shader as default (`prefer_as_default=True`)**: Optional flag that places the shader first and makes it the automatic default for its game (when compatible with the running Blender version). If multiple extensions set `prefer_as_default=True` for the same game, the **last-registered** extension prevails. Users can still pick the built-in shader or any other shader at any time.
+- **Safe UEFormat imports**: Use `with sw_api.materials.safe_ueformat_import():` around `bpy.ops.uf.import_uemodel(...)` to guard against FModel list-rooted material JSONs without importing private internals.
 - **Locked Shader Default Overrides**:
 ```python
 scope.register_shader_default_override(

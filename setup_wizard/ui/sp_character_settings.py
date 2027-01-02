@@ -756,20 +756,33 @@ _SP_SHADER_ITEMS_CACHE = []
 
 def _sp_shader_enum_items(self, context):
     global _SP_SHADER_ITEMS_CACHE
-    items = [
+    base_items = [
         ('NEW', 'Quality', "ShikiKaizer_'s Silver Palace shader"),
         ('OLD', 'Performance', "Zutomi and Gladius Tyrfing's Silver Palace shader"),
     ]
+    ext_items = []
+    preferred_id = None
     try:
         from setup_wizard.api.registries import get_registry_hub
+        from setup_wizard.api.helpers import MaterialsAPI
+        pref_sdef = MaterialsAPI.get_preferred_extension_default_shader("SILVER_PALACE")
+        preferred_id = pref_sdef.id if pref_sdef is not None else None
         for sdef in get_registry_hub().shaders_for_game("SILVER_PALACE"):
             if sdef.builtin or not getattr(sdef, "user_selectable", True) or sdef.id in ("sp_quality", "sp_performance"):
                 continue
+            if not sdef.is_compatible_with_blender():
+                continue
             author = str((sdef.metadata or {}).get("author") or "").strip()
             desc = f"{sdef.display_name} by {author}" if author else sdef.display_name
-            items.append((sdef.id, sdef.display_name, desc))
+            ext_items.append((sdef.id, sdef.display_name, desc))
     except Exception:
         pass
+    if preferred_id:
+        first = [it for it in ext_items if it[0] == preferred_id]
+        rest = [it for it in ext_items if it[0] != preferred_id]
+        items = first + base_items + rest
+    else:
+        items = base_items + ext_items
     _SP_SHADER_ITEMS_CACHE = items
     return items
 
