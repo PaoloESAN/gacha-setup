@@ -122,6 +122,7 @@ description: Remerciements, contributeurs et crédits des assets.
 - **Yolu**
 - **[Dimi sama](https://github.com/Dimi-Sama)** — [GitHub](https://github.com/Dimi-Sama)
 - **[@seraphyaa](https://www.instagram.com/seraphyaa/)** — Détails de Milastra · [Instagram](https://www.instagram.com/seraphyaa/)
+- **[@lvoxx](https://github.com/lvoxx)** — Framework du shader de base pour développeurs · [GitHub](https://github.com/lvoxx)
 
 <div class="disclaimer-text">
   <strong>Avertissement :</strong> Cet outil est un projet indépendant et open-source. Il n'est ni affilié, ni approuvé, ni sponsorisé par HoYoverse, Kuro Games, Hotta Studio, Perfect World Games ou Hypergryph. Tous les assets de jeu, marques déposées et noms de personnages appartiennent à leurs propriétaires respectifs. Aucun asset ou modèle protégé par le droit d'auteur n'est inclus avec cet add-on.

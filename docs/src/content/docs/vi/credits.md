@@ -122,6 +122,7 @@ description: Lời cảm ơn, những người đóng góp và ghi công tài ng
 - **Yolu**
 - **[Dimi sama](https://github.com/Dimi-Sama)** — [GitHub](https://github.com/Dimi-Sama)
 - **[@seraphyaa](https://www.instagram.com/seraphyaa/)** — Chi tiết Milastra · [Instagram](https://www.instagram.com/seraphyaa/)
+- **[@lvoxx](https://github.com/lvoxx)** — Framework shader cơ bản cho nhà phát triển · [GitHub](https://github.com/lvoxx)
 
 <div class="disclaimer-text">
   <strong>Tuyên bố miễn trừ trách nhiệm:</strong> Công cụ này là một dự án mã nguồn mở độc lập và không liên kết, không được chứng thực hay tài trợ bởi HoYoverse, Kuro Games, Hotta Studio, Perfect World Games hoặc Hypergryph. Tất cả tài nguyên trò chơi, nhãn hiệu và tên nhân vật đều thuộc về chủ sở hữu tương ứng. Không có tài nguyên hay mô hình có bản quyền nào được đính kèm trong add-on này.
