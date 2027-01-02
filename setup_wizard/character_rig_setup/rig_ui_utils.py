@@ -172,7 +172,7 @@ def _parse_folder_name(folder):
     "Perlica" -> Perlica. Walks up to parent directory if basename is a
     generic asset folder (e.g. "Default" inside "elysia-miss-pink-elf").
     """
-    norm_folder = os.path.normpath(str(folder or ""))
+    norm_folder = os.path.normpath(str(folder or "").replace("\\", "/"))
     base = os.path.basename(norm_folder)
     if not base:
         return ""
@@ -313,6 +313,12 @@ def resolve_rig_character_name(original_name, arm_obj=None, mesh_names=None, act
     # 3. Model folder basename.
     try:
         model_dir = (scene.get("setup_wizard_imported_model_dir") if scene else "") or ""
+        if not model_dir:
+            try:
+                from setup_wizard.import_order import get_active_character_directory
+                model_dir = get_active_character_directory() or ""
+            except Exception:
+                model_dir = ""
         folder_hit = _parse_folder_name(model_dir)
         if folder_hit and not _is_generic_rig_name(folder_hit):
             return folder_hit
@@ -324,7 +330,7 @@ def resolve_rig_character_name(original_name, arm_obj=None, mesh_names=None, act
         for key in ("setup_wizard_imported_fbx_path", "setup_wizard_imported_uemodel_path"):
             model_file = (scene.get(key) if scene else "") or ""
             if model_file:
-                stem = os.path.splitext(os.path.basename(model_file))[0]
+                stem = os.path.splitext(os.path.basename(str(model_file).replace("\\", "/")))[0]
                 stem_hit = _parse_stem_name(stem)
                 if stem_hit and not _is_generic_rig_name(stem_hit):
                     return stem_hit
@@ -732,6 +738,7 @@ def setup_standard_bone_collections(armature_obj, is_version_4):
     # Initial visibility: Face, Torso (IK), Fingers, Arm.L/R (IK), Leg.L/R (IK), Root, Lighting visible (Weapon visible only if model has weapon)
     visible_by_default = {
         "Face",
+        "Face (Detail)",
         "Torso (IK)",
         "Fingers",
         "Arm.L (IK)",
@@ -1014,7 +1021,8 @@ def distribute_standard_rig_bones(
         "ribbon", "sleeve", "strap", "skirt", "button", "belt", "cloth", "dress",
         "cape", "coat", "hem", "scarf", "tassel", "string", "chain", "acc",
         "qun", "xiu", "sce", "tail", "amice", "pants", "sock", "shoe",
-        "necklace", "earring", "pendant", "badge", "prop"
+        "necklace", "earring", "pendant", "badge", "prop",
+        "shawl", "suit", "cloak", "jacket", "vest", "collar", "sash", "apron", "overcoat", "hood", "mantle", "cuff",
     ]
     hair_keywords = [
         "hair", "eardrop", "headline", "ahoge", "bangs", "ponytail", "twintail", "bone00",
@@ -2008,7 +2016,8 @@ def apply_hair_and_clothes_physics(armature_obj=None, context=None, hair_influen
         "ribbon", "sleeve", "strap", "skirt", "button", "belt", "cloth", "dress",
         "cape", "coat", "hem", "scarf", "tassel", "string", "chain", "acc",
         "qun", "xiu", "sce", "tail", "amice", "pants", "sock", "shoe",
-        "necklace", "earring", "pendant", "badge", "breast", "overcoat"
+        "necklace", "earring", "pendant", "badge", "breast", "overcoat",
+        "shawl", "suit", "cloak", "jacket", "vest", "collar", "sash", "apron", "hood", "mantle", "cuff",
     ]
 
     for b in arm_data.bones:
@@ -2245,6 +2254,13 @@ def update_clothes_physics_influence(influence, context=None):
     return _update_physics_constraint_influence(influence, "Clothes_Physics_DampedTrack", context)
 
 
+_PHYSICS_CACHE = {}
+
+
+def invalidate_physics_cache():
+    _PHYSICS_CACHE.clear()
+
+
 def has_hair_clothes_physics(context=None, armature_obj=None):
     context = context or bpy.context
     if not armature_obj:
@@ -2255,12 +2271,32 @@ def has_hair_clothes_physics(context=None, armature_obj=None):
     if armature_obj.get("gi_has_physics", False):
         return True
 
+    cache_key = None
+    try:
+        cache_key = (
+            armature_obj.as_pointer(),
+            len(armature_obj.pose.bones),
+            len(bpy.data.objects),
+        )
+        if cache_key in _PHYSICS_CACHE:
+            return _PHYSICS_CACHE[cache_key]
+    except Exception:
+        cache_key = None
+
     # Check if any pose bone has our specific physics constraint
+    found = False
     for pb in armature_obj.pose.bones:
         for c in pb.constraints:
             if c.type == 'DAMPED_TRACK' and c.name in ["Hair_Physics_DampedTrack", "Clothes_Physics_DampedTrack"]:
-                return True
-    return False
+                found = True
+                break
+        if found:
+            break
+    if cache_key is not None:
+        if len(_PHYSICS_CACHE) > 64:
+            _PHYSICS_CACHE.clear()
+        _PHYSICS_CACHE[cache_key] = found
+    return found
 
 
 # Compatibility alias
@@ -2454,41 +2490,8 @@ def get_view3d_override():
     return {}
 
 
-def patch_expykit_operators():
-    """
-    Patches ExpyKit operators to ensure their execute methods run with a valid
-    VIEW_3D context override if context.space_data is None.
-    """
-    try:
-        import sys
-        for mod_name, mod in list(sys.modules.items()):
-            if "expy" in mod_name.lower():
-                for attr_name in ("ExtractMetarig", "ConvertBoneNaming"):
-                    cls = getattr(mod, attr_name, None)
-                    if cls and hasattr(cls, "execute") and not getattr(cls.execute, "_gacha_patched", False):
-                        orig_exec = cls.execute
-                        def make_wrapper(orig):
-                            def safe_exec(self, context):
-                                if getattr(context, "space_data", None) is None:
-                                    ov = get_view3d_override()
-                                    if ov and hasattr(context, "temp_override"):
-                                        with context.temp_override(**ov):
-                                            return orig(self, context)
-                                return orig(self, context)
-                            safe_exec._gacha_patched = True
-                            return safe_exec
-                        cls.execute = make_wrapper(orig_exec)
-    except Exception:
-        pass
-
-
 def rig_conversion_available():
-    from setup_wizard.utils.optional_addons import addon_installed
-    return addon_installed('expy')
-
-
-def rig_conversion_operator(operation):
-    return getattr(bpy.ops.object, f'expykit_{operation}')
+    return True
 
 
 def ensure_rigify_enabled():
@@ -2498,39 +2501,20 @@ def ensure_rigify_enabled():
         addon_utils.enable('rigify', default_set=True, persistent=False)
 
 
-@uses_addon('expy')
 def safe_expykit_extract_metarig(rig_preset="Rigify_Metarig.py", assign_metarig=True, offset_elbow=None, no_breast=None):
-    """
-    Executes ExpyKit's metarig extractor with a 3D View context override
-    to prevent crashes in background/isolated mode where context.space_data is None.
-    """
-    ensure_rigify_enabled()
-    patch_expykit_operators()
-    kwargs = dict(rig_preset=rig_preset, assign_metarig=assign_metarig)
-    if offset_elbow is not None:
-        kwargs['offset_elbow'] = offset_elbow
-    # no_breast is retained for existing callers; ExpyKit has no such option.
-    ov = get_view3d_override()
-    if ov and hasattr(bpy.context, "temp_override"):
-        with bpy.context.temp_override(**ov):
-            return rig_conversion_operator('extract_metarig')(**kwargs)
-    return rig_conversion_operator('extract_metarig')(**kwargs)
+    """Build a Rigify human metarig directly without requiring the external Expy-Kit add-on."""
+    from setup_wizard.rigging.direct_metarig import extract_direct_rigify_metarig
 
-
-@uses_addon('expy')
-def safe_expykit_convert_bone_names(src_preset="Rigify_Metarig.py", trg_preset="Rigify_Deform.py"):
-    """
-    Executes ExpyKit bone conversion with a 3D View context override.
-    """
-    patch_expykit_operators()
-    ov = get_view3d_override()
-    if ov and hasattr(bpy.context, "temp_override"):
-        with bpy.context.temp_override(**ov):
-            return rig_conversion_operator('convert_bone_names')(
-                src_preset=src_preset, trg_preset=trg_preset
-            )
-    return rig_conversion_operator('convert_bone_names')(
-        src_preset=src_preset, trg_preset=trg_preset
+    return extract_direct_rigify_metarig(
+        assign_metarig=bool(assign_metarig),
+        offset_elbow=0.0 if offset_elbow is None else float(offset_elbow),
     )
+
+
+def safe_expykit_convert_bone_names(src_preset="Rigify_Metarig.py", trg_preset="Rigify_Deform.py"):
+    """Rename Rigify metarig-named bones to ``DEF-*`` directly without Expy-Kit."""
+    from setup_wizard.rigging.direct_metarig import convert_bone_names_to_rigify_deform
+
+    return convert_bone_names_to_rigify_deform()
 
 

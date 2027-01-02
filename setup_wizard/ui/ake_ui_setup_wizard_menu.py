@@ -1,4 +1,4 @@
-from setup_wizard.utilites.new_lights import draw_lights_plus
+from setup_wizard.utilities.new_lights import draw_lights_plus
 # Arknights: Endfield UI Setup Wizard Menu
 # Adapted for Gacha Setup Wizard
 
@@ -6,285 +6,23 @@ import bpy
 from bpy.types import Panel
 
 from setup_wizard.domain.game_types import GameType
-from setup_wizard.ui.ui_render_checker import ArknightsEndfieldUIRenderChecker
 from setup_wizard.ui.gi_ui_setup_wizard_menu import OperatorFactory
 
 
-class AKE_PT_Setup_Wizard_UI_Layout(Panel, ArknightsEndfieldUIRenderChecker):
-    bl_label = "Arknights: Endfield Setup Wizard"
-    bl_idname = "AKE_PT_Setup_Wizard_UI_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "Gacha Setup"
-
-    @classmethod
-    def poll(cls, context):
-        return False
-
-    def draw(self, context):
-        layout = self.layout
-
-        sub_layout = layout.box()
-        run_entire_setup_column = sub_layout.column()
-        OperatorFactory.create(
-            run_entire_setup_column,
-            "arknights_endfield.setup_wizard_ui",
-            "Setup Character",
-            "PLAY",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-            operator_context="INVOKE_DEFAULT",
-        )
-        from setup_wizard.services.isolation import isolation_service
-        isolation_service.draw_setup_status_box(sub_layout, context, run_entire_setup_column)
-
-        settings_box = layout.box()
-        settings_header = settings_box.row()
-        settings_header.label(text="Setup Settings", icon="PREFERENCES")
-
-        settings_col = settings_box.column()
-        row_by = settings_col.row(align=True)
-        row_by.alignment = 'LEFT'
-        row_by.label(text="Shader made by Xiyang")
-        props = context.scene.character_rigger_props
-        settings_col.prop(props, "disable_rigging", text="Disable Rigging")
 
 
-class AKE_PT_Basic_Setup_Wizard_UI_Layout(Panel, ArknightsEndfieldUIRenderChecker):
-    bl_label = "Basic Setup"
-    bl_idname = "AKE_PT_UI_Basic_Setup_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "Gacha Setup"
-    bl_parent_id = 'CSW_PT_Old_Setup_UI_Layout'
-    bl_order = 1
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.box()
-
-        # Step 1: Set Up Character
-        OperatorFactory.create(
-            sub_layout,
-            "arknights_endfield.set_up_character",
-            "Set Up Character",
-            icon="OUTLINER_OB_ARMATURE",
-            operator_context="INVOKE_DEFAULT",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-        )
-
-        # Step 2: Set Up Materials
-        OperatorFactory.create(
-            sub_layout,
-            "arknights_endfield.set_up_materials",
-            "Set Up Materials",
-            icon="MATERIAL",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-            operator_context="INVOKE_DEFAULT",
-        )
-
-        # Step 3: Setup Outlines
-        OperatorFactory.create(
-            sub_layout,
-            "arknights_endfield.set_up_outlines",
-            "Setup Outlines",
-            icon="GEOMETRY_NODES",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-        )
-
-        # Step 4: Rig Character
-        OperatorFactory.create_rig_character_ui(sub_layout, game_type=GameType.ARKNIGHTS_ENDFIELD.name)
-
-        sub_layout.operator(
-            "arknights_endfield.create_shapekey_panel",
-            text="Create Shapekey Panel",
-            icon="FACE_MAPS",
-        )
-
-        # Step 5: Setup Compositor Nodes
-        OperatorFactory.create(
-            sub_layout,
-            "arknights_endfield.setup_compositor_nodes",
-            "Setup Compositor Nodes",
-            icon="NODE_COMPOSITING",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-        )
-
-        # Step 6: Finish Setup
-        OperatorFactory.create(
-            sub_layout,
-            "arknights_endfield.finish_setup",
-            "Finish Setup",
-            icon="CHECKMARK",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-        )
 
 
-class AKE_PT_Advanced_Setup_Wizard_UI_Layout(Panel, ArknightsEndfieldUIRenderChecker):
-    bl_label = "Advanced Setup"
-    bl_idname = "AKE_PT_UI_Advanced_Setup_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "Gacha Setup"
-    bl_parent_id = 'CSW_PT_Old_Setup_UI_Layout'
-    bl_order = 2
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        pass
 
 
-class AKE_PT_UI_Character_Model_Menu(Panel, ArknightsEndfieldUIRenderChecker):
-    bl_label = "1. Character Model"
-    bl_parent_id = "AKE_PT_UI_Advanced_Setup_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column(align=True)
-        sub_layout.label(text="Import FBX model & Smooth Normals", icon="INFO")
-        OperatorFactory.create(
-            sub_layout,
-            "arknights_endfield.set_up_character",
-            "Import Character Model",
-            "IMPORT",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-            operator_context="INVOKE_DEFAULT",
-        )
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.fix_transformations",
-            "Fix Transformations",
-            "OBJECT_ORIGIN",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.delete_empties",
-            "Delete Empties",
-            "TRASH",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.reorient_bones",
-            "Fix Orientation",
-            "BONE_DATA",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-        )
 
 
-class AKE_PT_UI_Materials_Menu(Panel, ArknightsEndfieldUIRenderChecker):
-    bl_label = "2. Materials"
-    bl_parent_id = "AKE_PT_UI_Advanced_Setup_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column(align=True)
-
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.import_materials",
-            "Import Shader Materials",
-            "IMPORT",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-        )
-
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.replace_default_materials",
-            "Replace Default Materials",
-            "MATERIAL",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-        )
-
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.import_textures",
-            "Import Character Textures",
-            "TEXTURE",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-            operator_context="INVOKE_DEFAULT",
-        )
 
 
-class AKE_PT_UI_Outlines_Menu(Panel, ArknightsEndfieldUIRenderChecker):
-    bl_label = "3. Outlines"
-    bl_parent_id = "AKE_PT_UI_Advanced_Setup_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column(align=True)
-        OperatorFactory.create(
-            sub_layout,
-            "arknights_endfield.set_up_outlines",
-            "Setup Outlines",
-            "GEOMETRY_NODES",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-        )
 
 
-class AKE_PT_UI_Rig_Character_Menu(Panel, ArknightsEndfieldUIRenderChecker):
-    bl_label = "4. Rig Character"
-    bl_parent_id = "AKE_PT_UI_Advanced_Setup_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column(align=True)
-        OperatorFactory.create_rig_character_ui(sub_layout, game_type=GameType.ARKNIGHTS_ENDFIELD.name)
-        OperatorFactory.create(
-            sub_layout,
-            "hoyoverse.fix_light_direction",
-            "Fix Light Direction",
-            "LIGHT_SUN",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            "arknights_endfield.setup_face_rig",
-            "Set Up Isaac Face Rig",
-            "ARMATURE_DATA",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-        )
 
 
-class AKE_PT_UI_Finish_Setup_Menu(Panel, ArknightsEndfieldUIRenderChecker):
-    bl_label = "5. Finish Setup"
-    bl_parent_id = "AKE_PT_UI_Advanced_Setup_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column(align=True)
-
-        OperatorFactory.create(
-            sub_layout,
-            "arknights_endfield.setup_compositor_nodes",
-            "Setup Compositor Nodes",
-            "NODE_COMPOSITING",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-        )
-
-        OperatorFactory.create(
-            sub_layout,
-            "arknights_endfield.finish_setup",
-            "Finish Setup",
-            "CHECKMARK",
-            game_type=GameType.ARKNIGHTS_ENDFIELD.name,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -654,7 +392,8 @@ def sync_ake_shader_properties(scene=None, context=None, strict_character=False)
     elif strict_character:
         return
     else:
-        target_materials = [m for m in bpy.data.materials if m and m.node_tree]
+        from setup_wizard.materials.scope import iter_scoped_materials
+        target_materials = [m for m in iter_scoped_materials(context) if m and m.node_tree]
 
     # 1b. Update material group nodes (fast O(1) RNA lookups, only if value differs)
     applied_colors = set()
@@ -1013,10 +752,18 @@ class AKE_PT_Rig_Character_Settings(Panel):
 
         # Sliders follow the selected character: they show its actual values
         # and only edit its materials (independent per character).
-        try:
-            pull_ake_panel_values(scene, context)
-        except Exception:
-            pass
+        from setup_wizard.ui.settings_engine.bindings import (
+            draw_animate_mode_button,
+            draw_hair_clothes_physics_section,
+            is_settings_category_visible,
+            schedule_deferred_panel_pull,
+        )
+        from setup_wizard.ui.character_settings_utils import has_active_character_changed
+        if has_active_character_changed(context):
+            schedule_deferred_panel_pull(
+                "ake_panel_pull",
+                lambda: pull_ake_panel_values(bpy.context.scene, bpy.context, force=True),
+            )
 
         arm = None
         try:
@@ -1026,75 +773,60 @@ class AKE_PT_Rig_Character_Settings(Panel):
             pass
 
         # 0. Animate Mode (fast playback: lightweight materials, no outlines)
-        from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
-        is_anim = is_genshin_animate_mode(arm, context=context)
-        layout.operator(
-            "genshin.toggle_animate_mode",
-            text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
-            icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF"
-        )
+        draw_animate_mode_button(layout, context, arm)
 
         # 1. Lighting Mode / Presets
-        col_light = layout.column(align=True)
-        col_light.label(text="Lighting Mode:")
-        col_light.prop(scene, "ake_light_mode", text="")
+        if is_settings_category_visible("lighting"):
+            box_lighting = layout.box()
+            box_lighting.label(text="Lighting", icon="LIGHT")
+            col_light = box_lighting.column(align=True)
+            col_light.label(text="Lighting Mode:")
+            col_light.prop(scene, "ake_light_mode", text="")
 
-        # 2. Custom Colors (Shown ONLY when in Custom mode "6")
-        if getattr(scene, "ake_light_mode", "0") == "6":
-            box_col = col_light.box()
-            box_col.label(text="Custom Colors", icon="COLOR")
-            col_colors = box_col.column(align=True)
-            col_colors.prop(scene, "ake_amb_color", text="Ambient")
-            col_colors.prop(scene, "ake_dir_light_color", text="Light")
-            col_colors.prop(scene, "ake_specular_color", text="Specular")
-            col_colors.prop(scene, "ake_base_color", text="Base Color")
-            col_colors.prop(scene, "ake_fresnel_inside", text="Fresnel Inside")
-            col_colors.prop(scene, "ake_fresnel_outside", text="Fresnel Outside")
+            # 2. Custom Colors (Shown ONLY when in Custom mode "6")
+            if getattr(scene, "ake_light_mode", "0") == "6":
+                box_col = col_light.box()
+                box_col.label(text="Custom Colors", icon="COLOR")
+                col_colors = box_col.column(align=True)
+                col_colors.prop(scene, "ake_amb_color", text="Ambient")
+                col_colors.prop(scene, "ake_dir_light_color", text="Light")
+                col_colors.prop(scene, "ake_specular_color", text="Specular")
+                col_colors.prop(scene, "ake_base_color", text="Base Color")
+                col_colors.prop(scene, "ake_fresnel_inside", text="Fresnel Inside")
+                col_colors.prop(scene, "ake_fresnel_outside", text="Fresnel Outside")
 
-        draw_lights_plus(layout, context)
+            draw_lights_plus(box_lighting, context)
 
-        # 3. General Shading (does not affect hair: hair has its own sliders)
-        box_shading = layout.box()
-        box_shading.label(text="General Shading", icon="SHADING_RENDERED")
-        col_shading = box_shading.column(align=True)
-        col_shading.prop(scene, "ake_smoothness_max", text="Smoothness Max", slider=True)
-        col_shading.prop(scene, "ake_normal_strength", text="Normal Strength", slider=True)
+        if is_settings_category_visible("shader"):
+            # 3. General Shading (does not affect hair: hair has its own sliders)
+            box_shading = layout.box()
+            box_shading.label(text="General Shading", icon="SHADING_RENDERED")
+            col_shading = box_shading.column(align=True)
+            col_shading.prop(scene, "ake_smoothness_max", text="Smoothness Max", slider=True)
+            col_shading.prop(scene, "ake_normal_strength", text="Normal Strength", slider=True)
 
-        # 3b. Hair Shading Settings (hair only)
-        box_hair = layout.box()
-        box_hair.label(text="Hair Shading", icon="SHADING_RENDERED")
-        col_hair = box_hair.column(align=True)
-        col_hair.prop(scene, "ake_hair_smoothness_max", text="Hair Smoothness Max", slider=True)
-        col_hair.prop(scene, "ake_hair_normal_strength", text="Hair Normal Strength", slider=True)
+            # 3b. Hair Shading Settings (hair only)
+            box_hair = layout.box()
+            box_hair.label(text="Hair Shading", icon="SHADING_RENDERED")
+            col_hair = box_hair.column(align=True)
+            col_hair.prop(scene, "ake_hair_smoothness_max", text="Hair Smoothness Max", slider=True)
+            col_hair.prop(scene, "ake_hair_normal_strength", text="Hair Normal Strength", slider=True)
 
-        # 3c. Eyes Brightness (multiplies the ~1.2 and 5 base brightness values)
-        box_eyes = layout.box()
-        box_eyes.label(text="Eyes", icon="SHADING_RENDERED")
-        col_eyes = box_eyes.column(align=True)
-        col_eyes.prop(scene, "ake_eyes_brightness", text="Eyes Brightness", slider=True)
+            # 3d. Rain (enables 'Rain On' and 'Skin Rain On' of the main shader)
+            box_rain = layout.box()
+            box_rain.label(text="Weather", icon="WORLD")
+            col_rain = box_rain.column(align=True)
+            col_rain.prop(scene, "ake_rain_on", text="Enable Rain")
 
-        # 3d. Rain (enables 'Rain On' and 'Skin Rain On' of the main shader)
-        box_rain = layout.box()
-        box_rain.label(text="Weather", icon="WORLD")
-        col_rain = box_rain.column(align=True)
-        col_rain.prop(scene, "ake_rain_on", text="Enable Rain")
+        if is_settings_category_visible("face"):
+            # 3c. Eyes Brightness (multiplies the ~1.2 and 5 base brightness values)
+            box_eyes = layout.box()
+            box_eyes.label(text="Eyes", icon="SHADING_RENDERED")
+            col_eyes = box_eyes.column(align=True)
+            col_eyes.prop(scene, "ake_eyes_brightness", text="Eyes Brightness", slider=True)
 
         # 4. Hair & Clothes Physics
-        box_physics = layout.box()
-        box_physics.label(text="Hair & Clothes Physics", icon="PHYSICS")
-        col_physics = box_physics.column(align=True)
-        try:
-            from setup_wizard.character_rig_setup.rig_ui_utils import has_hair_clothes_physics
-            physics_present = has_hair_clothes_physics(context)
-        except Exception:
-            physics_present = False
-
-        if physics_present:
-            col_physics.prop(scene, "gi_hair_physics_influence", text="Hair Physics", slider=True)
-            col_physics.prop(scene, "gi_clothes_physics_influence", text="Clothes Physics", slider=True)
-            box_physics.column(align=True).operator("hoyoverse.remove_hair_clothes_physics", text="Remove Physics", icon="PANEL_CLOSE")
-        else:
-            col_physics.operator("hoyoverse.apply_hair_clothes_physics", text="Apply Physics", icon="FILE_REFRESH")
+        draw_hair_clothes_physics_section(layout, context)
 
 
 def register_ake_properties():
@@ -1259,7 +991,6 @@ def unregister_ake_properties():
         "ake_hair_normal_strength",
         "ake_eyes_brightness",
         "ake_rain_on",
-        "ake_toon_fresnel_pow",
     ]:
         if hasattr(bpy.types.Scene, prop):
             try:

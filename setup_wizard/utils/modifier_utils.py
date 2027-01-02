@@ -87,8 +87,13 @@ def get_modifier_property(modifier, key):
             if base_key in inputs:
                 return get_property_field(getattr(inputs, base_key) if hasattr(inputs, base_key) else inputs[base_key], 'attribute_name')
         
-        if key in inputs:
-            return get_property_field(getattr(inputs, key) if hasattr(inputs, key) else inputs[key], 'value')
+        if hasattr(inputs, key):
+            return get_property_field(getattr(inputs, key), 'value')
+        try:
+            if key in inputs:
+                return get_property_field(inputs[key], 'value')
+        except TypeError:
+            pass
             
     # Safe fallback
     try:

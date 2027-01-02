@@ -2,7 +2,7 @@ import bpy
 import os
 
 from setup_wizard.domain.shader_identifier_service import GenshinImpactShaders, ShaderIdentifierServiceFactory
-from setup_wizard.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
+from setup_wizard.materials.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
 from setup_wizard.utils.modifier_utils import has_modifier_property, get_modifier_property, set_modifier_property
 
 
@@ -31,55 +31,6 @@ class LightingPanelFileNamesFactory:
 
         return LightingPanelFileNames(lighting_panel_filepath, root_shape_filepath)
 
-
-# Genshin Shader >= v3.4
-class LightingPanel:
-    def __init__(self, lighting_panel_filepath):
-        self.lighting_panel_filepath = lighting_panel_filepath
-
-    def set_up_lighting_panel(self, light_vectors_modifier):
-        lighting_panel_attributes_exist = has_modifier_property(light_vectors_modifier, LightingPanelNames.LIGHT_VECTORS_MODIFIER_INPUT_NAME_TO_OBJECT_NAME[0][0])
-        if lighting_panel_attributes_exist:
-            if not bpy.data.objects.get(LightingPanelNames.Objects.LIGHTING_PANEL):
-                self.import_lighting_panel()
-                lighting_panel = bpy.data.objects.get(LightingPanelNames.Bones.LIGHTING_PANEL)
-                self.prevent_lighting_issues_when_scaling_character(lighting_panel)
-            self.connect_lighting_panel_nodes_to_global_material_properties()
-
-            for modifier_input_name, object_name in LightingPanelNames.LIGHT_VECTORS_MODIFIER_INPUT_NAME_TO_OBJECT_NAME:
-                try:
-                    val = get_modifier_property(light_vectors_modifier, modifier_input_name) or bpy.data.objects.get(object_name)
-                    set_modifier_property(light_vectors_modifier, modifier_input_name, val)
-                except KeyError:
-                    pass  # Skip if modifier input name does not exist, must do try-except because it may not have a value yet
-
-    def import_lighting_panel(self):
-        inner_path = 'Collection'
-        bpy.ops.wm.append(
-            filepath=os.path.join(self.lighting_panel_filepath, inner_path, LightingPanelNames.Collections.LIGHTING_PANEL),
-            directory=os.path.join(self.lighting_panel_filepath, inner_path),
-            files=[
-                {'name': LightingPanelNames.Collections.LIGHTING_PANEL},
-            ],
-        )
-        for obj in bpy.data.objects:
-            if "colorwheel" in obj.name.lower():
-                try:
-                    obj.hide_render = True
-                except Exception:
-                    pass
-
-    def prevent_lighting_issues_when_scaling_character(self, lighting_panel_armature):
-        if not lighting_panel_armature:
-            return
-
-        lighting_panel_pose_bone = lighting_panel_armature.pose.bones.get(LightingPanelNames.Bones.LIGHTING_PANEL)
-        lighting_panel_bone_data = lighting_panel_armature.data.bones.get(LightingPanelNames.Bones.LIGHTING_PANEL)
-
-        if lighting_panel_pose_bone:
-            lighting_panel_pose_bone.lock_scale = (True, True, True)
-        if lighting_panel_bone_data:
-            lighting_panel_bone_data.inherit_scale = 'NONE'
 
 def find_lighting_node(tree, name_or_label):
     if not tree or not hasattr(tree, "nodes"):
@@ -498,7 +449,9 @@ def setup_unrigged_genshin_lighting(context, only_if_panel_missing=False, target
     if only_if_panel_missing:
         # Enabling rigging does not guarantee a panel was installed: rigging
         # can be skipped for missing dependencies, or the panel can be disabled.
-        # Unbound lightPanel attributes evaluate to black in classic EEVEE.
+        # Unbound or unlinked (not in scene) lightPanel objects evaluate to
+        # black or corrupted rainbow values after saving and reopening a .blend.
+        scene_obj_names = set(context.scene.objects.keys())
         for obj in context.scene.objects:
             if obj.type != 'MESH':
                 continue
@@ -508,10 +461,14 @@ def setup_unrigged_genshin_lighting(context, only_if_panel_missing=False, target
             for modifier in obj.modifiers:
                 if modifier.type != 'NODES' or 'Light Vectors' not in modifier.name:
                     continue
-                if all(get_modifier_property(modifier, key) is not None for key in (
-                    LightingPanelNames.GeometryNodeInputs.AMBIENT_COLOR_WHEEL,
-                    LightingPanelNames.GeometryNodeInputs.AMBIENT_COLOR_PICKER,
-                )):
+                vals = [
+                    get_modifier_property(modifier, key)
+                    for key in (
+                        LightingPanelNames.GeometryNodeInputs.AMBIENT_COLOR_WHEEL,
+                        LightingPanelNames.GeometryNodeInputs.AMBIENT_COLOR_PICKER,
+                    )
+                ]
+                if all(v is not None and getattr(v, 'name', '') in scene_obj_names for v in vals):
                     return
     _, materials = get_character_materials(context, arm=target)
     materials = set(materials)
@@ -538,6 +495,50 @@ def setup_unrigged_genshin_lighting(context, only_if_panel_missing=False, target
     from setup_wizard.ui.character_settings_utils import ensure_character_node_trees_isolated
     ensure_character_node_trees_isolated(target, materials)
     disconnect_lighting_panel_nodes_from_global_material_properties(target_materials=materials)
+    _clear_unlinked_light_panel_refs(context, target_object=target)
+
+
+def _clear_unlinked_light_panel_refs(context, target_object=None):
+    """Clear Light Vectors modifier references to panel objects not linked in the scene.
+
+    Objects referenced by a Geometry Nodes modifier but not linked in any scene
+    collection keep cached transforms during the current session, then evaluate
+    to uninitialized/zero transforms after saving and reopening the .blend
+    (causing saturated neon/magenta color-wheel output).
+    """
+    scene = getattr(context, "scene", None)
+    if not scene:
+        return
+    scene_obj_names = set(scene.objects.keys())
+    model_id = target_object.get('_setup_wizard_model_id') if target_object else None
+    panel_prefixes = ('colorwheel-', 'colorpicker-', 'origin-rim', 'slider-rim')
+
+    for obj in scene.objects:
+        if obj.type != 'MESH':
+            continue
+        if target_object is not None and not (
+            obj == target_object
+            or obj.find_armature() == target_object
+            or (model_id and obj.get('_setup_wizard_model_id') == model_id)
+        ):
+            continue
+        for mod in obj.modifiers:
+            if mod.type != 'NODES' or 'light vector' not in mod.name.lower() or not mod.node_group:
+                continue
+            for item in getattr(mod.node_group.interface, 'items_tree', ()):
+                if getattr(item, 'item_type', None) != 'SOCKET' or getattr(item, 'in_out', None) != 'INPUT':
+                    continue
+                if getattr(item, 'socket_type', None) != 'NodeSocketObject':
+                    continue
+                val = get_modifier_property(mod, item.identifier)
+                if val is None:
+                    continue
+                vname = getattr(val, 'name', '')
+                if vname not in scene_obj_names and vname.lower().startswith(panel_prefixes):
+                    try:
+                        set_modifier_property(mod, item.identifier, None)
+                    except Exception:
+                        pass
 
 
 def is_lighting_panel_connected(target_materials=None) -> bool:
@@ -571,17 +572,6 @@ def armature_has_lighting_panel(arm) -> bool:
     if not arm or arm.type != 'ARMATURE' or not arm.data:
         return False
     return bool(arm.data.bones.get(LightingPanelNames.Bones.LIGHTING_PANEL))
-
-
-def character_supports_lighting_panel(arm=None, context=None, target_materials=None) -> bool:
-    """Returns True if the character rig has the 3D lighting panel bone."""
-    if arm is None and context is not None:
-        try:
-            from setup_wizard.ui.character_settings_utils import resolve_settings_armature
-            arm = resolve_settings_armature(context)
-        except Exception:
-            pass
-    return bool(arm and armature_has_lighting_panel(arm))
 
 
 def is_lighting_panel_visible(arm) -> bool:
@@ -668,118 +658,6 @@ def move_into_collection(obj_or_name, collection_name, include_children=True):
     if include_children:
         for child in obj.children:
             move_into_collection(child, collection_name, include_children=True)
-
-
-class GlobalPropertiesNames:
-    class LightingPanelNodeNames:
-        FRESNEL_COLOR_NODE = 'Fresnel Color'
-        FRESNEL_SCALER_NODE = 'Value = Fresnel Scaler'
-        AMBIENT_COLOUR_NODE = 'Ambient'
-        SHARP_LIT_COLOUR_NODE = 'SharpLit'
-        SOFT_LIFT_COLOUR_NODE = 'SoftLit'
-        SHARP_SHADOW_COLOUR_NODE = 'SharpShadow'
-        SOFT_SHADOW_COLOUR_NODE = 'SoftShadow'
-        RIM_LIT_NODE = 'RimLit'
-        RIM_SHADOW_NODE = 'RimShadow'
-        RIM_LIT_MULT_NODE = 'RimLitMult'  # Backwards compatibility, GI Shader v3.4
-        RIM_SHADOW_MULT_NODE = 'RimShadowMult'  # Backwards compatibility, GI Shader v3.4
-        RIM_SCALE_NODE = 'Rim Scale'
-        TOGGLE_FRESNEL_NODE = 'ToggleFresnel'
-        FRESNEL_POWER_NODE = 'FresnelPower'
-        SHADOW_POSITION_NODE = 'ShadowPos'
-
-    class Inputs:
-        FRESNEL_COLOR = 'Fresnel Color'
-        FRESNEL_SCALER = 'Fresnel Scaler'
-        AMBIENT_COLOUR = 'Ambient Colour'
-        SHARP_LIT_COLOUR = 'Sharp Lit Colour'
-        SOFT_LIT_COLOUR = 'Soft Lit Colour'
-        SHARP_SHADOW_COLOUR = 'Sharp Shadow Colour'
-        SOFT_SHADOW_COLOUR = 'Soft Shadow Colour'
-        RIM_LIT = 'Rim Lit'
-        RIM_SHADOW = 'Rim Shadow'
-        RIM_SCALE = 'Rim Scale'
-        TOGGLE_FRESNEL = 'Toggle Fresnel'
-        FRESNEL_POWER = 'Fresnel Power'
-        SHADOW_POSITION = 'Shadow Position Offset'
-
-    NODES_TO_GLOBAL_PROPERTIES = {
-        LightingPanelNodeNames.FRESNEL_COLOR_NODE: {
-            'input': Inputs.FRESNEL_COLOR,
-            'output': 'Color',
-            'valid_output_names': ['Color',],
-        },
-        LightingPanelNodeNames.FRESNEL_SCALER_NODE: {
-            'input': Inputs.FRESNEL_SCALER,
-            'output': 'Blue',  # 'Value'
-            'valid_output_names': ['Blue',],  # 'Value'
-        },
-        LightingPanelNodeNames.AMBIENT_COLOUR_NODE: {
-            'input': Inputs.AMBIENT_COLOUR,
-            'output': 'Output',
-            'old_output_name': 'Color',
-            'valid_output_names': ['Output', 'Color',],
-        },
-        LightingPanelNodeNames.SHARP_LIT_COLOUR_NODE: {
-            'input': Inputs.SHARP_LIT_COLOUR,
-            'output': 'Output',
-            'old_output_name': 'Color',
-            'valid_output_names': ['Output', 'Color',],
-        },
-        LightingPanelNodeNames.SOFT_LIFT_COLOUR_NODE: {
-            'input': Inputs.SOFT_LIT_COLOUR,
-            'output': 'Output',
-            'old_output_name': 'Color',
-            'valid_output_names': ['Output', 'Color',],
-        },
-        LightingPanelNodeNames.SHARP_SHADOW_COLOUR_NODE: {
-            'input': Inputs.SHARP_SHADOW_COLOUR,
-            'output': 'Output',
-            'old_output_name': 'Color',
-            'valid_output_names': ['Output', 'Color',],
-        },
-        LightingPanelNodeNames.SOFT_SHADOW_COLOUR_NODE: {
-            'input': Inputs.SOFT_SHADOW_COLOUR,
-            'output': 'Output',
-            'old_output_name': 'Color',
-            'valid_output_names': ['Output', 'Color',],
-        },
-        LightingPanelNodeNames.RIM_LIT_NODE: {
-            'input': Inputs.RIM_LIT,
-            'output': 'Result',
-            'valid_output_names': ['Output',],
-        },
-        LightingPanelNodeNames.RIM_LIT_MULT_NODE: {  # Backwards compatibility, GI Shader v3.4
-            'input': Inputs.RIM_LIT,
-            'valid_output_names': ['Result',],
-        },
-        LightingPanelNodeNames.RIM_SHADOW_NODE: {
-            'input': Inputs.RIM_SHADOW,
-            'output': 'Result',
-            'valid_output_names': ['Output',],
-        },
-        LightingPanelNodeNames.RIM_SHADOW_MULT_NODE: {  # Backwards compatibility, GI Shader v3.4
-            'input': Inputs.RIM_SHADOW,
-            'valid_output_names': ['Result',],
-        },
-        LightingPanelNodeNames.RIM_SCALE_NODE: {
-            'input': Inputs.RIM_SCALE,
-            'output': 'Vector',
-            'valid_output_names': ['Vector',],
-        },
-        LightingPanelNodeNames.TOGGLE_FRESNEL_NODE: {
-            'input': Inputs.TOGGLE_FRESNEL,
-            'valid_output_names': ['Value',],
-        },
-        LightingPanelNodeNames.FRESNEL_POWER_NODE: {
-            'input': Inputs.FRESNEL_POWER,
-            'valid_output_names': ['Color',],
-        },
-        LightingPanelNodeNames.SHADOW_POSITION_NODE: {
-            'input': Inputs.SHADOW_POSITION,
-            'valid_output_names': ['Value',],
-        },
-    }
 
 
 def _get_mix_socket(node, name, socket_type):
@@ -998,15 +876,95 @@ def disconnect_zzz_lighting_panel(target_materials=None):
                         if extra_node:
                             mat.node_tree.nodes.remove(extra_node)
 
-    # 2. Legacy shader node groups
-    for ng in bpy.data.node_groups:
-        ng_low = ng.name.lower()
-        if "global material properties" in ng_low:
-            lp_node = next((n for n in ng.nodes if n.type == 'GROUP' and n.node_tree and "zzzlightpanelattr" in n.node_tree.name.lower()), None)
-            if lp_node:
-                for out_sock in lp_node.outputs:
-                    for l in list(out_sock.links):
-                        ng.links.remove(l)
+    # 2. Legacy shader node groups (scoped to target_materials when supplied)
+    if target_materials:
+        grouped_nodes = {}
+        for mat in mats_set:
+            if not getattr(mat, "use_nodes", False) or not mat.node_tree:
+                continue
+            for node in mat.node_tree.nodes:
+                if node.type == 'GROUP' and node.node_tree and "global material properties" in node.node_tree.name.lower():
+                    grouped_nodes.setdefault(node.node_tree, []).append(node)
+        legacy_groups = []
+        for ng, group_nodes in grouped_nodes.items():
+            if ng.users - int(ng.use_fake_user) > len(group_nodes):
+                ng = ng.copy()
+                for gnode in group_nodes:
+                    gnode.node_tree = ng
+            legacy_groups.append(ng)
+    else:
+        legacy_groups = [
+            ng for ng in bpy.data.node_groups
+            if "global material properties" in ng.name.lower()
+        ]
+
+    for ng in legacy_groups:
+        lp_node = next(
+            (n for n in ng.nodes if n.type == 'GROUP' and n.node_tree and "zzzlightpanelattr" in n.node_tree.name.lower()),
+            None,
+        )
+        if lp_node:
+            for out_sock in lp_node.outputs:
+                for l in list(out_sock.links):
+                    to_sock = l.to_socket
+                    ng.links.remove(l)
+                    # Reset unlinked defaults so disconnected ZZZ materials never
+                    # fall back to the shader template's debug red/cyan rim colors.
+                    try:
+                        if out_sock.name in ("Ambient", "Lit", "Shad", "RimLit", "RimShad") and hasattr(to_sock, "default_value") and len(to_sock.default_value) >= 3:
+                            if len(to_sock.default_value) == 4:
+                                to_sock.default_value = (1.0, 1.0, 1.0, 1.0)
+                            else:
+                                to_sock.default_value = (1.0, 1.0, 1.0)
+                        elif out_sock.name == "RimScale" and hasattr(to_sock, "default_value") and len(to_sock.default_value) == 3:
+                            to_sock.default_value = (0.0, 0.0, 0.0)
+                    except Exception:
+                        pass
+
+
+def setup_unrigged_zzz_lighting(context, target_object=None):
+    """Switch ZZZ materials to static lighting when no 3D Lighting Panel is active."""
+    from setup_wizard.ui.character_settings_utils import (
+        get_character_materials,
+        ensure_character_node_trees_isolated,
+    )
+
+    scene = getattr(context, "scene", None)
+    if not scene:
+        return
+    target = target_object
+    if target is None:
+        active = context.view_layer.objects.active
+        if active and active.type in {'ARMATURE', 'MESH'}:
+            target = active
+        else:
+            target = next((o for o in scene.objects if o.type == 'ARMATURE'), None) or next(
+                (o for o in scene.objects if o.type == 'MESH'), None
+            )
+
+    arm = target if (target and target.type == 'ARMATURE') else (target.find_armature() if target and target.type == 'MESH' else None)
+    _, mats = get_character_materials(context, arm=arm or target)
+    materials = set(mats or [])
+    if not materials:
+        for o in scene.objects:
+            if o.type == 'MESH':
+                materials.update(s.material for s in o.material_slots if s.material)
+
+    if arm and materials:
+        ensure_character_node_trees_isolated(arm, materials)
+    disconnect_zzz_lighting_panel(target_materials=materials or None)
+    _clear_unlinked_light_panel_refs(context, target_object=arm or target)
+
+    if arm:
+        try:
+            arm["zzz_lighting_control_type"] = "THIS_PANEL"
+        except Exception:
+            pass
+    try:
+        if hasattr(scene, "zzz_lighting_control_type"):
+            scene.zzz_lighting_control_type = "THIS_PANEL"
+    except Exception:
+        pass
 
 
 def is_zzz_lighting_panel_connected(target_materials=None) -> bool:

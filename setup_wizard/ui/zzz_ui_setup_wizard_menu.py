@@ -1,408 +1,28 @@
-from setup_wizard.character_rig_setup.rig_ui_utils import rig_conversion_available
-from setup_wizard.utilites.new_lights import draw_lights_plus
+from setup_wizard.utilities.new_lights import draw_lights_plus
 # Author: michael-gh1 (adapted for ZZZ)
 
 import bpy
 from bpy.types import Panel, UILayout
 
 from setup_wizard.domain.game_types import GameType
-from setup_wizard.ui.ui_render_checker import ZenlessZoneZeroUIRenderChecker
 
 
-class ZZZ_PT_Setup_Wizard_UI_Layout(Panel, ZenlessZoneZeroUIRenderChecker):
-    bl_label = "Zenless Zone Zero Setup Wizard"
-    bl_idname = "ZZZ_PT_Setup_Wizard_UI_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "Gacha Setup"
-
-    @classmethod
-    def poll(cls, context):
-        return False
-
-    def _on_zzz_shader_type_update(self, context):
-        global _is_updating_zzz_props
-        if _is_updating_zzz_props:
-            return
-        val = getattr(self, "zzz_shader_type", "LEGACY")
-        try:
-            from setup_wizard.ui.character_settings_utils import resolve_settings_armature
-            arm = resolve_settings_armature(context)
-            if arm:
-                arm["zzz_shader_type"] = val
-                if arm.data:
-                    arm.data["zzz_shader_type"] = val
-        except Exception:
-            pass
-
-    bpy.types.Scene.zzz_shader_type = bpy.props.EnumProperty(
-        items=[
-            ("LEGACY", "Default Shader", "Use Default ZZZ Setup Shader"),
-            ("KYTHERA", "Toon Shader", "Use Kythera's ZZZ Toon Shader (Face Shader + General Shader)"),
-        ],
-        name="Shader",
-        description="Select shader setup for Zenless Zone Zero",
-        default="LEGACY",
-        update=_on_zzz_shader_type_update,
-    )
-
-    def draw(self, context):
-        layout = self.layout
-        window_manager = context.window_manager
-
-        sub_layout = layout.box()
-        run_entire_setup_column = sub_layout.column()
-        OperatorFactory.create(
-            run_entire_setup_column,
-            "zenless_zone_zero.setup_wizard_ui",
-            "Setup Character",
-            "PLAY",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
-        from setup_wizard.services.isolation import isolation_service
-        isolation_service.draw_setup_status_box(sub_layout, context, run_entire_setup_column)
-
-        settings_box = layout.box()
-        settings_header = settings_box.row()
-        settings_header.label(text="Setup Settings", icon="PREFERENCES")
-
-        settings_col = settings_box.column()
-        if bpy.app.version >= (5, 2, 0):
-            settings_col.prop(context.scene, "zzz_shader_type", text="Shader")
-            row_by = settings_col.row(align=True)
-            row_by.alignment = 'RIGHT'
-            if getattr(context.scene, "zzz_shader_type", "LEGACY") == "KYTHERA":
-                row_by.label(text="Made by Kythera")
-            else:
-                row_by.label(text="Made by BonnyAnimations, Aiko, Just Scaasi")
-        else:
-            row_by = settings_col.row(align=True)
-            row_by.alignment = 'LEFT'
-            row_by.label(text="Shader made by BonnyAnimations, Aiko, Just Scaasi")
-        props = context.scene.character_rigger_props
-        settings_col.prop(props, "disable_rigging", text="Disable Rigging")
 
 
-class ZZZ_PT_Basic_Setup_Wizard_UI_Layout(Panel, ZenlessZoneZeroUIRenderChecker):
-    bl_label = "Basic Setup"
-    bl_idname = "ZZZ_PT_UI_Basic_Setup_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "Gacha Setup"
-    bl_parent_id = 'CSW_PT_Old_Setup_UI_Layout'
-    bl_order = 1
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.box()
-
-        set_up_character_column = sub_layout.column()
-        OperatorFactory.create(
-            set_up_character_column,
-            "zenless_zone_zero.set_up_character",
-            "Set Up Character",
-            icon="OUTLINER_OB_ARMATURE",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
-
-        OperatorFactory.create(
-            sub_layout,
-            "zenless_zone_zero.set_up_materials",
-            "Set Up Materials",
-            icon="MATERIAL",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
-        if bpy.app.version >= (3, 3, 0):
-            OperatorFactory.create(
-                sub_layout,
-                "zenless_zone_zero.set_up_outlines",
-                "Set Up Outlines",
-                icon="GEOMETRY_NODES",
-                game_type=GameType.ZENLESS_ZONE_ZERO.name,
-            )
-        else:
-            layout.label(text="(Outlines Disabled < v3.3.0)")
-
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.fix_transformations",
-            "Fix Transformations",
-            "OBJECT_DATA",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
-
-        OperatorFactory.create_rig_character_ui(sub_layout)
-
-        OperatorFactory.create(
-            sub_layout,
-            "zenless_zone_zero.finish_setup",
-            "Finish Setup",
-            icon="CHECKMARK",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
 
 
-class ZZZ_PT_Advanced_Setup_Wizard_UI_Layout(Panel, ZenlessZoneZeroUIRenderChecker):
-    bl_label = "Advanced Setup"
-    bl_idname = "ZZZ_PT_UI_Advanced_Setup_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "Gacha Setup"
-    bl_parent_id = 'CSW_PT_Old_Setup_UI_Layout'
-    bl_order = 2
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
 
 
-class ZZZ_PT_UI_Character_Model_Menu(Panel, ZenlessZoneZeroUIRenderChecker):
-    bl_label = "1. Character Model"
-    bl_parent_id = "ZZZ_PT_UI_Advanced_Setup_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column(align=True)
-
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.import_model",
-            "Import Character Model",
-            "IMPORT",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-            setup_mode="ADVANCED",
-        )
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.delete_empties",
-            "Delete Empties",
-            "TRASH",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.reorient_bones",
-            "Fix Orientation",
-            "BONE_DATA",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
 
 
-class ZZZ_PT_UI_Materials_Menu(Panel, ZenlessZoneZeroUIRenderChecker):
-    bl_label = "2. Materials"
-    bl_parent_id = "ZZZ_PT_UI_Advanced_Setup_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column(align=True)
-
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.import_materials",
-            "Import Materials",
-            "IMPORT",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-            setup_mode="ADVANCED",
-        )
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.replace_default_materials",
-            "Replace Default Materials",
-            "MATERIAL",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.import_textures",
-            "Import Character Textures",
-            "TEXTURE",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
 
 
-class ZZZ_PT_UI_Outlines_Menu(Panel, ZenlessZoneZeroUIRenderChecker):
-    bl_label = "3. Outlines"
-    bl_parent_id = "ZZZ_PT_UI_Advanced_Setup_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column(align=True)
-
-        if bpy.app.version >= (3, 3, 0):
-            OperatorFactory.create(
-                sub_layout,
-                "genshin.import_outlines",
-                "Import Outlines Node Group",
-                "IMPORT",
-                game_type=GameType.ZENLESS_ZONE_ZERO.name,
-                setup_mode="ADVANCED",
-            )
-            OperatorFactory.create(
-                sub_layout,
-                "genshin.setup_geometry_nodes",
-                "Set Up Geometry Nodes",
-                "GEOMETRY_NODES",
-                game_type=GameType.ZENLESS_ZONE_ZERO.name,
-            )
-            sub_layout.operator(
-                "zenless_zone_zero.create_face_outline_mask",
-                text="Create Face Outline Mask",
-                icon="MOD_MASK",
-            )
-            OperatorFactory.create(
-                sub_layout,
-                "genshin.import_outline_lightmaps",
-                "Import Outline Lightmaps",
-                "IMAGE_DATA",
-                game_type=GameType.ZENLESS_ZONE_ZERO.name,
-                setup_mode="ADVANCED",
-            )
-            OperatorFactory.create(
-                sub_layout,
-                "genshin.import_material_data",
-                "Import Outline Material Data",
-                "ASSET_MANAGER",
-                game_type=GameType.ZENLESS_ZONE_ZERO.name,
-                setup_mode="ADVANCED",
-            )
-        else:
-            layout.label(text="Outlines Disabled (< v3.3.0)")
 
 
-class ZZZ_PT_UI_Finish_Setup_Menu(Panel, ZenlessZoneZeroUIRenderChecker):
-    bl_label = "5. Finish Setup"
-    bl_parent_id = "ZZZ_PT_UI_Advanced_Setup_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column(align=True)
-
-        OperatorFactory.create(
-            sub_layout,
-            "zenless_zone_zero.setup_head_driver",
-            "Set Up Head Driver",
-            "CONSTRAINT",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.set_color_management_to_standard",
-            "Set Color Management",
-            "COLOR",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            "hoyoverse.rename_shader_materials",
-            "Rename Shader Materials",
-            "FONT_DATA",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            "zenless_zone_zero.rename_collection_and_rig",
-            "Rename Collection & Rig",
-            "OUTLINER_COLLECTION",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            "zenless_zone_zero.move_lighting_panel_to_char_collection",
-            "Move Lighting Panel to Collection",
-            "LIGHT",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
 
 
-class ZZZ_PT_UI_Character_Rig_Setup_Menu(Panel, ZenlessZoneZeroUIRenderChecker):
-    bl_label = "4. Rigging"
-    bl_parent_id = "ZZZ_PT_UI_Advanced_Setup_Layout"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
-        sub_layout = layout.column(align=True)
-        OperatorFactory.create(
-            sub_layout,
-            "genshin.fix_transformations",
-            "Fix Transformations",
-            "OBJECT_DATA",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
-        OperatorFactory.create_rig_character_ui(sub_layout)
-        OperatorFactory.create(
-            sub_layout,
-            "hoyoverse.fix_light_direction",
-            "Fix Light Direction",
-            "LIGHT_SUN",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
-        OperatorFactory.create(
-            sub_layout,
-            "hoyoverse.apply_hair_clothes_physics",
-            "Apply Hair & Clothes Physics",
-            "PHYSICS",
-        )
 
 
-class OperatorFactory:
-    @staticmethod
-    def create(
-        ui_object: UILayout,
-        operator: str,
-        text: str,
-        icon: str,
-        operator_context="EXEC_DEFAULT",
-        **kwargs,
-    ):
-        ui_object.operator_context = operator_context
-        btn = ui_object.operator(
-            operator=operator,
-            text=text,
-            icon=icon,
-        )
-
-        if btn:
-            for key, value in kwargs.items():
-                setattr(btn, key, value)
-
-    @staticmethod
-    def create_rig_character_ui(
-        ui_object: UILayout,
-    ):
-        expy_kit_installed = rig_conversion_available()
-        rigify_installed = any('rigify' in k.lower() for k in bpy.context.preferences.addons.keys())
-
-        column = ui_object.column()
-        column.enabled = True if expy_kit_installed and rigify_installed else False
-        OperatorFactory.create(
-            column,
-            "hoyoverse.set_up_character_rig",
-            "Rig Character",
-            "OUTLINER_OB_ARMATURE",
-            game_type=GameType.ZENLESS_ZONE_ZERO.name,
-        )
-        if not column.enabled:
-            column = ui_object.column()
-            if not expy_kit_installed:
-                column.label(text="Rig conversion add-on required", icon="ERROR")
-            if not rigify_installed:
-                column.label(text="Rigify required", icon="ERROR")
 
 
 ZZZ_LIGHT_PRESETS = {
@@ -495,8 +115,30 @@ ZZZ_LIGHT_PRESETS = {
 _is_updating_zzz_props = False
 
 
+def _detect_zzz_shader_groups(context=None, arm=None):
+    """Return ``(has_legacy, has_kythera)`` without global ``bpy.data.node_groups`` sweeps."""
+    from setup_wizard.materials.scope import iter_scoped_node_groups, iter_template_node_groups
+
+    groups = list(iter_scoped_node_groups(context, armature=arm))
+    seen = {id(g) for g in groups}
+    for ng in iter_template_node_groups():
+        if id(ng) not in seen:
+            groups.append(ng)
+            seen.add(id(ng))
+    if not groups:
+        fallback = bpy.data.node_groups.get("Global Material Properties")
+        if fallback is not None:
+            groups.append(fallback)
+    has_legacy = any("global material properties" in ng.name.lower() for ng in groups)
+    has_kythera = any(
+        "kythera" in ng.name.lower() or "face shader" in ng.name.lower() for ng in groups
+    )
+    return has_legacy, has_kythera
+
+
 def _is_zzz_legacy_active(context=None):
     """Return True if the active ZZZ character uses the Legacy shader rather than Kythera."""
+    arm = None
     try:
         from setup_wizard.ui.character_settings_utils import resolve_settings_armature
         arm = resolve_settings_armature(context)
@@ -508,8 +150,7 @@ def _is_zzz_legacy_active(context=None):
                 return False
     except Exception:
         pass
-    has_legacy = any("global material properties" in ng.name.lower() for ng in bpy.data.node_groups)
-    has_kythera = any("kythera" in ng.name.lower() or "face shader" in ng.name.lower() for ng in bpy.data.node_groups)
+    has_legacy, has_kythera = _detect_zzz_shader_groups(context, arm=arm)
     if has_legacy and not has_kythera:
         return True
     scene = bpy.context.scene if context is None else getattr(context, "scene", bpy.context.scene)
@@ -645,9 +286,10 @@ def update_zzz_kythera_props(self, context=None):
     except Exception:
         target_materials = []
 
-    # 2. Update in node groups definitions ONLY if no character is selected
+    # 2. Update in scoped/template node groups definitions ONLY if no character is selected
     if not target_materials:
-        for ng in bpy.data.node_groups:
+        from setup_wizard.materials.scope import iter_scoped_node_groups, iter_template_node_groups
+        for ng in (iter_scoped_node_groups(context) or iter_template_node_groups()):
             ng_low = ng.name.lower()
             if "kythera" in ng_low or "rim light" in ng_low or "lit/shadow" in ng_low or "face shader" in ng_low:
                 if hasattr(ng, "interface"):
@@ -719,10 +361,11 @@ def update_zzz_kythera_props(self, context=None):
 
     from setup_wizard.character_rig_setup.lighting_panel_setup import _get_mix_socket
 
-    # 4. Also update Legacy shader node groups if present (when in THIS_PANEL mode)
+    # 4. Also update Legacy shader node groups scoped to the active character (when in THIS_PANEL mode)
     # Note: Legacy Rim Light (Group.001 / Mix.002) is independent of Lighting Type / Lighting Mode
     # and is controlled exclusively by update_zzz_legacy_rim_props.
-    for ng in bpy.data.node_groups:
+    scoped_node_groups = _collect_zzz_character_gmp_groups(context, arm)
+    for ng in scoped_node_groups:
         ng_low = ng.name.lower()
         if "global material properties" in ng_low:
             if "face" in ng_low:
@@ -753,6 +396,36 @@ def update_zzz_kythera_props(self, context=None):
         pass
 
 
+def _collect_zzz_character_gmp_groups(context=None, arm=None):
+    """Return Global Material Properties node groups referenced by the active ZZZ character only."""
+    found = []
+    seen = set()
+
+    def _visit_tree(tree):
+        if tree is None or tree.name in seen:
+            return
+        seen.add(tree.name)
+        if "global material properties" in tree.name.lower():
+            found.append(tree)
+        for node in getattr(tree, "nodes", ()) or ():
+            nt = getattr(node, "node_tree", None)
+            if nt is not None:
+                _visit_tree(nt)
+
+    try:
+        from setup_wizard.ui.character_settings_utils import get_character_materials, resolve_settings_armature
+        ctx = context if context is not None else bpy.context
+        target_arm = arm if arm is not None else resolve_settings_armature(ctx)
+        if target_arm is None:
+            return found
+        for mat in get_character_materials(ctx, target_arm):
+            if mat and getattr(mat, "use_nodes", False) and mat.node_tree:
+                _visit_tree(mat.node_tree)
+    except Exception:
+        pass
+    return found
+
+
 def update_zzz_legacy_rim_props(self, context=None):
     """Apply Legacy ZZZ Rim Light settings independently of Lighting Type / Lighting Mode."""
     global _is_updating_zzz_props
@@ -774,7 +447,7 @@ def update_zzz_legacy_rim_props(self, context=None):
 
     from setup_wizard.character_rig_setup.lighting_panel_setup import _get_mix_socket
 
-    for ng in bpy.data.node_groups:
+    for ng in _collect_zzz_character_gmp_groups(context):
         ng_low = ng.name.lower()
         if "global material properties" in ng_low and "face" not in ng_low:
             rim_node = ng.nodes.get("Group.001")
@@ -894,7 +567,8 @@ def update_zzz_lighting_control_type(self, context=None):
                 _is_updating_zzz_props = False
 
         update_zzz_kythera_props(self, context)
-        if any("global material properties" in ng.name.lower() for ng in bpy.data.node_groups):
+        has_legacy, _ = _detect_zzz_shader_groups(context)
+        if has_legacy:
             update_zzz_legacy_rim_props(self, context)
 
 
@@ -1068,7 +742,7 @@ class ZZZ_OT_SelectLightingPanel(bpy.types.Operator):
 
     def execute(self, context):
         from setup_wizard.ui.character_settings_utils import resolve_settings_armature
-        from setup_wizard.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
+        from setup_wizard.materials.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
         arm = resolve_settings_armature(context)
         if not arm:
             return {'CANCELLED'}
@@ -1198,10 +872,18 @@ class ZZZ_PT_Rig_Character_Settings(Panel):
         layout = self.layout
         scene = context.scene
 
-        try:
-            pull_zzz_panel_values(scene, context)
-        except Exception:
-            pass
+        from setup_wizard.ui.settings_engine.bindings import (
+            draw_animate_mode_button,
+            draw_hair_clothes_physics_section,
+            is_settings_category_visible,
+            schedule_deferred_panel_pull,
+        )
+        from setup_wizard.ui.character_settings_utils import has_active_character_changed
+        if has_active_character_changed(context):
+            schedule_deferred_panel_pull(
+                "zzz_panel_pull",
+                lambda: pull_zzz_panel_values(bpy.context.scene, bpy.context, force=True),
+            )
 
         arm = None
         try:
@@ -1211,71 +893,99 @@ class ZZZ_PT_Rig_Character_Settings(Panel):
             pass
 
         # 0. Animate Mode (fast playback: lightweight materials, no outlines)
-        from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
-        is_anim = is_genshin_animate_mode(arm, context=context)
-        layout.operator(
-            "genshin.toggle_animate_mode",
-            text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
-            icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF"
-        )
+        draw_animate_mode_button(layout, context, arm)
 
-        from setup_wizard.character_rig_setup.lighting_panel_setup import (
-            armature_has_lighting_panel,
-        )
-        has_lp = armature_has_lighting_panel(arm)
+        if is_settings_category_visible("lighting"):
+            box_lighting = layout.box()
+            box_lighting.label(text="Lighting", icon="LIGHT")
+            from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                armature_has_lighting_panel,
+            )
+            has_lp = armature_has_lighting_panel(arm)
 
-        arm_shader_type = (arm.get("zzz_shader_type") or (arm.data.get("zzz_shader_type") if arm.data else None)) if arm else None
-        if not arm_shader_type:
-            arm_shader_type = getattr(scene, "zzz_shader_type", "LEGACY")
-        has_legacy = any("global material properties" in ng.name.lower() for ng in bpy.data.node_groups)
-        has_kythera = any("kythera" in ng.name.lower() for ng in bpy.data.node_groups) or any("face shader" in ng.name.lower() for ng in bpy.data.node_groups)
-        is_legacy = (arm_shader_type == "LEGACY") or (bpy.app.version < (5, 2, 0) and not has_kythera) or (has_legacy and not has_kythera)
+            arm_shader_type = (arm.get("zzz_shader_type") or (arm.data.get("zzz_shader_type") if arm.data else None)) if arm else None
+            if not arm_shader_type:
+                arm_shader_type = getattr(scene, "zzz_shader_type", "LEGACY")
+            has_legacy, has_kythera = _detect_zzz_shader_groups(context, arm=arm)
+            is_legacy = (arm_shader_type == "LEGACY") or (bpy.app.version < (5, 2, 0) and not has_kythera) or (has_legacy and not has_kythera)
 
-        if has_lp:
-            col_type = layout.column(align=False)
-            col_type.label(text="Lighting Type:")
-            row_btn = col_type.row(align=True)
-            row_btn.prop(scene, "zzz_lighting_control_type", expand=True)
+            if has_lp:
+                col_type = box_lighting.column(align=False)
+                col_type.label(text="Lighting Type:")
+                row_btn = col_type.row(align=True)
+                row_btn.prop(scene, "zzz_lighting_control_type", expand=True)
 
-            is_lp_mode = (getattr(scene, "zzz_lighting_control_type", "PANEL") == "PANEL")
+                is_lp_mode = (getattr(scene, "zzz_lighting_control_type", "PANEL") == "PANEL")
 
-            if not is_lp_mode:
-                _draw_zzz_this_panel_controls(layout, context, scene, is_legacy)
-                if is_legacy:
-                    _draw_zzz_legacy_rim_light(layout, scene)
+                if not is_lp_mode:
+                    _draw_zzz_this_panel_controls(box_lighting, context, scene, is_legacy)
+                    if is_legacy:
+                        _draw_zzz_legacy_rim_light(box_lighting, scene)
+                else:
+                    draw_lights_plus(box_lighting, context)
+                    if not is_legacy:
+                        box_rim = box_lighting.box()
+                        box_rim.label(text="Rim Light", icon="LIGHT_SUN")
+                        box_rim.prop(scene, "zzz_enable_rim_light", text="Enable Rim Light")
             else:
-                draw_lights_plus(layout, context)
-                if not is_legacy:
-                    box_rim = layout.box()
-                    box_rim.label(text="Rim Light", icon="LIGHT_SUN")
-                    box_rim.prop(scene, "zzz_enable_rim_light", text="Enable Rim Light")
-        else:
-            _draw_zzz_this_panel_controls(layout, context, scene, is_legacy)
-            if is_legacy:
-                _draw_zzz_legacy_rim_light(layout, scene)
+                _draw_zzz_this_panel_controls(box_lighting, context, scene, is_legacy)
+                if is_legacy:
+                    _draw_zzz_legacy_rim_light(box_lighting, scene)
 
         # Hair & Clothes Physics
-        box_physics = layout.box()
-        box_physics.label(text="Hair & Clothes Physics", icon="PHYSICS")
-        col_physics = box_physics.column(align=True)
-        try:
-            from setup_wizard.character_rig_setup.rig_ui_utils import has_hair_clothes_physics
-            physics_present = has_hair_clothes_physics(context)
-        except Exception:
-            physics_present = False
-
-        if physics_present:
-            col_physics.prop(scene, "gi_hair_physics_influence", text="Hair Physics", slider=True)
-            col_physics.prop(scene, "gi_clothes_physics_influence", text="Clothes Physics", slider=True)
-            box_physics.column(align=True).operator("hoyoverse.remove_hair_clothes_physics", text="Remove Physics", icon="PANEL_CLOSE")
-        else:
-            col_physics.operator("hoyoverse.apply_hair_clothes_physics", text="Apply Physics", icon="FILE_REFRESH")
+        draw_hair_clothes_physics_section(layout, context)
 
 
+
+
+def _on_zzz_shader_type_update(self, context):
+    global _is_updating_zzz_props
+    if _is_updating_zzz_props:
+        return
+    val = getattr(self, "zzz_shader_type", "LEGACY")
+    try:
+        from setup_wizard.ui.character_settings_utils import resolve_settings_armature
+        arm = resolve_settings_armature(context)
+        if arm:
+            arm["zzz_shader_type"] = val
+            if arm.data:
+                arm.data["zzz_shader_type"] = val
+    except Exception:
+        pass
+
+
+_ZZZ_SHADER_ITEMS_CACHE = []
+
+
+def _zzz_shader_enum_items(self, context):
+    global _ZZZ_SHADER_ITEMS_CACHE
+    items = [
+        ("LEGACY", "Default Shader", "Use Default ZZZ Setup Shader"),
+        ("KYTHERA", "Toon Shader", "Use Kythera's ZZZ Toon Shader (Face Shader + General Shader)"),
+    ]
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        for sdef in get_registry_hub().shaders_for_game("ZENLESS_ZONE_ZERO"):
+            if sdef.builtin or not getattr(sdef, "user_selectable", True) or sdef.id in ("zzz_legacy_v7", "zzz_kythera_v2"):
+                continue
+            author = str((sdef.metadata or {}).get("author") or "").strip()
+            desc = f"{sdef.display_name} by {author}" if author else sdef.display_name
+            items.append((sdef.id, sdef.display_name, desc))
+    except Exception:
+        pass
+    _ZZZ_SHADER_ITEMS_CACHE = items
+    return items
 
 
 def register_zzz_properties():
     from bpy.props import EnumProperty, FloatProperty, FloatVectorProperty, BoolProperty
+
+    bpy.types.Scene.zzz_shader_type = EnumProperty(
+        items=_zzz_shader_enum_items,
+        name="Shader",
+        description="Select shader setup for Zenless Zone Zero",
+        update=_on_zzz_shader_type_update,
+    )
 
     try:
         bpy.utils.register_class(ZZZ_OT_SelectLightingPanel)
@@ -1504,6 +1214,7 @@ def unregister_zzz_properties():
         pass
 
     props = [
+        "zzz_shader_type",
         "zzz_lighting_control_type",
         "zzz_light_mode",
         "zzz_ambient_tint",

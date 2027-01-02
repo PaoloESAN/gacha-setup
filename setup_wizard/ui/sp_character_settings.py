@@ -13,7 +13,8 @@ from setup_wizard.ui.character_settings_utils import (
     resolve_settings_armature,
     _iter_rig_meshes,
 )
-from setup_wizard.utilites.new_lights import draw_lights_plus
+from setup_wizard.sp_shader import special_parts
+from setup_wizard.utilities.new_lights import draw_lights_plus
 
 
 SP_PRESETS = (
@@ -367,11 +368,10 @@ class SP_OT_UpdateShadows(Operator):
         configure_goo(context.scene, arm)
         meshes = list(source_meshes(context, arm))
         count = setup_neck(ctrl, meshes)
-        if ctrl.get("_sp_character") == "Munin":
-            from ..sp_shader.boots import apply
-            for mat in {s.material for o in meshes for s in o.material_slots}:
-                if mat and mat.get("_sp_control") == ctrl:
-                    apply(mat)
+        from ..sp_shader.boots import apply
+        for mat in {s.material for o in meshes for s in o.material_slots}:
+            if mat and mat.get("_sp_control") == ctrl:
+                apply(mat)
         if not count:
             self.report({"WARNING"}, "Preview updated. No matching SP face and skin boundary found")
         else:
@@ -409,12 +409,33 @@ def _outlines(arm):
 
 
 def _get_visible(arm):
-    return any(mod.show_viewport for mod in _outlines(arm))
+    return any(mod.show_render for mod in _outlines(arm))
 
 
 def _set_visible(arm, value):
     for mod in _outlines(arm):
         mod.show_render = mod.show_viewport = value
+    _redraw_view3d()
+
+
+def _get_outlines_viewport(arm):
+    return any(mod.show_viewport for mod in _outlines(arm))
+
+
+def _set_outlines_viewport(arm, value):
+    for mod in _outlines(arm):
+        mod.show_viewport = value
+    _redraw_view3d()
+
+
+def _get_rain_enabled(arm):
+    from ..sp_shader.optimize import is_rain_enabled
+    return is_rain_enabled(arm)
+
+
+def _set_rain_enabled(arm, value):
+    from ..sp_shader.optimize import set_rain_enabled
+    set_rain_enabled(arm, bool(value))
     _redraw_view3d()
 
 
@@ -435,6 +456,7 @@ def _draw_sp_shader(layout, arm, ctrl, is_anim):
 
     col = layout.column()
     col.enabled = not is_anim
+
     light = col.box()
     light.label(text="Lighting Mode", icon="LIGHT_SUN")
     light.prop(ctrl, "sp_local_lighting_mode", text="")
@@ -446,40 +468,30 @@ def _draw_sp_shader(layout, arm, ctrl, is_anim):
     slider(light, "Rim_Gain", "Rim Light")
     slider(light, "Key_Intensity", "Key Light")
     slider(light, "Ambient", "Ambient Light")
-    slider(light, "Cast_Shadows", "Cast Shadows")
-    if ctrl.get("_sp_sun"):
-        light.prop(ctrl["_sp_sun"].data, "angle", text="Shadow Softness")
-    label = "Update Shadows, Neck & Boots" if ctrl["_sp_character"] == "Munin" else "Update Shadows & Neck"
-    light.operator("silver_palace.update_shadows", text=label, icon="SHADING_RENDERED")
 
-    face = col.box()
-    face.label(text="Face", icon="FACESEL")
     if "SP_Blush" in ctrl:
+        face = col.box()
+        face.label(text="Face", icon="FACESEL")
         slider(face, "Blush", "Blush")
         face.prop(ctrl, '["SP_Blush_Color"]', text="Tint")
         slider(face, "Blush_Size", "Size")
         slider(face, "Blush_Nose", "Nose")
-    else:
-        face.operator("silver_palace.add_blush", icon="ADD")
-    from ..sp_shader.shadows import face_hair_shadows
-    if face_hair_shadows(arm) is not None:
-        face.prop(arm, "sp_face_hair_shadows", text="Hair Shadows on Face")
 
-    eyes = col.box()
-    eyes.label(text="Eyes", icon="HIDE_OFF")
     if "SP_Eye_Reflection" in ctrl and "SP_Eye_Catchlights" in ctrl:
+        eyes = col.box()
+        eyes.label(text="Eyes", icon="HIDE_OFF")
         slider(eyes, "Eye_Reflection", "Eye Reflections")
         slider(eyes, "Eye_Catchlights", "Catchlights")
-    else:
-        eyes.operator("silver_palace.update_eyes", icon="FILE_REFRESH")
 
     weather = col.box()
     weather.label(text="Weather", icon="WORLD")
-    weather.enabled = ctrl["SP_Daylight"] > 0
-    slider(weather, "Rain", "Rain")
-    slider(weather, "Residual_Wetness", "Residual Wetness")
-    slider(weather, "Drops", "Droplets")
-    if not weather.enabled:
+    weather.prop(arm, "sp_rain_enabled", text="Enable Rain / Wetness Shader")
+    w_col = weather.column(align=True)
+    w_col.enabled = ctrl["SP_Daylight"] > 0 and arm.sp_rain_enabled
+    slider(w_col, "Rain", "Rain")
+    slider(w_col, "Residual_Wetness", "Residual Wetness")
+    slider(w_col, "Drops", "Droplets")
+    if ctrl["SP_Daylight"] <= 0:
         col.label(text="Enable outdoor lighting for rain", icon="INFO")
 
     hair = col.box()
@@ -493,15 +505,26 @@ def _draw_sp_shader(layout, arm, ctrl, is_anim):
         outline = col.box()
         outline.prop(arm, "sp_outlines_visible", text="Outlines")
         if arm.sp_outlines_visible:
+            outline.prop(arm, "sp_outlines_viewport", text="Show in Viewport")
             outline.prop(arm, "sp_outline_thickness", text="Thickness", slider=True)
             slider(outline, "Power_State", "Power Tint")
 
-    for key, label in (("Silk", "Silk"), ("Fire", "Embers")):
-        if "SP_" + key in ctrl:
-            slider(col, key, label)
-    if ctrl["_sp_character"] == "Munin":
-        for key in ("Mask", "Equip", "Gauntlet"):
-            slider(col, "Show_" + key, key)
+    if "SP_Silk" in ctrl:
+        slider(col, "Silk", "Silk")
+    if "SP_Effect_Speed" in ctrl:
+        effects = col.box()
+        effects.label(text="Animated Effects", icon="LIGHT")
+        for key, label in (("Fire", "Fire"), ("Glow", "Orbs & Energy")):
+            if f"SP_{key}_On" in ctrl:
+                effects.prop(ctrl, f'["SP_{key}_On"]', text=label)
+                row = effects.row()
+                row.enabled = bool(ctrl[f"SP_{key}_On"])
+                slider(row, key, label + " Strength")
+        slider(effects, "Effect_Speed", "Animation Speed")
+    elif "SP_Fire" in ctrl:
+        slider(col, "Fire", "Embers")
+    for key in special_parts.shown(ctrl):
+        slider(col, "Show_" + key, key)
     col.operator("silver_palace.reset_character_settings", icon="LOOP_BACK")
 
 
@@ -530,6 +553,8 @@ class SP_OT_ResetCharacterSettings(Operator):
             for key in ("SP_Fire", "SP_Silk"):
                 if key in ctrl:
                     ctrl[key] = 1.0
+            from ..sp_shader import glow
+            glow.initialize(ctrl, [key for key in glow.PROPS if key in ctrl], reset=True)
             ctrl.update_tag()
             arm.sp_outlines_visible = True
             arm.sp_face_hair_shadows = True
@@ -586,20 +611,20 @@ def draw_sp_character_settings(layout, context):
     out = _get_gmp_output(tree) if tree else None
 
     # 0. Animate Mode (fast playback: lightweight materials, no outlines)
-    from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
-    is_anim = is_genshin_animate_mode(arm, context=context)
-    layout.operator(
-        "genshin.toggle_animate_mode",
-        text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
-        icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF",
+    from setup_wizard.ui.settings_engine.bindings import (
+        draw_animate_mode_button,
+        draw_hair_clothes_physics_section,
+        is_settings_category_visible,
     )
+    is_anim = draw_animate_mode_button(layout, context, arm)
 
     ctrl = arm.get("_sp_control")
     if ctrl:
-        _draw_sp_shader(layout, arm, ctrl, is_anim)
-        draw_lights_plus(layout, context)
-        from setup_wizard.ui.hi3_character_settings import _draw_physics
-        _draw_physics(layout, context)
+        if is_settings_category_visible("lighting") or is_settings_category_visible("shader") or is_settings_category_visible("face"):
+            _draw_sp_shader(layout, arm, ctrl, is_anim)
+        if is_settings_category_visible("lighting"):
+            draw_lights_plus(layout, context)
+        draw_hair_clothes_physics_section(layout, context)
         return
 
     # 1. Lighting Type (Light Panel vs This Panel) & Lighting Mode Presets
@@ -726,28 +751,68 @@ def _set_sp_fresnel_strength(self, value):
     _set_sp_socket_float(self, "Fresnel Strength", value)
 
 
+_SP_SHADER_ITEMS_CACHE = []
+
+
+def _sp_shader_enum_items(self, context):
+    global _SP_SHADER_ITEMS_CACHE
+    items = [
+        ('NEW', 'Quality', "ShikiKaizer_'s Silver Palace shader"),
+        ('OLD', 'Performance', "Zutomi and Gladius Tyrfing's Silver Palace shader"),
+    ]
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        for sdef in get_registry_hub().shaders_for_game("SILVER_PALACE"):
+            if sdef.builtin or not getattr(sdef, "user_selectable", True) or sdef.id in ("sp_quality", "sp_performance"):
+                continue
+            author = str((sdef.metadata or {}).get("author") or "").strip()
+            desc = f"{sdef.display_name} by {author}" if author else sdef.display_name
+            items.append((sdef.id, sdef.display_name, desc))
+    except Exception:
+        pass
+    _SP_SHADER_ITEMS_CACHE = items
+    return items
+
+
 def draw_sp_shader_choice(layout, scene):
-    """Same menu as Genshin and ZZZ. Hidden where only the old shader works."""
+    """Same menu as Genshin and ZZZ. Shown when Quality shader or extension shaders are available."""
     from setup_wizard.utils.sp_shader_selection import new_shader_available
-    if not hasattr(scene, "sp_shader_type") or not new_shader_available():
+    has_ext = False
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        has_ext = any(not s.builtin and getattr(s, "user_selectable", True) for s in get_registry_hub().shaders_for_game("SILVER_PALACE"))
+    except Exception:
+        pass
+    if not hasattr(scene, "sp_shader_type") or (not new_shader_available() and not has_ext):
         return False
     layout.prop(scene, "sp_shader_type", text="Shader")
-    row = layout.row(align=True)
-    row.alignment = 'RIGHT'
-    row.label(text="Made by ShikiKaizer_" if scene.sp_shader_type == 'NEW' else "Made by Zutomi, Gladius Tyrfing")
+    sel = scene.sp_shader_type
+    if sel == 'NEW':
+        credit = "Made by ShikiKaizer_"
+    elif sel == 'OLD':
+        credit = "Made by Zutomi, Gladius Tyrfing"
+    else:
+        credit = ""
+        try:
+            from setup_wizard.api.registries import get_registry_hub
+            sdef = get_registry_hub().shaders.get(sel)
+            if sdef is not None:
+                author = str((sdef.metadata or {}).get("author") or "").strip()
+                credit = f"Made by {author}" if author else sdef.display_name
+        except Exception:
+            pass
+    if credit:
+        row = layout.row(align=True)
+        row.alignment = 'RIGHT'
+        row.label(text=credit)
     return True
 
 
 def register():
-    from setup_wizard.utils.sp_shader_selection import default_sp_shader
     bpy.types.Scene.sp_shader_type = EnumProperty(
         name="Shader",
         description="Silver Palace shader used when setting up a character",
-        items=[
-            ('NEW', 'Quality', "ShikiKaizer_'s Silver Palace shader"),
-            ('OLD', 'Performance', "Zutomi and Gladius Tyrfing's Silver Palace shader"),
-        ],
-        default=default_sp_shader(),
+        items=_sp_shader_enum_items,
     )
     bpy.types.Object.sp_local_lighting_mode = EnumProperty(
         name="Lighting Mode", items=SP_LOCAL_PRESETS, options=set(),
@@ -755,6 +820,18 @@ def register():
     )
     bpy.types.Object.sp_outlines_visible = BoolProperty(
         name="Outlines", get=_get_visible, set=_set_visible,
+    )
+    bpy.types.Object.sp_outlines_viewport = BoolProperty(
+        name="Show Outlines in Viewport",
+        description="Toggle outlines in the 3D viewport while keeping them enabled in renders (improves viewport FPS)",
+        get=_get_outlines_viewport,
+        set=_set_outlines_viewport,
+    )
+    bpy.types.Object.sp_rain_enabled = BoolProperty(
+        name="Enable Rain / Wetness Shader",
+        description="Compile the procedural rain and droplets node graph (disable when dry for much faster shader compilation)",
+        get=_get_rain_enabled,
+        set=_set_rain_enabled,
     )
     bpy.types.Object.sp_face_hair_shadows = BoolProperty(
         name="Hair Shadows on Face", get=_get_hair_shadows, set=_set_hair_shadows,
@@ -826,12 +903,9 @@ def register():
 
 
 def unregister():
-    if hasattr(bpy.types.Object, "sp_local_lighting_mode"):
-        del bpy.types.Object.sp_local_lighting_mode
-    if hasattr(bpy.types.Object, "sp_outlines_visible"):
-        del bpy.types.Object.sp_outlines_visible
-    if hasattr(bpy.types.Object, "sp_face_hair_shadows"):
-        del bpy.types.Object.sp_face_hair_shadows
+    for attr in ("sp_local_lighting_mode", "sp_outlines_visible", "sp_outlines_viewport", "sp_rain_enabled", "sp_face_hair_shadows"):
+        if hasattr(bpy.types.Object, attr):
+            delattr(bpy.types.Object, attr)
     for attr in ("sp_shader_type", "sp_lighting_control_type", "sp_lighting_preset", "sp_enable_outlines"):
         if hasattr(bpy.types.Scene, attr):
             delattr(bpy.types.Scene, attr)

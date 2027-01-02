@@ -198,8 +198,11 @@ def _align_katana_hilt2(armature) -> None:
         pb_hilt2.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
         pb_hilt2.rotation_euler = (0.0, 0.0, 0.0)
 
-    w1 = next((o for o in bpy.data.objects if o.type == 'MESH' and "weapon01" in o.name.lower()), None)
-    w4 = next((o for o in bpy.data.objects if o.type == 'MESH' and "weapon04" in o.name.lower()), None)
+    search_objs = [o for o in bpy.data.objects if o.type == 'MESH' and (o.parent == armature or any(m.type == 'ARMATURE' and m.object == armature for m in getattr(o, 'modifiers', ())))]
+    if not search_objs:
+        search_objs = [o for o in bpy.data.objects if o.type == 'MESH']
+    w1 = next((o for o in search_objs if "weapon01" in o.name.lower()), None)
+    w4 = next((o for o in search_objs if "weapon04" in o.name.lower()), None)
     if not (w4 and w4.data and len(w4.data.vertices) > 0):
         return
 
@@ -412,6 +415,10 @@ def fix_miyabi_rig(armature) -> None:
 
 
 def _apply_miyabi_finish_setup(ctx: CharacterSetupContext) -> None:
+    if ctx is not None and ctx.armature is not None:
+        if _is_miyabi_armature(ctx.armature):
+            fix_miyabi_rig(ctx.armature)
+        return
     for obj in bpy.data.objects:
         if _is_miyabi_armature(obj):
             fix_miyabi_rig(obj)

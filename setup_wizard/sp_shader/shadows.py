@@ -4,7 +4,8 @@ from mathutils.kdtree import KDTree
 from .atmosphere import control, response
 from .dsl import G
 from .session import building
-from . import goo, layout
+from . import doubles, goo, layout
+from .matbuild import classify
 
 BLEND = "SP Neck Blend"
 MASK = "SP_Neck"
@@ -20,8 +21,8 @@ def configure_preview(scene, screen=None):
     if eevee.taa_samples:
         eevee.taa_samples = max(eevee.taa_samples, 32)
     eevee.taa_render_samples = max(eevee.taa_render_samples, 64)
-    # The studio HDRI otherwise counts as direct light in SP Light Probe.
-    for scr in ([screen] if screen else bpy.data.screens):
+    # The studio HDRI otherwise counts as direct light in SP Light Probe. Every workspace is set, not only the open one.
+    for scr in bpy.data.screens:
         for area in scr.areas:
             if area.type == "VIEW_3D":
                 shading = area.spaces.active.shading
@@ -146,8 +147,11 @@ def _build_blend():
     g.section("Shared Light", "LIGHT")
     # The two light receivers use different shadow blockers. Use a single
     # smooth diffuse term at coincident vertices, ignoring their normal maps.
+    # Read SP_LightDir directly instead of instantiating a second SP Light Probe (avoids duplicate ShaderToRGB).
     normal = g.node("ShaderNodeNewGeometry").outputs["Normal"]
-    direction = g.sub_group("SP Light Probe").outputs["Light Dir"]
+    at = g.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="SP_LightDir")
+    v = at.outputs["Vector"]
+    direction = g.tag("Light Direction", g.vnorm(g.mixv(g.gt(g.vmath("LENGTH", v), 0.001), (0.35, -0.8, 0.48), v)))
     lit = g.tag("Soft Light", g.smooth(g.vdot(normal, direction), 0.28, 0.82))
     key = g.tag("Key Level", g.sat(g.div(control(g, "SP_Key_Intensity"), 3.0)))
     lit = g.tag("Soft Light × Key", g.mul(lit, key))
@@ -162,6 +166,9 @@ def _build_blend():
 
 
 def setup_neck(ctrl, meshes):
+    # Also run by "Update Shadows & Neck", which repairs characters imported with an older version.
+    doubles.separate_linings(meshes, {s.material for o in meshes for s in o.material_slots if s.material
+                                      and s.material.get("_sp_control") == ctrl and classify(s.material.name) == "body"})
     with building(ctrl) as session:
         groups = session.groups
         targets = ("SP Face", "SP Body Skin")

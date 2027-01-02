@@ -18,6 +18,7 @@ from setup_wizard.character_rig_setup.rig_ui_utils import (
     bone_to_layer_or_collection,
     modify_and_run_rig_ui_script,
     extract_clean_character_name,
+    resolve_rig_character_name,
     ensure_root_trio,
     strip_rigify_torso_follow_ui,
 )
@@ -55,7 +56,7 @@ def _ensure_wuwa_root_widgets():
     rs_blend = os.path.join(os.path.dirname(os.path.abspath(__file__)), "RootShape.blend")
     if not os.path.isfile(rs_blend):
         return
-    obj_dir = rs_blend + "/Object"
+    needed_shapes = []
     for shape_name in _WUWA_ROOTSHAPE_OBJECTS:
         existing = bpy.data.objects.get(shape_name)
         expected = _WUWA_ROOTSHAPE_VERTS.get(shape_name)
@@ -86,10 +87,14 @@ def _ensure_wuwa_root_widgets():
                         bpy.data.objects.remove(existing, do_unlink=True)
                 except Exception:
                     pass
-            try:
-                bpy.ops.wm.append(filename=shape_name, directory=obj_dir)
-            except Exception as ex_app:
-                print(f"[WUWA RIG] shape append notice '{shape_name}': {ex_app}")
+            needed_shapes.append(shape_name)
+    if needed_shapes:
+        try:
+            from setup_wizard.rigging.perf_helpers import batch_load_rootshape_collections
+
+            batch_load_rootshape_collections(rs_blend, (), link_to_scene=False, object_names=needed_shapes)
+        except Exception as ex_app:
+            print(f"[WUWA RIG] shape batch append notice: {ex_app}")
 
 
 def _assign_wuwa_root_shapes(rig_obj):
@@ -478,7 +483,7 @@ def _apply_zzz_parity_wuwa(rig_obj, context, orig_arm_name):
     from mathutils import Vector as _Vec
     ctx = context or bpy.context
     try:
-        char_name = extract_clean_character_name(orig_arm_name or rig_obj.name)
+        char_name = _resolve_wuwa_char_name(orig_arm_name or rig_obj.name, arm_obj=rig_obj)
     except Exception:
         char_name = "Character"
 
@@ -624,152 +629,25 @@ def _apply_zzz_parity_wuwa(rig_obj, context, orig_arm_name):
     except Exception as ex_fol:
         print(f"[WUWA RIG] head/neck follow notice: {ex_fol}")
 
-    # Switch targets: solo huesos existentes (WuWa no tiene torso.002)
-    _sw_cands = ["root", "root.001", "root.002", "torso", "chest"]
-    _sw_targets = [_b for _b in _sw_cands if _b in rig_obj.pose.bones]
-    _sw_default = (_sw_targets.index("root.002") + 1) if "root.002" in _sw_targets else 1
-    _sw_items = [("P0", "None", ""), ("P1", "root", ""), ("P2", "root.001", ""),
-                 ("P3", "root.002", ""), ("P4", "torso", ""), ("P5", "chest", "")]
-    # head-controller sigue a neck DIRECTO (sin objeto Head_Pole en escena:
-    # el empty global se lo robaban entre personajes y quedaba huerfano).
-    # Limpieza: se elimina Head_Pole preexistente SOLO si cuelga de este rig.
+    # Shared head-controller + MCH-head-controller-parent + SWITCH PARENT + CHILD_OF
     try:
         bpy.ops.object.mode_set(mode='OBJECT')
-        _hp_old = bpy.data.objects.get("Head_Pole")
-        if _hp_old is not None and getattr(_hp_old, "parent", None) == rig_obj:
-            try:
-                bpy.data.objects.remove(_hp_old, do_unlink=True)
-            except Exception:
-                pass
-        ctx.view_layer.objects.active = rig_obj
-        bpy.ops.object.mode_set(mode='POSE')
-        _head_pb = rig_obj.pose.bones.get(_head_name) if _head_name else None
-        _hc_pb = rig_obj.pose.bones.get("head-controller")
-        if _head_pb is not None and _hc_pb is not None:
-            for _c in [c for c in _head_pb.constraints if c.type == 'DAMPED_TRACK']:
-                try:
-                    _head_pb.constraints.remove(_c)
-                except Exception:
-                    pass
-            _dt = _head_pb.constraints.new('DAMPED_TRACK')
-            _dt.target = rig_obj
-            _dt.subtarget = "head-controller"
-            _dt.track_axis = _wuwa_head_track_axis(rig_obj, _head_pb.name)
-            try:
-                _drv = _dt.driver_add("influence").driver
-                _drv.type = 'SCRIPTED'
-                _drv.expression = 'bone'
-                _vv = _drv.variables.new()
-                _vv.name = "bone"
-                _vv.type = 'SINGLE_PROP'
-                _vv.targets[0].id = rig_obj
-                _vv.targets[0].data_path = 'pose.bones["plate-settings"]["Use Head Controller"]'
-            except Exception:
-                pass
-            for _c in [c for c in _hc_pb.constraints if c.type == 'DAMPED_TRACK']:
-                try:
-                    _hc_pb.constraints.remove(_c)
-                except Exception:
-                    pass
-            _pole_bone = "neck" if "neck" in rig_obj.pose.bones else (_head_name or "head")
-            _dt2 = _hc_pb.constraints.new('DAMPED_TRACK')
-            _dt2.target = rig_obj
-            _dt2.subtarget = _pole_bone
-            _dt2.head_tail = 0.0
-            _dt2.track_axis = "TRACK_NEGATIVE_Z"
-            try:
-                _drv2 = _dt2.driver_add("influence").driver
-                _drv2.type = 'SCRIPTED'
-                _drv2.expression = 'bone'
-                _vv2 = _drv2.variables.new()
-                _vv2.name = "bone"
-                _vv2.type = 'SINGLE_PROP'
-                _vv2.targets[0].id = rig_obj
-                _vv2.targets[0].data_path = 'pose.bones["plate-settings"]["Use Head Controller"]'
-            except Exception:
-                pass
-        _star = bpy.data.objects.get("head-control-shape") or bpy.data.objects.get("primo-joint")
-        if _hc_pb is not None and _star is not None:
-            try:
-                _hc_pb.custom_shape = _star
-                _hc_pb.use_custom_shape_bone_size = False
-                _hc_pb.custom_shape_scale_xyz = (0.035, 0.035, 0.035)
-            except Exception:
-                pass
-        if _hc_pb is not None:
-            try:
-                _hc_pb["parent_switch"] = _sw_default
-                _hc_pb.id_properties_ui("parent_switch").update(
-                    items=_sw_items, default=_sw_default, description="Head Controller Parent")
-            except Exception:
-                pass
-        _mch_pb = rig_obj.pose.bones.get("MCH-head-controller-parent")
-        if _mch_pb is not None and _hc_pb is not None and _sw_targets:
-            try:
-                _const = _mch_pb.constraints.get("SWITCH PARENT") or _mch_pb.constraints.new('ARMATURE')
-                _const.name = "SWITCH PARENT"
-                while len(_const.targets) < len(_sw_targets):
-                    _const.targets.new()
-                for _i, _sub in enumerate(_sw_targets):
-                    try:
-                        _const.targets[_i].target = rig_obj
-                        _const.targets[_i].subtarget = _sub
-                    except Exception:
-                        pass
-                for _x in range(len(_sw_targets)):
-                    try:
-                        _dr = _const.targets[_x].driver_add("weight").driver
-                        _vr = _dr.variables.new()
-                        _vr.name = "toggle"
-                        _vr.type = 'SINGLE_PROP'
-                        _vr.targets[0].id = rig_obj
-                        _vr.targets[0].data_path = 'pose.bones["head-controller"]["parent_switch"]'
-                        _dr.type = 'SCRIPTED'
-                        _dr.expression = "toggle == " + str(_x + 1)
-                    except Exception:
-                        pass
-                _const.enabled = False
-                _const.enabled = True
-            except Exception as ex_sw:
-                print(f"[WUWA RIG] head parent switch notice: {ex_sw}")
-    except Exception as ex_head:
-        print(f"[WUWA RIG] head-controller pose notice: {ex_head}")
-        try:
-            ctx.view_layer.objects.active = rig_obj
-            bpy.ops.object.mode_set(mode='POSE')
-        except Exception:
-            pass
+    except Exception:
+        pass
+    from setup_wizard.rigging.common_rig_passes import setup_head_controller
+    setup_head_controller(
+        ctx,
+        rig_obj,
+        head_bone_name=_head_name,
+        add_child_of_constraints=_add_childof,
+        ensure_bones=False,
+    )
 
-    if _add_childof:
-        for _cb in ["hand_ik.L", "hand_ik.R", "foot_ik.R", "foot_ik.L", "torso", "root"]:
-            _pb_c = rig_obj.pose.bones.get(_cb)
-            if _pb_c is not None and not any(c.type == 'CHILD_OF' for c in _pb_c.constraints):
-                try:
-                    _pb_c.constraints.new('CHILD_OF')
-                except Exception:
-                    pass
-    bpy.ops.object.mode_set(mode='OBJECT')
-
-    # Pase final EDIT: re-afirma parenting
+    # Pase final EDIT: re-afirma plate->head y trio root idempotente
     try:
         ctx.view_layer.objects.active = rig_obj
         bpy.ops.object.mode_set(mode='EDIT')
         _eb2 = rig_obj.data.edit_bones
-        _mch2 = _eb2.get("MCH-head-controller-parent")
-        _hc2 = _eb2.get("head-controller")
-        if _hc2 is not None:
-            if _mch2 is None:
-                _mch2 = _eb2.new("MCH-head-controller-parent")
-                _mch2.head = _hc2.head.copy()
-                _mch2.tail = _hc2.head.copy()
-                _mch2.tail.y += 0.05
-                if (_mch2.tail - _mch2.head).length < 0.01:
-                    _mch2.length = 0.05
-                _mch2.roll = 0
-                _mch2.parent = None
-                _mch2.use_deform = False
-            if _hc2.parent != _mch2:
-                _hc2.parent = _mch2
         _pl2 = _eb2.get("plate-settings")
         _hd2 = _eb2.get(_head_name) if _head_name else None
         if _pl2 is not None and _hd2 is not None and _pl2.parent != _hd2:
@@ -999,6 +877,17 @@ def extract_clean_character_name(name: str, title_case: bool = True) -> str:
     # General cleanup
     clean = name.split(".")[0].replace("Skeleton", "").replace("Rig", "").strip("_ ")
     return clean.title() if title_case and clean else (clean or name)
+
+
+_WUWA_GENERIC_CHAR_NAMES = {"armature", "character", "char", "root", "rig", "skeleton", "skel"}
+
+
+def _resolve_wuwa_char_name(raw_name, arm_obj=None) -> str:
+    """Resolve WuWa character name, falling back to folder/file stem for generic armatures."""
+    extracted = extract_clean_character_name(raw_name or "")
+    if extracted and extracted.strip().lower() not in _WUWA_GENERIC_CHAR_NAMES:
+        return extracted
+    return resolve_rig_character_name(raw_name, arm_obj=arm_obj)
 
 
 def get_model_prefix(name: str):
@@ -1445,6 +1334,8 @@ def rig_wuthering_waves_character(context=None):
                     # 'root' pudo quedar apuntando al 'root plate' de 3 anillos.
                     _ensure_wuwa_root_widgets()
                     _assign_wuwa_root_shapes(obj)
+                    from setup_wizard.rigging.widget_packs import apply_rootshapes_pack
+                    apply_rootshapes_pack(obj)
                 except Exception as ex_hsh:
                     print(f"[WUWA RIG] root shape heal notice: {ex_hsh}")
             except Exception as ex_heal:
@@ -1549,7 +1440,7 @@ def rig_wuthering_waves_character(context=None):
     # 3. Setup Target Names & Mesh
     selected_object = context.active_object
     OrigArmature = selected_object.name
-    char_base_name = extract_clean_character_name(OrigArmature)
+    char_base_name = _resolve_wuwa_char_name(OrigArmature, arm_obj=selected_object)
     RigArmature = "RIG-" + char_base_name
     CharacterMesh = None
 
@@ -1823,40 +1714,12 @@ def rig_wuthering_waves_character(context=None):
         fit_wuwa_fingertips(armature, get_character_meshes(armature))
         enable_finger_ik_controls(armature)
 
-        # Align WuWa thumb rolls using the hand's palm frame and lock primary_rotation_axis='X'.
-        # Without this, Rigify's 'automatic' axis infers the hinge from the slight outward flare
-        # between thumb.01 and thumb.02 in WuWa's A-pose, causing thumbs to curl outward into the index finger.
-        try:
-            bpy.ops.object.mode_set(mode='EDIT')
-            ebs_thumb = armature.data.edit_bones
-            aligned_sides = []
-            for side in ('L', 'R'):
-                idx_eb = ebs_thumb.get(f'f_index.01.{side}')
-                pnk_eb = ebs_thumb.get(f'f_pinky.01.{side}') or ebs_thumb.get(f'f_ring.01.{side}')
-                t_chain = [ebs_thumb.get(f'thumb.{i:02d}.{side}') for i in (1, 2, 3)]
-                if idx_eb and pnk_eb and all(t_chain):
-                    v_down = (idx_eb.tail - idx_eb.head).normalized()
-                    v_across = (pnk_eb.head - idx_eb.head).normalized()
-                    palm_in = (v_across.cross(v_down) if side == 'L' else v_down.cross(v_across)).normalized()
-                    # Ensure palm_in points toward body center (negative X on L, positive X on R)
-                    if (side == 'L' and palm_in.x > 0.0) or (side == 'R' and palm_in.x < 0.0):
-                        palm_in = -palm_in
-                    thumb_curl_dir = (0.35 * palm_in + 0.94 * v_across).normalized()
-                    for tb in t_chain:
-                        tb.align_roll(thumb_curl_dir)
-                    aligned_sides.append(side)
-            bpy.ops.object.mode_set(mode='POSE')
-            for side in aligned_sides:
-                pb_t = armature.pose.bones.get(f'thumb.01.{side}')
-                if pb_t and hasattr(pb_t, 'rigify_parameters'):
-                    pb_t.rigify_parameters.primary_rotation_axis = 'X'
-        except Exception as e_thumb:
-            print(f"[WUWA RIG] Notice aligning thumb rolls: {e_thumb}")
-            try:
-                bpy.ops.object.mode_set(mode='POSE')
-            except Exception:
-                pass
+        # Unified anatomical finger roll alignment & primary_rotation_axis = "X"
+        from setup_wizard.rigging.finger_rig import align_metarig_fingers_uniform
+        align_metarig_fingers_uniform(armature, enable_finger_ik=True)
 
+        from setup_wizard.rigging.modifiers import fire_metarig_modifiers
+        fire_metarig_modifiers(armature, context)
         orig_obj_names = set(bpy.data.objects.keys())
         generation_success = False
         try:
@@ -2684,7 +2547,7 @@ def rig_wuthering_waves_character(context=None):
         setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(RigArmatureObj)
 
         # First organize Rigify collections and UI
-        clean_name = extract_clean_character_name(OrigArmature)
+        clean_name = _resolve_wuwa_char_name(OrigArmature, arm_obj=RigArmatureObj)
         organize_rigify_bone_collections(RigArmatureObj, orig_arm_name=OrigArmature, char_name=clean_name)
 
         # Then build Face Rig controls, drivers and widgets
@@ -3119,15 +2982,28 @@ def organize_rigify_bone_collections(rig_obj, orig_arm_name=None, char_name=None
             elif any(k in clean_low for k in ["prop", "weapon", "chibang", "wingcase", "hitcase", "hulu"]):
                 b2c_func(b_name, 21, "Props")
                 bone.hide = False
-            elif any(k in clean_low for k in ["piao", "qunzi", "skirt", "trousers", "cloth", "dress", "ribbon", "sleeve", "strap", "button", "belt", "tail", "shoulder_l_", "shoulder_r_"]):
+            elif any(k in clean_low for k in [
+                "piao", "qunzi", "skirt", "trousers", "cloth", "dress", "ribbon", "sleeve",
+                "strap", "button", "belt", "tail", "shoulder_l_", "shoulder_r_",
+                "shawl", "suit", "cloak", "cape", "coat", "jacket", "scarf", "vest",
+                "collar", "hem", "tassel", "sash", "apron", "overcoat", "hood", "mantle", "cuff",
+            ]):
                 b2c_func(b_name, 22, "Clothes")
                 bone.hide = False
             else:
                 parent_name = bone.parent.name.lower() if bone.parent else ""
+                ancestors_low = []
+                anc = bone.parent
+                while anc is not None:
+                    ancestors_low.append(anc.name.lower())
+                    anc = anc.parent
                 if any(h in parent_name for h in ["head", "neck", "hair", "toufa", "bang", "fringe"]):
                     b2c_func(b_name, 20, "Hair")
                     bone.hide = False
-                elif any(s in parent_name for s in ["pelvis", "spine", "piao", "skirt", "cloth"]):
+                elif any(
+                    any(s in an for s in ["pelvis", "spine", "piao", "skirt", "cloth", "shawl", "suit", "cloak", "cape", "coat", "dress"])
+                    for an in ancestors_low[:3]
+                ):
                     b2c_func(b_name, 22, "Clothes")
                     bone.hide = False
 
@@ -3261,7 +3137,7 @@ def apply_wuwa_bone_collection_visibilities(armature):
         return
 
     collections_to_hide = {
-        "Tweaks", "Pivots & Pins", "Offsets", "Props", "Face (Primary)", "Face (Secondary)",
+        "Tweaks", "Pivots & Pins", "Offsets", "Props", "Face (Primary)",
         "Torso (FK)", "Torso (Tweak)", "Fingers (Detail)", "Fingers (Details)",
         "Arm.L (FK)", "Arm.R (FK)", "Arm.L (Tweak)", "Arm.R (Tweak)",
         "Leg.L (FK)", "Leg.R (FK)", "Leg.L (Tweak)", "Leg.R (Tweak)",
@@ -3269,7 +3145,7 @@ def apply_wuwa_bone_collection_visibilities(armature):
         "Extra", "ORG", "DEF", "MCH", "Deform",
     }
     collections_to_show = {
-        "Face", "Torso (IK)", "Torso", "Fingers", "Arm.L (IK)", "Arm.R (IK)",
+        "Face", "Face (Detail)", "Face (Secondary)", "Torso (IK)", "Torso", "Fingers", "Arm.L (IK)", "Arm.R (IK)",
         "Leg.L (IK)", "Leg.R (IK)", "Root", "Lighting"
     }
 

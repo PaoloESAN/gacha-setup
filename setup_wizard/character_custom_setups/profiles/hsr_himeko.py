@@ -88,6 +88,9 @@ def fix_hsr_jnt_arm_parenting(armature) -> int:
 
 
 def _apply_himeko_jacket_fix(ctx: CharacterSetupContext) -> None:
+    if ctx is not None and ctx.armature is not None:
+        fix_hsr_jnt_arm_parenting(ctx.armature)
+        return
     for obj in bpy.data.objects:
         if obj.type == 'ARMATURE':
             fix_hsr_jnt_arm_parenting(obj)

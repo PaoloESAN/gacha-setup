@@ -30,8 +30,8 @@ for path in paths:
     assert eye_width * 1.4 < center.z - eye_center.z < eye_width * 4.5
     radii = [(p - center).length for p in points]
     assert max(radii) - min(radii) < 1e-5
-    # RootShape.blend's neck ring radius .07, at PGR's scale 1.25.
-    assert abs(min(radii) - .0875) < 1e-5
+    # RootShape.blend's neck ring radius .07, at Genshin's canonical scale 1.65.
+    assert abs(min(radii) - .1155) < 1e-5
     assert eye_width < min(radii) < eye_width * 3
     for name in ('FacePanelRoot', 'FacePanel'):
         assert [c.name for c in rig.data.bones[name].collections] == ['Others']

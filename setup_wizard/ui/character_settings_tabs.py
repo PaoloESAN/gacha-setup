@@ -18,7 +18,18 @@ def has_character_settings(context):
         resolve_settings_armature, detect_armature_game,
     )
     arm = resolve_settings_armature(context)
-    return bool(arm and detect_armature_game(arm) in SUPPORTED_GAMES)
+    if not arm:
+        return False
+    game = detect_armature_game(arm)
+    if not game:
+        return False
+    if game in SUPPORTED_GAMES:
+        return True
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        return game in get_registry_hub().games
+    except Exception:
+        return False
 
 
 def draw_character_settings_tabs(layout, context):
@@ -62,10 +73,65 @@ def _original_bone_layers_draw():
     return namespace['draw']
 
 
+_STANDARD_RIGIFY_COLLECTIONS = frozenset({
+    'Face', 'Face (Primary)', 'Face (Secondary)', 'Face (Detail)',
+    'Torso', 'Torso (IK)', 'Torso (FK)', 'Torso (Tweak)',
+    'Arm.L (IK)', 'Arm.R (IK)', 'Arm.L (FK)', 'Arm.R (FK)',
+    'Leg.L (IK)', 'Leg.R (IK)', 'Leg.L (FK)', 'Leg.R (FK)',
+    'Fingers', 'Fingers (Detail)', 'Root', 'Hair', 'Clothes',
+})
+
+_INTERNAL_COLLECTION_HINTS = ('internal', 'mch', 'org', 'def')
+
+
+def _is_internal_collection_name(name: str) -> bool:
+    low = (name or '').strip().lower()
+    if low in ('mch', 'org', 'def', 'other', 'others'):
+        return True
+    return any(low.startswith(p) or f' {p}' in low or f'_{p}' in low for p in _INTERNAL_COLLECTION_HINTS)
+
+
+def _draw_custom_bone_collections(layout, arm):
+    """Fallback Rig Layers renderer for non-Rigify custom rigs (e.g. extension rigs)."""
+    colls = getattr(getattr(arm, 'data', None), 'collections', None)
+    if not colls:
+        layout.label(text='No bone collections found', icon='INFO')
+        return
+    primary = []
+    internal = []
+    for c in colls:
+        if not getattr(c, 'bones', None):
+            continue
+        if _is_internal_collection_name(c.name):
+            internal.append(c)
+        else:
+            primary.append(c)
+    if not primary and not internal:
+        layout.label(text='No bone collections found', icon='INFO')
+        return
+    col = layout.column(align=True)
+    for c in primary:
+        row = col.row(align=True)
+        row.prop(c, 'is_visible', toggle=True, text=c.name)
+        row.prop(c, 'is_solo', toggle=True, text='★')
+    if internal:
+        col.separator()
+        for c in internal:
+            row = col.row(align=True)
+            row.prop(c, 'is_visible', toggle=True, text=c.name)
+            row.prop(c, 'is_solo', toggle=True, text='★')
+
+
 def draw_bone_layers(layout, arm):
     if getattr(arm, 'type', None) != 'ARMATURE':
         layout.label(text='This character has no armature', icon='INFO')
         return
+    colls = getattr(getattr(arm, 'data', None), 'collections', None)
+    if colls is not None:
+        names = {c.name for c in colls}
+        if names and not (names & _STANDARD_RIGIFY_COLLECTIONS):
+            _draw_custom_bone_collections(layout, arm)
+            return
     # The original Blender 3.x draw uses active_object directly. Resolving the
     # character first also keeps that layout working when a mesh is selected.
     _original_bone_layers_draw()(

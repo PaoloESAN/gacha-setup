@@ -78,8 +78,8 @@ def invoke_next_step(
         file_path_to_cache=None, 
         game_type: str=GameType.GENSHIN_IMPACT.name):
     path_to_setup_wizard_folder = os.path.dirname(os.path.abspath(__file__))
-    file = open(f'{path_to_setup_wizard_folder}/config.json')
-    config = json.load(file)
+    with open(f'{path_to_setup_wizard_folder}/config.json', encoding='utf-8') as file:
+        config = json.load(file)
 
     if current_step_idx == 1:
         clear_cache()
@@ -114,6 +114,135 @@ def invoke_next_step(
         invoke_next_step(current_step_idx + 1)
 
 
+_CONFIG_UI_CACHE = {'mtime': None, 'data': None}
+
+
+def _load_config_ui():
+    path_to_setup_wizard_folder = os.path.dirname(os.path.abspath(__file__))
+    config_path = os.path.join(path_to_setup_wizard_folder, 'config_ui.json')
+    try:
+        mtime = os.path.getmtime(config_path)
+    except OSError:
+        mtime = None
+    if _CONFIG_UI_CACHE['data'] is not None and _CONFIG_UI_CACHE['mtime'] == mtime:
+        return _CONFIG_UI_CACHE['data']
+    with open(config_path, encoding='utf-8') as file:
+        data = json.load(file)
+    _CONFIG_UI_CACHE['mtime'] = mtime
+    _CONFIG_UI_CACHE['data'] = data
+    return data
+
+
+_ACTIVE_EXTENSION_SHADER_OVERRIDE = ""
+
+
+def set_active_extension_shader_override(shader_id: str = ""):
+    """Pin an extension shader ID for the duration of an isolated worker run."""
+    global _ACTIVE_EXTENSION_SHADER_OVERRIDE
+    _ACTIVE_EXTENSION_SHADER_OVERRIDE = str(shader_id or "").strip()
+
+
+def _resolve_active_extension_shader_def(game_type):
+    """Return the active non-builtin ShaderDefinition for ``game_type``, or None."""
+    try:
+        from setup_wizard import api as sw_api
+
+        hub = sw_api.get_registry_hub()
+        game = str(game_type or "").strip().upper()
+        if _ACTIVE_EXTENSION_SHADER_OVERRIDE:
+            sdef = hub.shaders.get(_ACTIVE_EXTENSION_SHADER_OVERRIDE)
+            if sdef is not None and not sdef.builtin and (not game or sdef.applies_to_game(game)):
+                return sdef
+            return None
+
+        scene = getattr(bpy.context, "scene", None)
+        if not game and scene is not None:
+            game = str(getattr(scene, "game_type_dropdown", "") or "").strip().upper()
+        if game in ("GENSHIN_IMPACT", "MILASTRA_WONDERLAND"):
+            explicit_ov = str(getattr(scene, "gi_shader_type", "") or "") if scene is not None else ""
+        elif game == "ZENLESS_ZONE_ZERO":
+            explicit_ov = str(getattr(scene, "zzz_shader_type", "") or "") if scene is not None else ""
+        elif game == "SILVER_PALACE":
+            explicit_ov = str(getattr(scene, "sp_shader_type", "") or "") if scene is not None else ""
+        else:
+            explicit_ov = str(getattr(scene, "gacha_ext_shader_override", "") or "") if scene is not None else ""
+        sid = sw_api.materials.resolve_effective_extension_shader_id(game, explicit_ov)
+        if not sid:
+            return None
+        sdef = hub.shaders.get(sid)
+        if sdef is not None and not sdef.builtin:
+            return sdef
+    except Exception:
+        pass
+    return None
+
+
+def _maybe_apply_extension_shader_non_isolated(game_type, file_directory=None):
+    """Apply a user-selected non-builtin extension shader at the end of a non-isolated setup."""
+    try:
+        from setup_wizard import api as sw_api
+        if sw_api.isolation.is_in_worker():
+            return
+        scene = bpy.context.scene
+        game = str(game_type or getattr(scene, "game_type_dropdown", "") or "")
+        if game in ("GENSHIN_IMPACT", "MILASTRA_WONDERLAND"):
+            explicit_ov = str(getattr(scene, "gi_shader_type", "") or "")
+        elif game == "ZENLESS_ZONE_ZERO":
+            explicit_ov = str(getattr(scene, "zzz_shader_type", "") or "")
+        elif game == "SILVER_PALACE":
+            explicit_ov = str(getattr(scene, "sp_shader_type", "") or "")
+        else:
+            explicit_ov = str(getattr(scene, "gacha_ext_shader_override", "") or "")
+        selected_shader_id = sw_api.materials.resolve_effective_extension_shader_id(game, explicit_ov)
+        if not selected_shader_id:
+            return
+        armatures = [
+            o for o in scene.objects
+            if o.type == "ARMATURE"
+            and not any(k in o.name.lower() for k in ("lighting", "facerig", "eyerig", "metarig", "wgt"))
+        ]
+        target_arm = max(armatures, key=lambda o: len(o.data.bones), default=None)
+        if target_arm is None:
+            return
+        tex_dir = file_directory or scene.get("setup_wizard_imported_model_dir") or None
+        res = sw_api.materials.apply_shader_to_character(
+            bpy.context,
+            target_arm,
+            selected_shader_id,
+            game_id=game,
+            textures_dir=tex_dir,
+        )
+        # Built-in game compositors (e.g. NTE YH Shader compositor) are tuned for the
+        # built-in shader; disable them when a non-builtin extension shader is active
+        # unless the shader explicitly sets metadata={"use_game_compositor": True}.
+        try:
+            sdef = sw_api.get_registry_hub().shaders.get(selected_shader_id)
+            if sdef is not None and sdef.skips_compositor:
+                if hasattr(scene, "compositing_node_group") and scene.compositing_node_group is not None:
+                    scene.compositing_node_group.nodes.clear()
+                    scene.compositing_node_group = None
+                if hasattr(scene, "render") and hasattr(scene.render, "use_compositing"):
+                    scene.render.use_compositing = False
+                if hasattr(scene, "use_nodes"):
+                    scene.use_nodes = False
+        except Exception:
+            pass
+        print(f"[GACHA SETUP] Applied extension shader '{selected_shader_id}': {res}")
+    except Exception as exc:
+        print(f"[GACHA SETUP] Extension shader apply notice: {exc!r}")
+    finally:
+        try:
+            from setup_wizard.api.events import emit_event
+            emit_event(
+                "character_setup_finished",
+                game_id=game_type,
+                character_directory=file_directory or "",
+                context=bpy.context,
+            )
+        except Exception:
+            pass
+
+
 def invoke_next_step_ui(
         high_level_step_name, 
         current_step_index, 
@@ -145,10 +274,7 @@ def invoke_next_step_ui(
             game_type = GameType.GENSHIN_IMPACT.name
 
     print(f"[DEBUG] invoke_next_step_ui called: high_level_step_name='{high_level_step_name}', current_step_index={current_step_index}, game_type='{game_type}', file_directory='{file_directory}'")
-    path_to_setup_wizard_folder = os.path.dirname(os.path.abspath(__file__))
-
-    file = open(f'{path_to_setup_wizard_folder}/config_ui.json')
-    config = json.load(file)
+    config = _load_config_ui()
     ui_order = config.get(UI_ORDER_CONFIG_KEY, {})
     high_level_step_list = ui_order.get(high_level_step_name)
 
@@ -166,6 +292,8 @@ def invoke_next_step_ui(
 
     if not high_level_step_list or current_step_index >= len(high_level_step_list) - 1:
         print(f"[DEBUG] Reached end of step list or high_level_step_list is empty. Returning.")
+        if high_level_step_list and current_step_index >= len(high_level_step_list) - 1:
+            _maybe_apply_extension_shader_non_isolated(game_type, file_directory)
         return
 
     component_name = high_level_step_list[current_step_index + 1]
@@ -179,18 +307,39 @@ def invoke_next_step_ui(
             file_directory=file_directory,
         )
         return
+
+    active_ext_shader = _resolve_active_extension_shader_def(game_type)
+    if active_ext_shader is not None and active_ext_shader.should_skip_step(component_name):
+        print(
+            f"[GACHA SETUP] Skipping step '{component_name}' "
+            f"(skip_pipeline_steps on shader '{active_ext_shader.id}')"
+        )
+        invoke_next_step_ui(
+            high_level_step_name,
+            current_step_index + 1,
+            game_type=game_type,
+            file_directory=file_directory,
+        )
+        return
+
     print(f"[DEBUG] Next component to execute: '{component_name}' at index {current_step_index + 1}")
     operator_to_execute = ComponentFunctionFactory.create_component_function(component_name)
     print(f"[DEBUG] Executing operator: {operator_to_execute}")
 
-    result = operator_to_execute(
-        'EXEC_DEFAULT',
+    op_kwargs = dict(
         next_step_idx=current_step_index + 1,
         invoker_type='invoke_next_step_ui',
         high_level_step_name=high_level_step_name,
         game_type=game_type,
         file_directory=file_directory or '',
     )
+    if component_name == 'rig_character' and active_ext_shader is not None:
+        if active_ext_shader.skips_lighting_panel:
+            op_kwargs['skip_lighting_panel'] = True
+        if active_ext_shader.skips_face_rig:
+            op_kwargs['skip_face_rig'] = True
+
+    result = operator_to_execute('EXEC_DEFAULT', **op_kwargs)
 
 
 _ACTIVE_CHARACTER_DIRECTORY = ""
@@ -549,8 +698,6 @@ class ComponentFunctionFactory:
             return bpy.ops.zenless_zone_zero.setup_bloom
         elif component_name == 'set_up_armtwist_bone_constraints':
             return bpy.ops.genshin.set_up_armtwist_bone_constraints
-        elif component_name == 'clear_cache_operator':
-            return bpy.ops.genshin.clear_cache_operator
         elif component_name == 'change_bpy_context':
             return bpy.ops.genshin.change_bpy_context
         elif component_name == 'join_meshes_on_armature':

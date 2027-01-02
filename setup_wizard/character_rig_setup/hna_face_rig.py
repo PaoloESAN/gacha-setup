@@ -65,6 +65,12 @@ def bind_hna_iris_scale(arm, context):
         scale.subtarget = f'Eye-Scale-Control.{side}'
         scale.owner_space = scale.target_space = 'LOCAL'
         mechanism.bone.hide = True
+        if hasattr(arm.data, 'collections'):
+            other = arm.data.collections.get('Other') or arm.data.collections.new('Other')
+            other.is_visible = False
+            for collection in list(mechanism.bone.collections):
+                collection.unassign(mechanism.bone)
+            other.assign(mechanism.bone)
     context.view_layer.update()
 
 

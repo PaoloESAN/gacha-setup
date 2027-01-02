@@ -154,6 +154,12 @@ def register():
             # category="Others",                    # Opcional: usa "Others" por defecto (recomendado)
             wizard_operator="my_game.setup",        # Opcional: omitir si solo usas below_game_selector
             model_formats=("fbx", "uemodel"),
+            # Opcional: define tus propios pasos en Manual -> Basic Steps (oculta los genéricos y Advanced Steps)
+            manual_steps=(
+                sw_api.ManualStepSpec("my_game.import_model", "Import Model", "IMPORT"),
+                sw_api.ManualStepSpec("my_game.setup_rig", "Build Rig", "OUTLINER_OB_ARMATURE"),
+            ),
+            # O usa show_manual_setup=False para ocultar el panel Manual por completo para este juego
             icon_path=str(ROOT / "assets/icon.png"),    # Opcional: icono en el Selector de Juegos
             change_logo=str(ROOT / "assets/logo.png"),  # Opcional: reemplaza el logo superior izquierdo
         )
@@ -195,6 +201,10 @@ rig = sw_api.rig.run_base_rig(
     on_after_rig=lambda rig, ctx: None,  # Añade aquí tus huesos/facerig/físicas propias
 )
 ```
+
+:::tip[Rigs propios (sin Rigify)]
+Si tu juego construye su propio rig con colecciones de huesos de Blender 4+ en lugar de Rigify, solo llama a `sw_api.character.stamp_game(rig, GAME_ID, char_name)`. La pestaña **Rig Layers** de Character Settings detectará y mostrará automáticamente todas sus colecciones no vacías con botones de visibilidad + solo (`★`), separando abajo las colecciones internas/debug (`99 Internal`, `MCH`, `ORG`, `DEF`).
+:::
 
 ---
 
@@ -475,4 +485,42 @@ Seguros dentro de `Panel.draw()` y `SettingsSectionSpec.draw_callback`.
 | `sw_api.engine.apply_goo_link_variants(mat)` | Cambia enlaces de shader a nodos nativos de Goo Engine en un material. |
 | `sw_api.engine.setup_compositor(context, mode)` | Configura el preset de compositor de escena. |
 | `sw_api.isolation.launch_job(context, ...)` | Ejecuta el setup de tu juego en el worker aislado oficial (log, caché y guardado automático). |
-| `scope.register_extension_updater(ExtensionUpdateSource(...))` | Conecta tu extensión al botón unificado **Check for Updates** mediante GitHub Releases. |
+| `scope.register_extension_updater(ExtensionUpdateSource(...))` | Añade un botón **Check for Updates** (y **Update** / **Open**) directamente en la tarjeta de tu extensión dentro de **Global Settings → Extensions**. |
+
+### Multishaders Universales (`game_id="*"`) y Secciones Filtradas por Shader
+
+Registra un único `ShaderDefinition` para **todos los juegos** (los 11 integrados y cualquier juego nuevo de extensión) usando `game_id="*"` (o un subconjunto con `game_ids=(...)`), y combínalo con una `SettingsSectionSpec` filtrada por shader:
+
+```python
+scope.register_shader(
+    sw_api.ShaderDefinition(
+        id="my_universal_toon",
+        game_id="*",  # aparece en todos los juegos + Global Settings → Universal Multishader
+        display_name="My Universal Toon",
+        blend_path=str(Path(__file__).parent / "shaders" / "universal.blend"),
+        role_templates={"body": "U_Body", "hair": "U_Hair", "face": "U_Face"},
+        on_apply_shader=adapt_channels_for_game,  # opcional (armature, meshes, materials, game_id, context)
+    )
+)
+scope.register_settings_section(
+    sw_api.SettingsSectionSpec(
+        id="my_universal_toon_ui",
+        game_id="*",
+        title="Universal Toon",
+        shader_ids=("my_universal_toon",),  # solo aparece en rigs que usen este shader
+        draw_callback=draw_toon_settings,
+    )
+)
+```
+
+### Readiness, Eventos de Ciclo de Vida y Mapa Universal de Huesos
+
+| API | Qué hace |
+| --- | --- |
+| `sw_api.version` / `sw_api.is_ready()` / `sw_api.supports(feature)` | Consulta la versión del addon, si está listo y sus capacidades (`"multishader"`, `"events"`, `"rig.universal_controls"`, etc.). |
+| `sw_api.when_ready(callback, extension_id=EXT_ID)` | Ejecuta `callback()` al instante si Gacha Setup ya está listo o lo encola hasta que termine `setup_wizard.register()` (sin timers manuales). |
+| `scope.on(event, cb)` / `scope.off(event, cb)` / `sw_api.emit(event, ...)` | Suscripción a eventos (`"api_ready"`, `"character_setup_finished"`, `"rig_generated"`, `"materials_applied"`, `"character_selected"`, `"animation_imported"`). Se limpian automáticamente con `scope.unregister_all()`. |
+| `sw_api.rig.get_control(rig, name)` | Resuelve controles canónicos (`"hand.L"`, `"head"`, `"hips"`, `"torso"`, `"foot.R"`, etc.) en cualquier rig. |
+| `sw_api.rig.get_controls(rig, group=...)` | Devuelve `{name: PoseBone}` para `"fingers"`, `"fingers.L"`, `"fingers.R"`, `"arms"`, `"legs"`, `"ik"`, `"fk"`, `"torso"`, `"face"` o `"all"`. |
+| `sw_api.validate_extension(EXT_ID)` | Valida los **16 registros** del `RegistryHub` (incluyendo extensiones de solo reglas, resolvers o `Lights+`). |
+

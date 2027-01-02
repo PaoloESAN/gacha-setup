@@ -36,6 +36,32 @@ def should_auto_cleanup():
     return True
 
 
+SETUP_LOG_TEXT_NAME = "Gacha_Setup_Log"
+
+
+def store_setup_log_text(log_path, extra_header=""):
+    """Store the isolated setup log inside a Blender Text datablock so it survives temp cleanup."""
+    content = ""
+    if log_path and os.path.isfile(log_path):
+        try:
+            content = Path(log_path).read_text(encoding="utf-8", errors="replace")
+        except Exception as exc:
+            content = f"Could not read log file '{log_path}': {exc}\n"
+    if not content and not extra_header:
+        return None
+    text = bpy.data.texts.get(SETUP_LOG_TEXT_NAME)
+    if text is None:
+        text = bpy.data.texts.new(SETUP_LOG_TEXT_NAME)
+    text.clear()
+    payload = f"{extra_header}\n{content}" if extra_header else content
+    text.write(payload)
+    try:
+        text.use_fake_user = False
+    except Exception:
+        pass
+    return text
+
+
 def draw_setup_status_box(sub_layout, context, column):
     """Draws execution status and cancel/open log buttons in wizard UI panels."""
     is_running = getattr(context.scene, "gacha_setup_is_running", False) and _ACTIVE_JOB is not None
@@ -57,7 +83,10 @@ def draw_setup_status_box(sub_layout, context, column):
                 else "CHECKMARK"
             )
             status_row.label(text=status_txt[:50], icon=icon)
-            if "error" in status_txt.lower() or "failed" in status_txt.lower():
+            has_text = bpy.data.texts.get(SETUP_LOG_TEXT_NAME) is not None
+            last_log = getattr(context.scene, "gacha_setup_last_log", "")
+            has_file = bool(last_log and os.path.isfile(last_log))
+            if has_text or has_file:
                 status_row.operator(
                     "hoyoverse.open_isolated_setup_log", text="", icon="TEXT"
                 )
@@ -89,11 +118,19 @@ def snapshot_settings(scene, game_type=""):
     current_game = game_type or getattr(scene, "game_type_dropdown", "ZENLESS_ZONE_ZERO")
     from setup_wizard.utils.genshin_shader_selection import get_genshin_shader_selection
     from setup_wizard.utils.sp_shader_selection import get_sp_shader_selection
+    preferred_shader_id = ""
+    try:
+        from setup_wizard.core.user_store import UserConfigStore
+        preferred_shader_id = UserConfigStore().get_preferred_shader(current_game) or ""
+    except Exception:
+        preferred_shader_id = ""
     values = {
         "game_type": current_game,
         "sp_shader_type": get_sp_shader_selection(scene),
         "gi_shader_type": get_genshin_shader_selection(scene),
         "zzz_shader_type": getattr(scene, "zzz_shader_type", "LEGACY"),
+        "ext_shader_override": getattr(scene, "gacha_ext_shader_override", "DEFAULT"),
+        "preferred_shader_id": preferred_shader_id,
         "enable_hair_clothes_physics": physics,
         "hair_physics_influence": hair,
         "clothes_physics_influence": clothes,
@@ -151,6 +188,18 @@ def cancel_job():
     return True
 
 
+def _get_current_addon_version():
+    """Return the current setup_wizard version string (e.g. '4.0.0')."""
+    try:
+        import setup_wizard
+        ver = tuple(getattr(setup_wizard, "bl_info", {}).get("version", ()))
+        if ver:
+            return ".".join(str(x) for x in ver)
+    except Exception:
+        pass
+    return ""
+
+
 def launch_job(
     context,
     operator,
@@ -174,6 +223,50 @@ def launch_job(
         archive_file = selected_model_file
     elif character_dir and is_archive_file(character_dir):
         archive_file = character_dir
+
+    # Compute the raw source path BEFORE archive extraction for cache lookup.
+    raw_source_path = archive_file or selected_model_file or character_dir or ""
+    if raw_source_path:
+        raw_source_path = os.path.abspath(bpy.path.abspath(raw_source_path))
+
+    settings_snapshot = snapshot_settings(context.scene, game_type=game_type)
+    effective_game = game_type or settings_snapshot.get("game_type", "")
+    current_version = _get_current_addon_version()
+
+    try:
+        from setup_wizard.core.paths import (
+            build_setup_cache_signature,
+            find_cached_library_entry,
+        )
+        from setup_wizard.services import character_library
+
+        cache_signature = build_setup_cache_signature(effective_game, settings_snapshot)
+        if raw_source_path and current_version:
+            cached_entry = find_cached_library_entry(
+                character_library.read_catalog(),
+                source_path=raw_source_path,
+                game_type=effective_game,
+                addon_version=current_version,
+                setup_signature=cache_signature,
+                blender_version=tuple(bpy.app.version),
+            )
+            if cached_entry is not None:
+                try:
+                    character_library.append_character(cached_entry, context, link=False)
+                    label = cached_entry.get("label") or cached_entry.get("name", "Character")
+                    if hasattr(bpy.types.Scene, "gacha_setup_status"):
+                        context.scene.gacha_setup_status = f"Loaded cached character: {label}"
+                    if operator:
+                        operator.report(
+                            {"INFO"},
+                            f"Loaded cached character '{label}' (v{current_version}) from library.",
+                        )
+                    return {"FINISHED"}
+                except Exception as cache_exc:
+                    print(f"[GACHA SETUP] Cache load notice (re-running setup): {cache_exc}")
+    except Exception as lookup_exc:
+        cache_signature = None
+        print(f"[GACHA SETUP] Cache lookup notice: {lookup_exc}")
 
     job_dir = Path(tempfile.mkdtemp(prefix="GachaSetup_"))
 
@@ -202,7 +295,7 @@ def launch_job(
 
     if not character_dir or not os.path.isdir(character_dir):
         if operator:
-            operator.report({"ERROR"}, "Please select a valid character folder, archive (.zip/.7z), or model file.")
+            operator.report({"ERROR"}, "Please select a valid character folder, archive (.zip/.7z/.rar), or model file.")
         try:
             shutil.rmtree(job_dir, ignore_errors=True)
         except Exception:
@@ -229,7 +322,28 @@ def launch_job(
     result_path = job_dir / "character_result.blend"
     log_path = job_dir / "isolated_blender.log"
 
-    job = snapshot_settings(context.scene, game_type=game_type)
+    job = dict(settings_snapshot)
+    from setup_wizard.services.isolation.job_payload import (
+        collect_extension_context,
+        resolve_wizard_operator,
+    )
+    from setup_wizard.extensions.loader import get_default_extensions_dir
+
+    enabled_addons = []
+    try:
+        enabled_addons = list(bpy.context.preferences.addons.keys())
+    except Exception:
+        pass
+    ext_ctx = collect_extension_context(
+        extension_dirs=[str(get_default_extensions_dir())],
+        enabled_addon_modules=enabled_addons,
+        rigger_settings=job.get("rigger_settings"),
+    )
+    try:
+        wizard_op = resolve_wizard_operator(game_type or job.get("game_type", ""))
+    except KeyError:
+        wizard_op = ""
+
     job.update(
         {
             "character_directory": character_dir,
@@ -240,6 +354,8 @@ def launch_job(
             "gacha_addon_parent": addon_parent,
             "status_path": str(status_path),
             "result_path": str(result_path),
+            "wizard_operator": wizard_op,
+            **ext_ctx,
         }
     )
     if extra_job_data:
@@ -285,9 +401,12 @@ def launch_job(
         "log_path": str(log_path),
         "log_handle": log_handle,
         "originating_scene_name": context.scene.name,
-        "game_type": game_type or job.get("game_type", ""),
+        "game_type": effective_game,
         "is_archive": bool(archive_file) or bool(job.get("is_archive", False)),
         "character_directory": character_dir,
+        "source_path": raw_source_path,
+        "addon_version": current_version,
+        "setup_signature": cache_signature,
     }
 
     scene = context.scene
@@ -356,6 +475,15 @@ def _poll_job():
     job_dir = _ACTIVE_JOB["job_dir"]
     status = _read_status(_ACTIVE_JOB["status_path"])
 
+    # Always store the setup log in a Blender Text datablock before any temp cleanup.
+    try:
+        extra_hdr = ""
+        if status.get("traceback"):
+            extra_hdr = f"=== STATUS: {status.get('state')} ===\n{status.get('traceback')}\n=== WORKER LOG ==="
+        store_setup_log_text(_ACTIVE_JOB.get("log_path", ""), extra_header=extra_hdr)
+    except Exception as log_err:
+        print(f"[GACHA SETUP] Could not store setup log text: {log_err}")
+
     if status.get("state") == "SUCCESS" and os.path.isfile(result_path):
         try:
             manifest_collections = status.get("collections", [])
@@ -370,9 +498,40 @@ def _poll_job():
                 character_directory=_ACTIVE_JOB.get('character_directory', ''),
             )
             if rig_stats.get('rig_ui_errors'):
-                scene.gacha_setup_status = "Setup completed; some Rig UI panels could not be loaded. Check the log."
-            else:
-                scene.gacha_setup_status = "Setup completed successfully."
+                print(f"[GACHA SETUP] Rig UI notices: {rig_stats.get('rig_ui_errors')}")
+            scene.gacha_setup_status = "Setup completed successfully."
+
+            # Optionally save a copy of the finished .blend under <saved_blends_directory>/<short_name>/
+            # and register it in the Select Character library automatically.
+            try:
+                from setup_wizard.core.paths import (
+                    build_saved_blend_destination,
+                    normalize_source_path,
+                )
+                from setup_wizard.core.user_store import UserConfigStore
+                from setup_wizard.services import character_library
+
+                prefs = UserConfigStore().load_general_prefs()
+                saved_parent = (prefs.saved_blends_directory or "").strip()
+                if saved_parent:
+                    char_label = (
+                        (manifest_collections[0] if manifest_collections else "")
+                        or Path(_ACTIVE_JOB.get("character_directory", "")).name
+                        or "Character"
+                    )
+                    dest = build_saved_blend_destination(saved_parent, effective_game_type, char_label)
+                    if dest is not None:
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(result_path, dest)
+                        metadata = {
+                            "source_path": normalize_source_path(_ACTIVE_JOB.get("source_path", "")),
+                            "addon_version": _ACTIVE_JOB.get("addon_version") or _get_current_addon_version(),
+                            "setup_signature": _ACTIVE_JOB.get("setup_signature"),
+                        }
+                        character_library.add_blend(str(dest), effective_game_type, metadata=metadata)
+                        print(f"[GACHA SETUP] Saved character .blend to '{dest}' and added to Select Character library.")
+            except Exception as save_err:
+                print(f"[GACHA SETUP] Saved .blend library notice: {save_err}")
 
             # Pack textures if imported from an archive (.zip/.7z) OR if any image still
             # references a file inside job_dir before we delete job_dir.
@@ -585,8 +744,35 @@ def append_result(
     imported_texts = [text for text in bpy.data.texts if text not in existing_texts]
     rig_stats = rig_ui_manager.initialize_rig_uis(all_imported_objects, texts=imported_texts)
 
+    # Check if the imported character uses a non-builtin extension shader.
+    # Built-in game compositors (e.g. NTE YH Shader compositor) are tuned for the
+    # game's built-in shader and should NOT be forced onto extension shaders unless
+    # the shader explicitly opts in via metadata={"use_game_compositor": True}.
+    skip_game_compositor = False
+    try:
+        from setup_wizard import api as sw_api
+        hub = sw_api.get_registry_hub()
+        for obj in all_imported_objects:
+            if obj and obj.type == "ARMATURE":
+                active_sid = str(
+                    obj.get("gacha_active_shader_id")
+                    or (obj.data.get("gacha_active_shader_id") if getattr(obj, "data", None) else "")
+                    or ""
+                ).strip()
+                if active_sid:
+                    sdef = hub.shaders.get(active_sid)
+                    if sdef is not None and sdef.skips_compositor:
+                        skip_game_compositor = True
+                        break
+    except Exception:
+        pass
+
     # 3. Synchronize scene-level settings (Color Management, EEVEE SSR, Compositor nodes)
-    sync_scene_environment(target_scene=target, game_type=game_type)
+    sync_scene_environment(
+        target_scene=target,
+        game_type=game_type,
+        skip_compositor=skip_game_compositor,
+    )
 
     # 4. Exclude and hide widget collections (unchecks the viewport checkbox in outliner)
     exclude_widget_collections(target)
@@ -688,7 +874,7 @@ def exclude_widget_collections(scene=None):
             pass
 
 
-def sync_scene_environment(target_scene=None, game_type=""):
+def sync_scene_environment(target_scene=None, game_type="", *, skip_compositor: bool = False):
     """
     Synchronizes scene-level configurations to the main active Blender scene:
     1. Color Management: Standard view transform and sRGB display device.
@@ -757,18 +943,24 @@ def sync_scene_environment(target_scene=None, game_type=""):
             scene.render.fps = 60
         if gt in ("GENSHIN_IMPACT", "NEVERNESS_TO_EVERNESS"):
             scene.render.film_transparent = False
+        if gt == "SILVER_PALACE":
+            from ...sp_shader import rescue
+            rescue.restore_all()
+            for o in scene.objects:
+                if o.type == "ARMATURE" and o.get("_sp_control"):
+                    rescue.protect(o["_sp_control"])
+            if any(o.get("_sp_control") for o in scene.objects if o.type == "ARMATURE"):
+                from ...sp_shader.shadows import configure_preview
+                configure_preview(scene, bpy.context.screen)
     except Exception as ex:
         print(f"[GACHA SETUP] Render settings notice: {ex}")
 
-    if gt == "SILVER_PALACE" and any(o.get("_sp_control") for o in scene.objects if o.type == "ARMATURE"):
-        from ...sp_shader.shadows import configure_preview
-        configure_preview(scene, bpy.context.screen)
-
     # 4. Compositor Post-Processing Nodes
-    try:
-        _setup_scene_compositor(scene, game_type)
-    except Exception as ex:
-        print(f"[GACHA SETUP] Compositor sync notice: {ex}")
+    if not skip_compositor:
+        try:
+            _setup_scene_compositor(scene, game_type)
+        except Exception as ex:
+            print(f"[GACHA SETUP] Compositor sync notice: {ex}")
 
 
 def _setup_scene_compositor(scene, game_type):
@@ -788,7 +980,7 @@ def _setup_scene_compositor(scene, game_type):
 
     if gt == "WUTHERING_WAVES":
         try:
-            from setup_wizard.misc_final_steps import setup_wuwa_compositor_nodes
+            from setup_wizard.operators.misc_final_steps import setup_wuwa_compositor_nodes
             setup_wuwa_compositor_nodes(scene=scene)
             print("[GACHA SETUP] Configured Wuthering Waves Compositor nodes in main scene.")
         except Exception as exc:
@@ -796,7 +988,7 @@ def _setup_scene_compositor(scene, game_type):
 
     elif gt == "ARKNIGHTS_ENDFIELD":
         try:
-            from setup_wizard.misc_final_steps import setup_ake_compositor_nodes
+            from setup_wizard.operators.misc_final_steps import setup_ake_compositor_nodes
             setup_ake_compositor_nodes(scene=scene)
             # Setup AKE World environment nodes if available
             world = scene.world

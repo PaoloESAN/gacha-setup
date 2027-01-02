@@ -11,7 +11,7 @@ from bpy.types import Operator
 from bpy_extras.io_utils import ImportHelper
 
 from setup_wizard.domain.game_types import GameType
-from setup_wizard.genshin_import_character_model import (
+from setup_wizard.operators.genshin_import_character_model import (
     SHADER_COLOR_ATTRIBUTE_NAME,
     _execute_fbx_import,
     clear_armature_pose,
@@ -513,6 +513,7 @@ def _fix_milastra_missing_mat_json_defaults():
         if "outlines" in m_low and pt:
             diff_node = nt.nodes.get("Main_Diffuse")
             is_face_outline = "face" in m_low
+            is_hair_outline = "hair" in m_low
             is_basebody_outline = "basebody body" in m_low
             is_basebody_mask = (
                 is_basebody_outline
@@ -527,8 +528,33 @@ def _fix_milastra_missing_mat_json_defaults():
             )
             darken_node = nt.nodes.get("Milastra_Outline_Darken")
 
+            # Milastra hair is customizable/dyable: base Hair Mat.json often keeps a placeholder
+            # warm brown _OutlineColor (e.g. 0.55, 0.39, 0.25) that renders bright orange on dark/dyed hair.
+            # Derive Hair Outlines directly from darkened Main_Diffuse.Color so outlines match any hair dye.
+            hair_dark_out_sock = None
+            if is_hair_outline and has_diffuse_color:
+                hair_mult = nt.nodes.get("Milastra_Hair_Outline_Mult")
+                if hair_mult is None:
+                    hair_mult = nt.nodes.new("ShaderNodeMix")
+                    hair_mult.name = "Milastra_Hair_Outline_Mult"
+                    hair_mult.data_type = "RGBA"
+                    hair_mult.blend_type = "MULTIPLY"
+                    hair_mult.inputs[0].default_value = 1.0
+                    hair_mult.inputs[7].default_value = (0.35, 0.35, 0.35, 1.0)
+                    hair_mult.location = (diff_node.location.x + 220, diff_node.location.y - 180)
+                    nt.links.new(diff_node.outputs["Color"], hair_mult.inputs[6])
+                hair_dark_out_sock = hair_mult.outputs[2]
+
             for inp in pt.inputs:
                 if not inp.name.startswith("Outline Color"):
+                    continue
+                if hair_dark_out_sock is not None:
+                    try:
+                        for l in list(inp.links):
+                            nt.links.remove(l)
+                        nt.links.new(hair_dark_out_sock, inp)
+                    except Exception:
+                        pass
                     continue
                 # Case A: Already linked — bypass legacy Milastra_Outline_Darken back to raw Main_Diffuse.Color
                 if inp.links:
@@ -600,10 +626,135 @@ def _fix_milastra_missing_mat_json_defaults():
                         pass
 
 
-def _fix_milastra_alpha_cutout_materials():
-    """Enable PrimoToon alpha cutout on Milastra materials whose Diffuse has transparent black cutout regions (e.g. ArmAcc flower petals)."""
+def _get_milastra_shader_node(nt):
+    """Return PrimoToon or Starriia/Festivity Genshin shader group node on a material."""
+    if not nt:
+        return None
+    for name in ("PrimoToon", "HoYoverse - Genshin Body", "HoYoverse - Genshin Face", "HoYoverse - Genshin Hair"):
+        n = nt.nodes.get(name)
+        if n:
+            return n
+    for n in nt.nodes:
+        if n.type == "GROUP" and n.node_tree:
+            low = n.node_tree.name.lower()
+            if any(k in low for k in ("primotoon", "genshin", "hoyoverse")):
+                return n
+    return None
+
+
+def _get_milastra_diffuse_node(nt, is_face: bool = False):
+    """Return the Diffuse image texture node on PrimoToon or Starriia/Festivity materials."""
+    if not nt:
+        return None
+    prefs = (
+        ("Face_Diffuse", "Main_Diffuse", "Body_Diffuse_UV0")
+        if is_face
+        else ("Main_Diffuse", "Body_Diffuse_UV0", "Hair_Diffuse_UV0", "Face_Diffuse")
+    )
+    for name in prefs:
+        n = nt.nodes.get(name)
+        if n and n.type == "TEX_IMAGE":
+            return n
+    return None
+
+
+def _load_milastra_mat_json_alpha_info(extract_dir: str):
+    """Return dict[stem_lower -> (keywords_upper_set, floats_dict)] from *_Mat.json files."""
+    info = {}
+    if not extract_dir or not os.path.isdir(extract_dir):
+        return info
+    import json
+    for jp in glob.glob(os.path.join(extract_dir, "**", "*.json"), recursive=True):
+        bn = os.path.basename(jp)
+        if bn.startswith("._"):
+            continue
+        try:
+            with open(jp, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            continue
+        if not isinstance(data, dict) or "m_SavedProperties" not in data:
+            continue
+        saved = data.get("m_SavedProperties") or {}
+        raw_f = saved.get("m_Floats") or {}
+        if isinstance(raw_f, dict):
+            floats = {k: float(v) for k, v in raw_f.items() if isinstance(v, (int, float))}
+        elif isinstance(raw_f, list):
+            floats = {}
+            for item in raw_f:
+                if isinstance(item, dict):
+                    for k, v in item.items():
+                        if isinstance(v, (int, float)):
+                            floats[k] = float(v)
+        else:
+            floats = {}
+        kws = {str(k).upper() for k in (data.get("m_ValidKeywords") or data.get("m_ShaderKeywords") or [])}
+        info[os.path.splitext(bn)[0].lower()] = (kws, floats)
+    return info
+
+
+def _json_declares_alpha_cutout(img_name: str, mat_json_info: dict):
+    """Return True if matching *_Mat.json explicitly requests alpha cutout/blend, False if opaque, None if no JSON."""
+    if not mat_json_info or not img_name:
+        return None
+    stem = os.path.splitext(img_name)[0].lower()
+    base = re.sub(r"_tex_diffuse.*$", "", stem)
+    matched = None
+    for jkey, val in mat_json_info.items():
+        if base and (base in jkey or jkey.replace("_mat", "") in base):
+            matched = val
+            break
+    if matched is None:
+        return None
+    kws, floats = matched
+    if floats.get("_MainTexAlphaUse", 0.0) == 2.0:
+        return True
+    if floats.get("_AlphaClipToggle", 0.0) >= 0.5:
+        return True
+    if floats.get("_DstBlend", 0.0) > 0.0 or floats.get("_DstBlendMode", 0.0) > 0.0:
+        return True
+    if any(k in kw for kw in kws for k in ("ALPHATEST", "ALPHA_TEST", "ALPHABLEND", "ALPHA_BLEND", "ALPHA_CLIP")):
+        return True
+    return False
+
+
+def _uv_clipped_fraction(mat, px_hwc, clip_thresh: float):
+    """Sample Diffuse alpha at the UV centroids of polygons using `mat`. Returns fraction in [0, 1] or None."""
+    import numpy as np
+    h, w, _ = px_hwc.shape
+    alphas = []
+    for obj in bpy.data.objects:
+        if obj.type != "MESH" or not obj.data:
+            continue
+        mat_indices = {i for i, s in enumerate(obj.material_slots) if s.material == mat}
+        if not mat_indices:
+            continue
+        uv_layer = obj.data.uv_layers.active
+        if not uv_layer:
+            continue
+        uv_data = uv_layer.data
+        for poly in obj.data.polygons:
+            if poly.material_index not in mat_indices:
+                continue
+            n = len(poly.loop_indices)
+            if n == 0:
+                continue
+            u = sum(uv_data[li].uv.x for li in poly.loop_indices) / n
+            v = sum(uv_data[li].uv.y for li in poly.loop_indices) / n
+            xi = min(w - 1, max(0, int((u % 1.0) * w)))
+            yi = min(h - 1, max(0, int((v % 1.0) * h)))
+            alphas.append(float(px_hwc[yi, xi, 3]))
+    if not alphas:
+        return None
+    arr = np.array(alphas, dtype=np.float32)
+    return float((arr < clip_thresh).mean())
+
+
+def _fix_milastra_alpha_cutout_materials(extract_dir: str = ""):
+    """Enable PrimoToon alpha cutout ONLY on Milastra materials that genuinely use alpha cutout (never opaque/emissive masks)."""
     import numpy as np
 
+    mat_json_info = _load_milastra_mat_json_alpha_info(extract_dir)
     skip_tokens = ("face", "basebody body", "eyebrow", "pupil", "hair", "outlines")
     for mat in list(bpy.data.materials):
         if not getattr(mat, "use_nodes", False) or not mat.node_tree:
@@ -619,10 +770,18 @@ def _fix_milastra_alpha_cutout_materials():
         img = diff_node.image
         if img.size[0] <= 0 or img.size[1] <= 0:
             continue
+
+        # 1. Authoritative check: if matching Unity *_Mat.json explicitly says opaque, NEVER enable alpha cutout!
+        json_alpha = _json_declares_alpha_cutout(img.name, mat_json_info)
+        if json_alpha is False:
+            continue
+
         try:
-            px = np.array(img.pixels[:], dtype=np.float32).reshape(-1, 4)
+            w, h = int(img.size[0]), int(img.size[1])
+            px_hwc = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)
         except Exception:
             continue
+        px = px_hwc.reshape(-1, 4)
         alpha = px[:, 3]
         zero_mask = alpha < 0.02
         zero_cnt = int(zero_mask.sum())
@@ -631,7 +790,22 @@ def _fix_milastra_alpha_cutout_materials():
             continue
 
         max_alpha = float(alpha.max())
+        # Low-max alpha channels (e.g. 0.0..0.25) are Fresnel/material masks, NOT alpha cutout!
+        if json_alpha is not True and max_alpha < 0.5:
+            continue
+
         clip_thresh = 0.05 if max_alpha < 0.5 else 0.5
+
+        # 2. When no JSON explicitly requested alpha cutout, verify cutout semantics:
+        #    - Transparent pixels must be black cutout background (not colored cloth with alpha=0 emission mask)
+        #    - Clipping must NOT make the vast majority (>=75%) of the mesh's UV-mapped polygons disappear!
+        if json_alpha is not True:
+            zero_rgb_mean = float(px[zero_mask, :3].mean())
+            if zero_rgb_mean > 0.08:
+                continue
+            uv_clipped = _uv_clipped_fraction(mat, px_hwc, clip_thresh)
+            if uv_clipped is not None and uv_clipped >= 0.75:
+                continue
 
         targets = [mat]
         outline_mat = bpy.data.materials.get(f"{mat.name} Outlines")
@@ -673,7 +847,8 @@ def _fix_milastra_alpha_cutout_materials():
 
 def _add_weighted_shapekey(obj, name: str, terms, side_filter=None, filter_verts=None):
     """Create a shapekey on obj as Basis + sum(weight * (key[i] - Basis[i])), with value=0.0.
-    If filter_verts is provided, side_filter is only applied to vertices in filter_verts (e.g. outer skin, never teeth/tongue).
+    If filter_verts is provided, ONLY vertices in filter_verts are displaced (non-member
+    vertices such as teeth/tongue stay cleanly at Basis).
     """
     sk = obj.data.shape_keys
     kbs = sk.key_blocks
@@ -686,15 +861,15 @@ def _add_weighted_shapekey(obj, name: str, terms, side_filter=None, filter_verts
     resolved = [(kbs[k], float(w)) for k, w in terms if k in kbs]
     for i in range(n_verts):
         b_co = basis.data[i].co
+        if filter_verts is not None and i not in filter_verts:
+            new_kb.data[i].co = b_co
+            continue
         co = b_co.copy()
-        for src_kb, w in resolved:
-            delta = src_kb.data[i].co - b_co
-            if side_filter is not None and (filter_verts is None or i in filter_verts):
-                mult = side_filter(b_co)
-                if mult == 0.0:
-                    continue
-                delta = delta * mult
-            co += delta * w
+        mult = side_filter(b_co) if side_filter is not None else 1.0
+        if mult != 0.0:
+            for src_kb, w in resolved:
+                delta = src_kb.data[i].co - b_co
+                co += delta * (w * mult)
         new_kb.data[i].co = co
     return new_kb
 
@@ -862,7 +1037,7 @@ def _standardize_milastra_face_shapekeys():
         "Eye_Sad": "Eye_Wail",
         "Eye_Angry": "Eye_Hostility",
         "Mouth_A": "Mouth_A01",
-        "Mouth_Small": "Mouth_Open01",
+        "Mouth_Small": "Mouth_Line02",
         "Mouth_Smile": "Mouth_Smile01",
         "Mouth_Angry": "Mouth_Angry01",
         "Mouth_Fury": "Mouth_Fury01",
@@ -932,90 +1107,106 @@ def _standardize_milastra_face_shapekeys():
             mouth_mid_up = 0.0
             mouth_half_w = 0.02
 
-        # --- FULL GENSHIN MOUTH SHAPEKEYS (matched to Amber reference) ---
+        # --- FULL GENSHIN MOUTH SHAPEKEYS (matched to Jean reference) ---
         _add_weighted_shapekey(obj, "Mouth_Default", [])
-        # Mouth_Smile02: Big happy open laugh (D-shape)
-        _add_weighted_shapekey(obj, "Mouth_Smile02", [("Mouth_Smile01", 0.95), ("Mouth_A01", 0.80)])
-        # Mouth_Angry02: Grit teeth (lips open on skin_verts ONLY; teeth clenched, tongue dropped back & down like Amber!)
+        # Mouth_Open01 (Mouth-Control +Y): parted lips showing clenched teeth (skin_verts ONLY; teeth stay at Basis!)
+        kb_open1 = _add_weighted_shapekey(
+            obj,
+            "Mouth_Open01",
+            [("Mouth_A01", 0.30)],
+            filter_verts=skin_verts,
+        )
+        if tongue_verts:
+            for vi in tongue_verts:
+                kb_open1.data[vi].co += local_fwd * (-0.0012) + local_up * (-0.0018)
+
+        # Mouth_Smile02: Big happy open laugh (D-shape; full mesh so teeth & tongue open naturally like Jean)
+        _add_weighted_shapekey(obj, "Mouth_Smile02", [("Mouth_Smile01", 0.95), ("Mouth_A01", 0.85)])
+
+        # Mouth_Angry02: Grit teeth (Jean: lip_up=+5.6mm, lip_dn=-5.0mm, teeth clenched at Basis, tongue tucked)
         kb_ang2 = _add_weighted_shapekey(
             obj,
             "Mouth_Angry02",
-            [("Mouth_Angry01", 0.50), ("Mouth_A01", 0.48)],
-            side_filter=lambda co: 1.0,
+            [("Mouth_Angry01", 0.55), ("Mouth_A01", 0.46)],
             filter_verts=skin_verts,
         )
-        # Mouth_Angry03: Wider snarling grit teeth
+        # Mouth_Angry03: Wider snarling grit teeth (Jean: clenched teeth framed tightly, zero bottom gap)
         kb_ang3 = _add_weighted_shapekey(
             obj,
             "Mouth_Angry03",
-            [("Mouth_Angry01", 0.85), ("Mouth_A01", 0.62)],
-            side_filter=lambda co: 1.0,
+            [("Mouth_Angry01", 0.90), ("Mouth_A01", 0.52)],
             filter_verts=skin_verts,
         )
-        # Drop & pull tongue back on grit-teeth keys, and bring clenched teeth slightly forward so white teeth show like Jean!
+        # Tuck tongue slightly back & down on grit-teeth keys so clenched white teeth show cleanly like Jean
         if tongue_verts:
-            for kb in (kb_ang2, kb_ang3):
+            for kb, fwd_d, up_d in ((kb_ang2, -0.0015, -0.0022), (kb_ang3, -0.0020, -0.0022)):
                 for vi in tongue_verts:
-                    kb.data[vi].co += local_fwd * (-0.0045) + local_up * (-0.0065)
-        if teeth_verts:
-            for kb in (kb_ang2, kb_ang3):
-                for vi in teeth_verts:
-                    kb.data[vi].co += local_fwd * 0.0028 + local_up * (-0.0012)
-        # Dip center upper lip slightly on Mouth_Angry03 for classic snarl curve
+                    kb.data[vi].co += local_fwd * fwd_d + local_up * up_d
+        # Widen corners slightly & dip center upper lip on Mouth_Angry03 for Jean's classic snarl curve
         for vi in mouth_skin_verts:
             b_co = basis.data[vi].co
-            if b_co.dot(local_up) >= mouth_mid_up - 0.001 and abs(b_co.x) < mouth_half_w * 0.45:
-                w = 1.0 - abs(b_co.x) / (mouth_half_w * 0.45)
-                kb_ang3.data[vi].co += local_up * (-0.0022 * w)
+            ax = abs(b_co.x)
+            if ax < mouth_half_w:
+                kb_ang3.data[vi].co += local_right * (b_co.x * 0.14)
+            if b_co.dot(local_up) >= mouth_mid_up - 0.001 and ax < mouth_half_w * 0.45:
+                w = 1.0 - ax / (mouth_half_w * 0.45)
+                kb_ang3.data[vi].co += local_up * (-0.0020 * w)
 
         # Mouth_Doya01: Closed smug asymmetric smirk (smooth left-to-right ramp on skin_verts ONLY)
         _add_weighted_shapekey(
             obj,
             "Mouth_Doya01",
-            [("Mouth_Smile01", 1.0)],
-            side_filter=lambda co: 0.15 + 0.85 * max(0.0, min(1.0, (co.x / mouth_half_w + 1.0) * 0.5)),
+            [("Mouth_Smile01", 1.05)],
+            side_filter=lambda co: 0.05 + 0.95 * max(0.0, min(1.0, (co.x / mouth_half_w + 1.0) * 0.5)),
             filter_verts=skin_verts,
         )
-        # Mouth_Doya02: Open smug teeth-grin (smooth asymmetric ramp, teeth clenched, tongue tucked!)
+        # Mouth_Doya02: Open smug asymmetric teeth-grin (Jean: lifted right corner, clenched teeth at Basis!)
         kb_doya2 = _add_weighted_shapekey(
             obj,
             "Mouth_Doya02",
             [("Mouth_Doya01", 1.0), ("Mouth_A01", 0.36)],
-            side_filter=lambda co: 0.30 + 0.70 * max(0.0, min(1.0, (co.x / mouth_half_w + 1.0) * 0.5)),
+            side_filter=lambda co: 0.12 + 0.88 * max(0.0, min(1.0, (co.x / mouth_half_w + 1.0) * 0.5)),
             filter_verts=skin_verts,
         )
         if tongue_verts:
             for vi in tongue_verts:
-                kb_doya2.data[vi].co += local_fwd * (-0.0035) + local_up * (-0.0055)
-        if teeth_verts:
-            for vi in teeth_verts:
-                kb_doya2.data[vi].co += local_fwd * 0.0024 + local_up * (-0.0008)
+                kb_doya2.data[vi].co += local_fwd * (-0.0012) + local_up * (-0.0018)
 
-        # Mouth_Neko01: True cat mouth ':3' (center dips down, mid-lips arch up cleanly, corners lifted)
-        kb_neko = _add_weighted_shapekey(obj, "Mouth_Neko01", [("Mouth_Smile01", 0.75)], filter_verts=skin_verts)
+        # Mouth_Neko01: True cat mouth ':3' (strong center dip, rounded twin arches like Jean)
+        kb_neko = _add_weighted_shapekey(obj, "Mouth_Neko01", [("Mouth_Smile01", 0.70)], filter_verts=skin_verts)
         for vi in mouth_skin_verts:
             b_co = basis.data[vi].co
             ax = abs(b_co.x)
             if ax < mouth_half_w * 0.95:
                 nx = ax / mouth_half_w
-                wave = (-0.0022 * max(0.0, 1.0 - nx / 0.28)) + (0.0026 * max(0.0, 1.0 - abs(nx - 0.48) / 0.30))
+                wave = (-0.0032 * max(0.0, 1.0 - nx / 0.30)) + (0.0032 * max(0.0, 1.0 - abs(nx - 0.50) / 0.32))
                 kb_neko.data[vi].co += local_up * wave
 
-        # Mouth_Pero01: Cute side tongue lick (Amber: closed smile + tongue tip out right corner +15.8mm fwd, +14mm right!)
-        kb_pero1 = _add_weighted_shapekey(obj, "Mouth_Pero01", [("Mouth_Smile01", 0.95), ("Mouth_Open01", 0.35)])
-        # Mouth_Pero02: Cute center tongue blep (Amber: closed smile + tongue tip out center +14.5mm fwd, -2mm down!)
-        kb_pero2 = _add_weighted_shapekey(obj, "Mouth_Pero02", [("Mouth_Smile01", 0.90), ("Mouth_Open01", 0.40)])
+        # Mouth_Pero01: Cute side tongue lick (parted smile + tongue tip out right corner like Jean)
+        kb_pero1 = _add_weighted_shapekey(
+            obj,
+            "Mouth_Pero01",
+            [("Mouth_Smile01", 0.90), ("Mouth_Open01", 0.55)],
+            filter_verts=skin_verts,
+        )
+        # Mouth_Pero02: Cute center tongue blep (parted smile + tongue tip out center like Jean)
+        kb_pero2 = _add_weighted_shapekey(
+            obj,
+            "Mouth_Pero02",
+            [("Mouth_Smile01", 0.85), ("Mouth_Open01", 0.65)],
+            filter_verts=skin_verts,
+        )
         # Mouth_BigTongue01: Wide open mouth with big tongue out
         kb_bigt = _add_weighted_shapekey(obj, "Mouth_BigTongue01", [("Mouth_A01", 1.0), ("Mouth_Fury01", 0.15)])
 
         if tongue_verts:
-            # Weight displacement from tongue root (t=0.2) to tongue tip (t=1.0) along local_fwd, matching Amber's real tongue stretch!
+            # Weight displacement from tongue root (t=0.2) to tongue tip (t=1.0) along local_fwd, matching Jean's tongue stretch
             t_fwds = [basis.data[vi].co.dot(local_fwd) for vi in tongue_verts]
             t_min_f, t_max_f = min(t_fwds), max(t_fwds)
             t_span_f = max(t_max_f - t_min_f, 1e-4)
             for kb, fwd_d, up_d, right_d, tip_narrow in (
-                (kb_pero1, 0.0155, 0.0018, 0.0145, 0.35),
-                (kb_pero2, 0.0145, -0.0022, 0.0, 0.25),
+                (kb_pero1, 0.0155, 0.0020, 0.0135, 0.35),
+                (kb_pero2, 0.0145, -0.0020, 0.0, 0.25),
                 (kb_bigt, 0.0110, -0.0035, 0.0, -0.15),
             ):
                 for vi in tongue_verts:
@@ -1030,7 +1221,7 @@ def _standardize_milastra_face_shapekeys():
                         + local_right * (right_d * w_t + x_taper)
                     )
 
-        # Mouth_Line01: Wide flat straight mouth (smooth falloff inside lip region only — zero cheek pinch!)
+        # Mouth_Line01 (Mouth-Control +X): Wide flat straight mouth (smooth falloff inside lip region only)
         kb_line1 = _add_weighted_shapekey(obj, "Mouth_Line01", [])
         lip_limit = min(mouth_half_w, 0.026)
         for vi in mouth_skin_verts:
@@ -1038,19 +1229,20 @@ def _standardize_milastra_face_shapekeys():
             ax = abs(b_co.x)
             if ax < lip_limit:
                 falloff = 1.0 - (ax / lip_limit) ** 2
-                dx = b_co.x * 0.22 * falloff
+                dx = b_co.x * 0.24 * falloff
                 kb_line1.data[vi].co = b_co + local_right * dx
 
-        # Mouth_Line02: Small puckered/pursed mouth (smooth falloff inside lip region only)
-        kb_line2 = _add_weighted_shapekey(obj, "Mouth_Line02", [("Mouth_Open01", 0.25)], filter_verts=skin_verts)
-        for vi in mouth_skin_verts:
-            b_co = basis.data[vi].co
-            ax = abs(b_co.x)
-            if ax < lip_limit:
-                falloff = 1.0 - (ax / lip_limit) ** 2
-                dx = -b_co.x * 0.36 * falloff
-                purse = 0.0018 * falloff
-                kb_line2.data[vi].co += local_right * dx + local_fwd * purse
+        # Mouth_Line02 (Mouth-Control -X): Renamed directly from native Mouth_Small; fallback if absent
+        if "Mouth_Line02" not in kbs:
+            kb_line2 = _add_weighted_shapekey(obj, "Mouth_Line02", [], filter_verts=skin_verts)
+            for vi in mouth_skin_verts:
+                b_co = basis.data[vi].co
+                ax = abs(b_co.x)
+                if ax < lip_limit:
+                    falloff = 1.0 - (ax / lip_limit) ** 2
+                    dx = -b_co.x * 0.36 * falloff
+                    purse = 0.0018 * falloff
+                    kb_line2.data[vi].co += local_right * dx + local_fwd * purse
 
         # --- FULL GENSHIN EYE SHAPEKEYS (matched to Amber reference) ---
         _add_weighted_shapekey(obj, "Eye_Default", [])
@@ -1269,6 +1461,33 @@ def _find_texture_by_stem(extract_dir: str, stem: str):
     return None
 
 
+def _is_image_already_skin_baked(img, skin_srgb, is_face: bool = False) -> bool:
+    """Return True if a Body/Face diffuse image already has the target skin tone baked in (avoid double-tinting!)."""
+    if not img:
+        return False
+    if "skintone" in img.name.lower():
+        return True
+    if _is_orange_mask_image(img):
+        return False
+    try:
+        w, h = int(img.size[0]), int(img.size[1])
+        if w <= 0 or h <= 0 or not img.pixels:
+            return False
+        y = int(h * 0.30) if is_face else (h // 2)
+        idx = (y * w + (w // 2)) * 4
+        r, g, b = float(img.pixels[idx]), float(img.pixels[idx + 1]), float(img.pixels[idx + 2])
+        # Near-white neutral diffuse (e.g. Face_P0294 / Face_P0313 / BaseBody_Common_01) needs tinting!
+        if r > 0.93 and g > 0.91 and b > 0.88:
+            return False
+        # Already matches target _SkinTintColor (sRGB) -> already baked!
+        sr, sg, sb = float(skin_srgb[0]), float(skin_srgb[1]), float(skin_srgb[2])
+        if max(abs(r - sr), abs(g - sg), abs(b - sb)) < 0.12:
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _apply_milastra_override_jsons(extract_dir: str) -> bool:
     """Apply skin tone and facial makeup override JSONs (e.g. Cream White.json, Citrus Juice.json)."""
     if not extract_dir or not os.path.isdir(extract_dir):
@@ -1301,7 +1520,7 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
             and m.node_tree
             and "outlines" not in m.name.lower()
             and m.name.lower().endswith(f" {t_low}")
-            and m.node_tree.nodes.get("PrimoToon")
+            and _get_milastra_shader_node(m.node_tree) is not None
         ]
 
     # Pass 1: Skin Tone overrides
@@ -1319,7 +1538,8 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
             if "_SkinTintColor" not in colours:
                 continue
             targets = [str(t).lower() for t in entry.get("targets", [])]
-            skin_lin = _srgb_to_linear_rgba(colours["_SkinTintColor"])
+            skin_srgb = colours["_SkinTintColor"]
+            skin_lin = _srgb_to_linear_rgba(skin_srgb)
             warm_lin = _srgb_to_linear_rgba(colours["_FirstShadowMultColor"]) if "_FirstShadowMultColor" in colours else None
             cold_lin = _srgb_to_linear_rgba(colours["_CoolShadowMultColor"]) if "_CoolShadowMultColor" in colours else None
 
@@ -1328,8 +1548,8 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
                     continue
                 for mat in _find_target_mats(t):
                     nt = mat.node_tree
-                    pt = nt.nodes.get("PrimoToon")
-                    diff_in = pt.inputs.get("Diffuse Color")
+                    pt = _get_milastra_shader_node(nt)
+                    diff_in = pt.inputs.get("Diffuse Color") or pt.inputs.get("Base Color") or pt.inputs.get("Color")
                     if not diff_in:
                         continue
                     if warm_lin and "Warm Shadow Color" in pt.inputs and not pt.inputs["Warm Shadow Color"].links:
@@ -1337,7 +1557,7 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
                     if cold_lin and "Cold Shadow Color" in pt.inputs and not pt.inputs["Cold Shadow Color"].links:
                         pt.inputs["Cold Shadow Color"].default_value = cold_lin
 
-                    tex_node = nt.nodes.get("Face_Diffuse" if t == "face" else "Main_Diffuse")
+                    tex_node = _get_milastra_diffuse_node(nt, is_face=(t == "face"))
                     if not tex_node or not getattr(tex_node, "image", None):
                         continue
                     if t == "body" and skintone_body_img is not None:
@@ -1346,6 +1566,16 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
                             nt.links.remove(l)
                         nt.links.new(tex_node.outputs["Color"], diff_in)
                         for old_name in ("Milastra_Skin_RGB", "Milastra_Body_Skin_Color", "Milastra_Body_Skin_Mult"):
+                            old_node = nt.nodes.get(old_name)
+                            if old_node:
+                                nt.nodes.remove(old_node)
+                        applied_skin_tone = True
+                        continue
+                    if _is_image_already_skin_baked(tex_node.image, skin_srgb, is_face=(t == "face")):
+                        for l in list(diff_in.links):
+                            nt.links.remove(l)
+                        nt.links.new(tex_node.outputs["Color"], diff_in)
+                        for old_name in ("Milastra_Skin_RGB", "Milastra_Body_Skin_Color", "Milastra_Body_Skin_Mult", "Milastra_Face_Skin_Mult"):
                             old_node = nt.nodes.get(old_name)
                             if old_node:
                                 nt.nodes.remove(old_node)
@@ -1383,8 +1613,8 @@ def _apply_milastra_override_jsons(extract_dir: str) -> bool:
 
             for mat in _find_target_mats("face"):
                 nt = mat.node_tree
-                pt = nt.nodes.get("PrimoToon")
-                diff_in = pt.inputs.get("Diffuse Color")
+                pt = _get_milastra_shader_node(nt)
+                diff_in = pt.inputs.get("Diffuse Color") or pt.inputs.get("Base Color") or pt.inputs.get("Color")
                 if not diff_in or not diff_in.links:
                     continue
 
@@ -1582,7 +1812,7 @@ def _fix_milastra_outfit_bottom_texture(extract_dir):
     )
     if not bottom_mat or not bottom_mat.node_tree:
         return
-    diff_n = bottom_mat.node_tree.nodes.get("Main_Diffuse")
+    diff_n = _get_milastra_diffuse_node(bottom_mat.node_tree, is_face=False)
     if not diff_n or not getattr(diff_n, "image", None) or "s0063" not in diff_n.image.name.lower():
         return
     outfit_diffs = [
@@ -1611,12 +1841,162 @@ def _fix_milastra_outfit_bottom_texture(extract_dir):
     for m in (bottom_mat, bpy.data.materials.get(f"{bottom_mat.name} Outlines")):
         if not m or not getattr(m, "use_nodes", False) or not m.node_tree:
             continue
-        dn = m.node_tree.nodes.get("Main_Diffuse")
+        dn = _get_milastra_diffuse_node(m.node_tree, is_face=False)
         if dn:
             dn.image = new_diff
-        ln = m.node_tree.nodes.get("Main_Lightmap")
+        ln = m.node_tree.nodes.get("Main_Lightmap") or m.node_tree.nodes.get("Body_Lightmap_UV0")
         if ln and new_lm:
             ln.image = new_lm
+
+
+def _apply_milastra_body_sock_overlays(extract_dir: str):
+    """Composite Milastra BaseBody UV overlays (stockings & skin-tight gloves: *SockDiffuse*.png)
+    onto HoYoverse - BaseBody Body so LegAcc/ArmAcc overlays render over the skin."""
+    if not extract_dir or not os.path.isdir(extract_dir):
+        return
+
+    overlay_paths = []
+    seen = set()
+
+    # 1. Read explicit _ClothDiffuseTex* layer entries from custom outfit JSONs (e.g.
+    #    "Feathers of Justice Stockings.json", "Whimsical Spectacle Gloves.json").
+    tex_index = {}
+    for root, _, files in os.walk(extract_dir):
+        for fn in files:
+            if fn.lower().endswith((".png", ".tga", ".dds", ".webp")):
+                stem = os.path.splitext(fn)[0].lower()
+                tex_index.setdefault(stem, os.path.join(root, fn))
+
+    mat_dir = os.path.join(extract_dir, "Materials")
+    if os.path.isdir(mat_dir):
+        for jf in sorted(os.listdir(mat_dir)):
+            if not jf.lower().endswith(".json") or jf.startswith("._"):
+                continue
+            try:
+                with open(os.path.join(mat_dir, jf), "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except Exception:
+                continue
+            if not isinstance(data, dict) or not isinstance(data.get("layers"), list):
+                continue
+            for layer in data["layers"]:
+                if not isinstance(layer, dict):
+                    continue
+                tex_map = layer.get("textures") or {}
+                for slot_key in sorted(tex_map.keys()):
+                    if "diffuse" not in slot_key.lower():
+                        continue
+                    tex_name = str(tex_map[slot_key] or "").strip()
+                    if not tex_name:
+                        continue
+                    stem = os.path.splitext(os.path.basename(tex_name))[0].lower()
+                    fpath = tex_index.get(stem)
+                    if fpath and fpath not in seen:
+                        seen.add(fpath)
+                        overlay_paths.append(fpath)
+
+    # 2. Fallback scan for any *SockDiffuse*.png not listed in a custom JSON.
+    for fpath in sorted(glob.glob(os.path.join(extract_dir, "**", "*SockDiffuse*.png"), recursive=True)):
+        if fpath not in seen:
+            seen.add(fpath)
+            overlay_paths.append(fpath)
+
+    if not overlay_paths:
+        return
+
+    for mat in bpy.data.materials:
+        if not getattr(mat, "use_nodes", False) or not mat.node_tree:
+            continue
+        m_low = mat.name.lower()
+        if "basebody body" not in m_low or "outlines" in m_low:
+            continue
+        nt = mat.node_tree
+        primotoon = nt.nodes.get("PrimoToon")
+        if not primotoon:
+            continue
+        diff_in = primotoon.inputs.get("Diffuse Color")
+        if not diff_in or not diff_in.links:
+            continue
+
+        current_color_sock = diff_in.links[0].from_socket
+        base_x = getattr(current_color_sock.node, "location", (0, 0))[0]
+        base_y = getattr(current_color_sock.node, "location", (0, 0))[1]
+
+        # Milastra SockDiffuse (stockings & skin-tight gloves) are authored in UV1 space
+        # (arms/hands in corners, legs in center, torso/chest collapsed to transparent (0, 0)).
+        uv1_node = nt.nodes.get("Milastra_Body_SockUV1")
+        if uv1_node is None:
+            uv1_node = nt.nodes.new("ShaderNodeUVMap")
+            uv1_node.name = "Milastra_Body_SockUV1"
+            uv1_node.uv_map = "UV1"
+            uv1_node.location = (base_x - 240, base_y - 300)
+
+        for idx, fpath in enumerate(overlay_paths):
+            node_name = f"Milastra_Body_SockOverlay_{idx}"
+            if nt.nodes.get(node_name):
+                continue
+            try:
+                img = bpy.data.images.load(fpath, check_existing=True)
+            except Exception:
+                continue
+            if not img:
+                continue
+            try:
+                img.pack()
+            except Exception:
+                pass
+            try:
+                img.colorspace_settings.name = "sRGB"
+                img.alpha_mode = "CHANNEL_PACKED"
+            except Exception:
+                pass
+
+            tex_node = nt.nodes.new("ShaderNodeTexImage")
+            tex_node.name = node_name
+            tex_node.label = f"Body Overlay ({os.path.basename(fpath)})"
+            tex_node.image = img
+            tex_node.extension = "CLIP"
+            tex_node.location = (base_x, base_y - 300 * (idx + 1))
+            nt.links.new(uv1_node.outputs["UV"], tex_node.inputs["Vector"])
+
+            mix_node = nt.nodes.new("ShaderNodeMix")
+            mix_node.name = f"Milastra_Body_SockMix_{idx}"
+            mix_node.data_type = "RGBA"
+            mix_node.blend_type = "MIX"
+            mix_node.clamp_factor = True
+            mix_node.location = (base_x + 280 * (idx + 1), base_y - 80 * idx)
+
+            nt.links.new(tex_node.outputs["Alpha"], mix_node.inputs[0])
+            nt.links.new(current_color_sock, mix_node.inputs[6])
+            nt.links.new(tex_node.outputs["Color"], mix_node.inputs[7])
+            current_color_sock = mix_node.outputs[2]
+
+        for link in list(diff_in.links):
+            nt.links.remove(link)
+        nt.links.new(current_color_sock, diff_in)
+        print(f"[MILASTRA] Composited {len(overlay_paths)} BaseBody overlay(s) onto '{mat.name}'")
+
+
+def _hide_milastra_particle_vfx_meshes():
+    """Hide Beyd_Eff_* / BdOnly particle-card meshes (miHoYo/Particles shaders) that render as opaque black quads."""
+    for obj in bpy.data.objects:
+        if obj.type != "MESH" or not obj.data or not obj.data.materials:
+            continue
+        mats = [m for m in obj.data.materials if m is not None]
+        if not mats:
+            continue
+        is_all_particle_vfx = all(
+            "bdonly" in m.name.lower()
+            or "beyd_eff_" in str(m.get("_original_material_name", "")).lower()
+            for m in mats
+        )
+        if is_all_particle_vfx:
+            try:
+                obj.hide_set(True)
+            except Exception:
+                pass
+            obj.hide_viewport = True
+            obj.hide_render = True
 
 
 def apply_milastra_face_skin_tint():
@@ -1628,10 +2008,12 @@ def apply_milastra_face_skin_tint():
     _fix_milastra_sub_materials(extract_dir)
     _fix_milastra_outfit_bottom_texture(extract_dir)
     _fix_milastra_missing_mat_json_defaults()
-    _fix_milastra_alpha_cutout_materials()
+    _fix_milastra_alpha_cutout_materials(extract_dir)
     applied_override_skin = _apply_milastra_override_jsons(extract_dir)
     if not applied_override_skin:
         _fix_milastra_basebody_real_skin_diffuse(extract_dir)
+    _apply_milastra_body_sock_overlays(extract_dir)
+    _hide_milastra_particle_vfx_meshes()
     _restore_milastra_face_shadow()
     try:
         from setup_wizard.ui.character_settings_tabs import hide_registered_rig_layers
@@ -1714,6 +2096,10 @@ class MILASTRA_OT_SetupWizardUI(Operator, ImportHelper, CustomOperatorProperties
         ],
         default="AUTO",
     )
+
+    def invoke(self, context, event):
+        from setup_wizard.operators.genshin_import_character_model import _invoke_fileselect_clear_filename
+        return _invoke_fileselect_clear_filename(self, context)
 
     def draw(self, context):
         from setup_wizard.ui.unified_ui_setup_wizard_menu import draw_file_browser_setup_settings

@@ -1691,7 +1691,7 @@ def setup_hsr_face_rig(mesh_obj, controls, armature, head_name, fwd, up, face_si
 
     # Hide stick facial bones, extra bones, tweak collections, FK collections, Fingers (Detail), and Face-Root
     hidden_colls = [
-        "DEF", "ORG", "MCH", "Face", "Face (Secondary)", "Face (Primary)", "Face (Tweaks)", "Face Bones", "Face_Bones",
+        "DEF", "ORG", "MCH", "Face", "Face (Primary)", "Face (Tweaks)", "Face Bones", "Face_Bones",
         "Extra Bones", "Extra_Bones", "Extra",
         "Torso (Tweak)", "Arm.L (Tweak)", "Arm.R (Tweak)", "Leg.L (Tweak)", "Leg.R (Tweak)",
         "Arm.L (FK)", "Arm.R (FK)", "Leg.L (FK)", "Leg.R (FK)",

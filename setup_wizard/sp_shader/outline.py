@@ -13,12 +13,14 @@ def build_outline():
     col = g.tag("Darkened Base Color", g.mixc(I["Tint Strength"], g.cscale(I["Base Color"], I["Darken"]), I["Outline Color"]))
     col = g.tag("Power State", g.mixc(I["Power State"], col, I["Power Color"]))
     g.section("Visibility", "ALPHA")
+    from .lighting import panel_ambient_tint
+    col = panel_ambient_tint(g, col)
     em = g.node("ShaderNodeEmission"); g.set(em.inputs["Color"], col)
     tr = g.node("ShaderNodeBsdfTransparent")
     # The inverted hull must NOT cast shadows (it sits a hair's breadth above the surface it outlines -> shadow acne / rectangular dotted patches on hair cards, found by diagnostics)
     lp = g.node("ShaderNodeLightPath")
     mask = g.node("ShaderNodeAttribute",attribute_type="GEOMETRY",attribute_name="SP_Fringe").outputs["Fac"]
     visible=g.tag("Fringe Fade", g.mul(I["Visible"],g.inv(g.smooth(g.mul(g.mul(mask,I["Fringe"]),I["Transparency"]),0.008,0.12))))
-    mix = g.node("ShaderNodeMixShader"); g.set(mix.inputs[0], g.mul(g.mul(g.gt(I["Alpha"], I["Clip"]), visible), g.sub(1.0, lp.outputs["Is Shadow Ray"])))
+    mix = g.node("ShaderNodeMixShader"); g.set(mix.inputs[0], g.mul(g.mul(g.lerp(I["Transparency"],1.0,g.gt(I["Alpha"], I["Clip"])), visible), g.sub(1.0, lp.outputs["Is Shadow Ray"])))
     g.ng.links.new(tr.outputs[0], mix.inputs[1]); g.ng.links.new(em.outputs[0], mix.inputs[2])
     g.out(Shader=mix.outputs[0]); return g.ng

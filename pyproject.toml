@@ -1,0 +1,13 @@
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests/unit", "tests/blender_synthetic", "tests/blender_integration"]
+python_files = ["test_*.py"]
+addopts = "-ra"
+markers = [
+    "unit: Pure Python unit and contract tests (no bpy required)",
+    "blender_synthetic: Fast headless Blender tests without external chars/ assets",
+    "blender_integration: End-to-end Blender tests using local chars/ fixtures",
+    "goo: Tests targeting Goo Engine builds",
+    "perf: Performance benchmark tests",
+    "isolated_process: Tests requiring a dedicated fresh Blender process",
+]

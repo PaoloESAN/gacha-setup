@@ -7,7 +7,7 @@ import bpy
 # ImportHelper is a helper class, defines filename and
 # invoke() function which calls the file selector.
 from bpy_extras.io_utils import ImportHelper
-from bpy.props import StringProperty
+from bpy.props import BoolProperty, StringProperty
 from bpy.types import Operator
 
 from setup_wizard.domain.game_types import GameType
@@ -44,6 +44,37 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
         maxlen=255,  # Max internal buffer length, longer would be clamped.
     )
 
+    target_armature: StringProperty(
+        name="Target Armature",
+        description="Optional armature object name to rig explicitly (avoids touching other characters)",
+        default="",
+        options={'HIDDEN'},
+    )
+    skip_face_rig: BoolProperty(
+        name="Skip Face Rig",
+        description="Skip built-in face rig setup (useful for extensions providing their own face rig)",
+        default=False,
+        options={'HIDDEN'},
+    )
+    skip_lighting_panel: BoolProperty(
+        name="Skip Lighting Panel",
+        description="Skip importing/attaching built-in 3D lighting panel",
+        default=False,
+        options={'HIDDEN'},
+    )
+    skip_physics: BoolProperty(
+        name="Skip Physics",
+        description="Skip built-in hair/clothes physics setup",
+        default=False,
+        options={'HIDDEN'},
+    )
+    stamp_game_type: StringProperty(
+        name="Stamp Game Type",
+        description="Optional game ID stamped onto the generated rig (e.g. extension game reusing a base rig)",
+        default="",
+        options={'HIDDEN'},
+    )
+
     GAME_TYPES_FULL_SETUP_RIGGING_ENABLED = [
         GameType.GENSHIN_IMPACT.name,
         GameType.HONKAI_STAR_RAIL.name,
@@ -61,6 +92,7 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
         props = getattr(context.scene, "character_rigger_props", None)
         disable_rigging = getattr(props, "disable_rigging", getattr(context.scene, "disable_rigging", False))
         if disable_rigging:
+            self._finalize_unrigged_lighting(context, self.game_type)
             self.report(
                 {'INFO'},
                 'Rigging skipped. Disable Rigging is enabled in Setup Settings.'
@@ -88,6 +120,7 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                 )
 
         if is_equip:
+            self._finalize_unrigged_lighting(context, self.game_type)
             self.report(
                 {'INFO'},
                 'Rigging skipped for weapon / equipment (Equip_ / EquipSkin_ detected).'
@@ -96,7 +129,13 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
             super().clear_custom_properties()
             return {'FINISHED'}
 
-        selected_armatures = [obj for obj in context.selected_objects if obj.type == 'ARMATURE' and not obj.name.startswith('RIG-')]
+        selected_armatures = []
+        if self.target_armature:
+            explicit = bpy.data.objects.get(self.target_armature)
+            if explicit and explicit.type == 'ARMATURE':
+                selected_armatures = [explicit]
+        if not selected_armatures:
+            selected_armatures = [obj for obj in context.selected_objects if obj.type == 'ARMATURE' and not obj.name.startswith('RIG-')]
         if not selected_armatures:
             for obj in context.scene.objects:
                 if obj.type == 'MESH':
@@ -141,7 +180,6 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
             (getattr(bpy.context.window_manager, "setup_wizard_full_run_rigging_enabled", True) and self.game_type in self.GAME_TYPES_FULL_SETUP_RIGGING_ENABLED)
 
         rigify_installed = any('rigify' in k.lower() for k in bpy.context.preferences.addons.keys())
-        expy_kit_installed = rig_conversion_available()
 
         if not rigging_enabled:
             self.report(
@@ -151,24 +189,48 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
             self.invoke_next_step()
             return {'FINISHED'}
 
-        if self.game_type in (GameType.WUTHERING_WAVES.name, GameType.NEVERNESS_TO_EVERNESS.name, GameType.ZENLESS_ZONE_ZERO.name, GameType.SILVER_PALACE.name):
-            if not rigify_installed:
-                self.report(
-                    {'WARNING'},
-                    'Rigging skipped. Rigify add-on is required.'
+        if not rigify_installed:
+            print('[SETUP WIZARD] Rigging skipped. Rigify add-on is required.')
+            self.invoke_next_step()
+            super().clear_custom_properties()
+            return {'FINISHED'}
+
+        has_bones = bool(
+            selected_armatures
+            and getattr(selected_armatures[0], 'data', None) is not None
+            and len(getattr(selected_armatures[0].data, 'bones', ())) > 0
+        )
+        if not has_bones:
+            if is_full_setup or self.next_step_idx:
+                print(
+                    '[SETUP WIZARD] No armature with bones found; '
+                    'automatically switching to Disable Rigging and continuing setup.'
                 )
-                self.invoke_next_step()
-                return {'FINISHED'}
-        else:
-            if not expy_kit_installed or not rigify_installed:
-                self.report(
-                    {'WARNING'},
-                    'Rigging skipped. Expy-Kit and Rigify are required.\n'
-                    f'Rig conversion: {"Installed" if expy_kit_installed else "Missing"}\n'
-                    f'Rigify: {"Installed" if rigify_installed else "Missing"}'
+                try:
+                    context.scene["setup_wizard_rigging_fallback"] = True
+                except Exception:
+                    pass
+                if props is not None and hasattr(props, "disable_rigging"):
+                    try:
+                        props.disable_rigging = True
+                    except Exception:
+                        pass
+                active_obj = context.view_layer.objects.active
+                target_obj = (
+                    active_obj
+                    if active_obj and active_obj.type in {'ARMATURE', 'MESH'}
+                    else next(
+                        (o for o in context.scene.objects if o.type == 'MESH'),
+                        None,
+                    )
                 )
+                self._finalize_unrigged_lighting(context, self.game_type, target_object=target_obj)
                 self.invoke_next_step()
+                super().clear_custom_properties()
                 return {'FINISHED'}
+            self.report({'INFO'}, 'No armature found. Rigging skipped.')
+            super().clear_custom_properties()
+            return {'FINISHED'}
 
         # Snapshot pre-rigging scene state so a failed rig can cleanly fall back to Disable Rigging
         pre_objects = set(bpy.data.objects)
@@ -182,9 +244,39 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                     pre_arm_mods[o] = mods
 
         try:
+            hook_game_id = (self.stamp_game_type or "").strip() or self.game_type
             try:
+                context.scene["_gacha_rigging_game_id"] = hook_game_id
+            except Exception:
+                pass
+            try:
+                from setup_wizard.rigging.modifiers import run_rig_modifiers
+                run_rig_modifiers("before_rig", hook_game_id, selected_armatures[0], context)
                 rigify_character_service = RigifyCharacterService(self.game_type, self, context)
                 rigify_character_service.rig_character()
+                target_stamp = (self.stamp_game_type or "").strip()
+                hook_game_id = target_stamp or self.game_type
+                try:
+                    from setup_wizard.character_rig_setup.rig_ui_utils import find_target_armature
+                    from setup_wizard.ui.character_settings_utils import stamp_rig_game
+                    final_rig = find_target_armature(context)
+                    if target_stamp and final_rig is not None:
+                        stamp_rig_game(final_rig, target_stamp)
+                    if hook_game_id and final_rig is not None:
+                        from setup_wizard.api.registries import get_registry_hub
+                        from setup_wizard.core.context import SetupContext
+                        gdef = get_registry_hub().games.get(hook_game_id)
+                        if gdef is not None and callable(gdef.hooks.on_after_rig):
+                            gdef.hooks.on_after_rig(
+                                SetupContext(
+                                    game_id=hook_game_id,
+                                    armature=final_rig,
+                                    blender_context=context,
+                                )
+                            )
+                        run_rig_modifiers("after_rig", hook_game_id, final_rig, context)
+                except Exception as hook_ex:
+                    print(f"[SETUP WIZARD] Post-rig extension hook notice: {hook_ex}")
             except Exception as ex:
                 import traceback
                 traceback.print_exc()
@@ -204,30 +296,51 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
                         props.disable_rigging = True
                     except Exception:
                         pass
-                if self.game_type == GameType.GENSHIN_IMPACT.name:
-                    try:
-                        from setup_wizard.character_rig_setup.lighting_panel_setup import (
-                            setup_unrigged_genshin_lighting,
-                        )
-                        target_arm = next(
-                            (a for a in pre_armatures if a and a.name in bpy.data.objects),
-                            context.view_layer.objects.active,
-                        )
-                        setup_unrigged_genshin_lighting(
-                            context,
-                            only_if_panel_missing=False,
-                            target_object=target_arm,
-                        )
-                    except Exception as light_ex:
-                        print(f"[SETUP WIZARD] Notice disconnecting Lighting Panel after failed rig: {light_ex}")
-                self.report(
-                    {'WARNING'},
-                    f'Rigging failed ({ex}). Disable Rigging enabled automatically; continuing setup.'
+                target_arm = next(
+                    (a for a in pre_armatures if a and a.name in bpy.data.objects),
+                    context.view_layer.objects.active,
                 )
+                self._finalize_unrigged_lighting(context, self.game_type, target_object=target_arm)
             self.invoke_next_step()
         finally:
+            try:
+                if "_gacha_rigging_game_id" in context.scene:
+                    del context.scene["_gacha_rigging_game_id"]
+            except Exception:
+                pass
             super().clear_custom_properties()
         return {'FINISHED'}
+
+    @staticmethod
+    def _finalize_unrigged_lighting(context, game_type, target_object=None):
+        """Disconnect Lighting Panel shader links when rigging is skipped or fails."""
+        try:
+            if game_type in (GameType.GENSHIN_IMPACT.name, GameType.MILASTRA_WONDERLAND.name):
+                from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                    setup_unrigged_genshin_lighting,
+                )
+                setup_unrigged_genshin_lighting(
+                    context,
+                    only_if_panel_missing=False,
+                    target_object=target_object,
+                )
+            elif game_type == GameType.ZENLESS_ZONE_ZERO.name:
+                from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                    setup_unrigged_zzz_lighting,
+                )
+                setup_unrigged_zzz_lighting(context, target_object=target_object)
+            elif game_type == GameType.HONKAI_STAR_RAIL.name:
+                from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                    disconnect_hsr_lighting_panel,
+                )
+                disconnect_hsr_lighting_panel()
+            elif game_type in (GameType.NEVERNESS_TO_EVERNESS.name, GameType.SILVER_PALACE.name):
+                from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                    disconnect_nte_lighting_panel,
+                )
+                disconnect_nte_lighting_panel()
+        except Exception as light_ex:
+            print(f"[SETUP WIZARD] Notice disconnecting Lighting Panel ({game_type}): {light_ex}")
 
     @staticmethod
     def _recover_from_failed_rig(context, pre_objects, pre_collections, pre_armatures, pre_arm_mods):

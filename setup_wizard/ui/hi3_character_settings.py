@@ -1,4 +1,4 @@
-from setup_wizard.utilites.new_lights import draw_lights_plus
+from setup_wizard.utilities.new_lights import draw_lights_plus
 """Per-character controls for the bundled HI3 ImpactToon shader."""
 import bpy
 from bpy.props import EnumProperty
@@ -69,7 +69,7 @@ def configure_hi3_materials(materials):
 
 def _upgrade_legacy_eye_atlas_nodes(materials):
     """Upgrades any legacy HI3_Atlas_Mapping ShaderNodeMapping on 4x4 eye materials to HI3_Eye_Atlas_Controller."""
-    from setup_wizard.material_data_import_setup.game_material_data_importers import HonkaiImpact3rdMaterialDataImporter
+    from setup_wizard.materials.material_data_import_setup.game_material_data_importers import HonkaiImpact3rdMaterialDataImporter
     for mat in materials:
         if not mat or not mat.node_tree:
             continue
@@ -356,6 +356,11 @@ def _draw_physics(layout, context):
         col_physics.operator('hoyoverse.apply_hair_clothes_physics', text='Apply Physics', icon='FILE_REFRESH')
 
 
+def _draw_physics(layout, context):
+    from setup_wizard.ui.settings_engine.bindings import draw_hair_clothes_physics_section
+    return draw_hair_clothes_physics_section(layout, context)
+
+
 class HI3_PT_CharacterSettings(Panel):
     bl_label = 'Character Settings'
     bl_idname = 'HI3_PT_CharacterSettings'
@@ -377,13 +382,11 @@ class HI3_PT_CharacterSettings(Panel):
         layout = self.layout
 
         # 0. Animate Mode (fast playback: lightweight materials, no outlines)
-        from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
-        is_anim = is_genshin_animate_mode(arm, context=context)
-        layout.operator(
-            "genshin.toggle_animate_mode",
-            text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
-            icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF"
+        from setup_wizard.ui.settings_engine.bindings import (
+            draw_animate_mode_button,
+            is_settings_category_visible,
         )
+        draw_animate_mode_button(layout, context, arm)
 
         if not output:
             if _global_nodes(materials):
@@ -393,34 +396,37 @@ class HI3_PT_CharacterSettings(Panel):
                 layout.label(text='Set up HI3 materials first', icon='INFO')
             _draw_physics(layout, context)
             return
-        mode = output.id_data.hi3_light_mode
-        lighting = layout.column(align=True)
-        lighting.label(text='Lighting Mode:', icon='LIGHT')
-        lighting.prop(output.id_data, 'hi3_light_mode', text='')
-        if mode == '6':
-            custom = lighting.box()
-            custom.label(text='Custom Colors', icon='COLOR')
-            colors = custom.column(align=True)
-            for name, key in LIGHTING_SOCKETS:
-                if key == 'shadow_position':
-                    continue
-                socket = output.inputs.get(name)
-                if socket:
-                    colors.prop(socket, 'default_value', text=name.replace(' Colour', ''))
-        draw_lights_plus(layout, context)
+        from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket
+        if is_settings_category_visible('lighting'):
+            box_lighting = layout.box()
+            box_lighting.label(text='Lighting', icon='LIGHT')
+            mode = output.id_data.hi3_light_mode
+            lighting = box_lighting.column(align=True)
+            lighting.label(text='Lighting Mode:')
+            lighting.prop(output.id_data, 'hi3_light_mode', text='')
+            if mode == '6':
+                custom = lighting.box()
+                custom.label(text='Custom Colors', icon='COLOR')
+                colors = custom.column(align=True)
+                for name, key in LIGHTING_SOCKETS:
+                    if key == 'shadow_position':
+                        continue
+                    socket = output.inputs.get(name)
+                    draw_animatable_socket(colors, socket, name.replace(' Colour', ''))
+            draw_lights_plus(box_lighting, context)
 
-        outlines = layout.box()
-        outlines.label(text='Outlines', icon='STROKE')
-        outline_controls = outlines.column(align=True)
-        for name in OUTLINE_SOCKETS:
-            socket = output.inputs.get(name)
-            if socket:
-                outline_controls.prop(socket, 'default_value', text=name, slider=socket.type == 'VALUE')
-        shadow = layout.box()
-        shadow.label(text='Shadow Settings', icon='SHADING_SOLID')
-        shadow_position = output.inputs.get('Shadow Position')
-        if shadow_position:
-            shadow.column(align=True).prop(shadow_position, 'default_value', text='Shadow Position', slider=True)
+        if is_settings_category_visible('outlines'):
+            outlines = layout.box()
+            outlines.label(text='Outlines', icon='STROKE')
+            outline_controls = outlines.column(align=True)
+            for name in OUTLINE_SOCKETS:
+                socket = output.inputs.get(name)
+                draw_animatable_socket(outline_controls, socket, name)
+        if is_settings_category_visible('shader'):
+            shadow = layout.box()
+            shadow.label(text='Shadow Settings', icon='SHADING_SOLID')
+            shadow_position = output.inputs.get('Shadow Position')
+            draw_animatable_socket(shadow.column(align=True), shadow_position, 'Shadow Position', slider=True)
         _draw_physics(layout, context)
 
 
@@ -451,6 +457,9 @@ def has_face_settings(arm):
 
 
 def draw_face_settings(layout, arm, context=None):
+    from setup_wizard.ui.settings_engine.bindings import is_settings_category_visible
+    if not is_settings_category_visible('face'):
+        return
     materials = list(_iter_armature_materials(arm))
     output = _ready_output(arm, materials)
     if not output:
@@ -467,15 +476,12 @@ def draw_face_settings(layout, arm, context=None):
     if blush or left_eye or right_eye or mouth_type:
         face = layout.box()
         face.label(text='Face', icon='FACESEL')
+        from setup_wizard.ui.settings_engine.bindings import draw_animatable_socket
         face_col = face.column(align=True)
-        if blush:
-            face_col.prop(blush, 'default_value', text='Exp Blush Intensity', slider=True)
-        if left_eye:
-            face_col.prop(left_eye, 'default_value', text='Left Eye Type', slider=True)
-        if right_eye:
-            face_col.prop(right_eye, 'default_value', text='Right Eye Type', slider=True)
-        if mouth_type:
-            face_col.prop(mouth_type, 'default_value', text='Mouth Type', slider=True)
+        draw_animatable_socket(face_col, blush, 'Exp Blush Intensity', slider=True)
+        draw_animatable_socket(face_col, left_eye, 'Left Eye Type', slider=True)
+        draw_animatable_socket(face_col, right_eye, 'Right Eye Type', slider=True)
+        draw_animatable_socket(face_col, mouth_type, 'Mouth Type', slider=True)
     else:
         layout.label(text='No face settings on this character', icon='INFO')
 

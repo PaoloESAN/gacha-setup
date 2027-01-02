@@ -1,19 +1,11 @@
 """A UV-space flush applied before the shared daylight/weather response."""
+import bpy
 from .atmosphere import control
 from .dsl import G
 from .session import building
 from . import layout
 
 GROUP = "SP Blush"
-# Distance from UV symmetry axis and height below the lower eyelid.
-CHEEKS = {
-    "Alf": (.105, .454),
-    "AshleyWorld": (.110, .466),
-    "Ashley": (.118, .463),
-    "Firtho": (.117, .482),
-    "Munin": (.113, .468),
-    "Rosy": (.121, .493),
-}
 DEFAULT_TINT = (1.0, .085, .155)
 SETTINGS = {
     "SP_Blush": (0., 0., 1., "Cheek blush intensity"),
@@ -30,7 +22,38 @@ def initialize(ctrl, reset=False):
     if reset or "SP_Blush_Color" not in ctrl:
         ctrl["SP_Blush_Color"] = list(DEFAULT_TINT)
     ctrl.id_properties_ui("SP_Blush_Color").update(
-        default=DEFAULT_TINT, min=0., max=1., subtype="COLOR", description="Teinte du blush")
+        default=DEFAULT_TINT, min=0., max=1., subtype="COLOR", description="Blush color")
+
+
+def find_cheek(ctrl):
+    """Middle of the cheek on the face texture (distance from the symmetry axis, height), found under the eyes."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    from mathutils.geometry import barycentric_transform
+    for obj in bpy.data.objects:
+        if obj.type != "MESH" or "UV0" not in obj.data.uv_layers:
+            continue
+        mesh = obj.data
+        names = [s.material.name if s.material and s.material.get("_sp_control") == ctrl else "" for s in obj.material_slots]
+        skin = [p for p in mesh.polygons if p.material_index < len(names) and "_Face01_A" in names[p.material_index]]
+        eye = [mesh.vertices[k].co for p in mesh.polygons if p.material_index < len(names)
+               and "_Pupil01" in names[p.material_index] for k in p.vertices]
+        eye = [co for co in eye if co.x > 0]
+        if not skin or not eye:
+            continue
+        x, z = ([co[axis] for co in eye] for axis in (0, 2))
+        below = (min(z) + max(z)) / 2 - .95 * (max(z) - min(z))
+        tree = BVHTree.FromPolygons([v.co for v in mesh.vertices], [tuple(p.vertices) for p in skin])
+        front = min(v.co.y for v in mesh.vertices) - 1
+        spot, _, index, _ = tree.ray_cast(Vector(((min(x) + max(x)) / 2, front, below)), Vector((0, 1, 0)))
+        if index is None:
+            continue
+        uv = mesh.uv_layers["UV0"].data
+        corners = [mesh.vertices[k].co for k in skin[index].vertices[:3]]
+        place = barycentric_transform(spot, *corners, *[uv[k].uv.to_3d() for k in skin[index].loop_indices[:3]])
+        if .05 < abs(place.x - .5) < .2 and .35 < place.y < .6:
+            return abs(place.x - .5), place.y
+    return .112, .467
 
 
 def _build(ctrl):
@@ -53,7 +76,7 @@ def _build(ctrl):
     # UV0 follows the skin through head turns and facial shape keys.
     u, v, _ = g.sepxyz(g.node("ShaderNodeUVMap", uv_map="UV0").outputs[0])
     x = g.tag("Distance From Center", g.absv(g.sub(u, .5)))
-    center, height = CHEEKS.get(ctrl["_sp_character"], (.112, .467))
+    center, height = find_cheek(ctrl)
 
     def ellipse(cx, cy, width, depth):
         dx = g.div(g.sub(x, cx), width)

@@ -1,0 +1,31 @@
+schema_version = "1.0.0"
+
+id = "setup_wizard"
+version = "4.0.0"
+name = "Gacha Setup"
+tagline = "Streamline character model setup for Gacha games in Blender 4.1+"
+maintainer = "Mken, OctavoPE, Enthralpy, Zutomi"
+type = "add-on"
+
+website = "https://gacha-setup.pages.dev/"
+
+tags = ["3D View", "Rigging", "Material", "Import-Export"]
+
+blender_version_min = "4.1.0"
+
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+[permissions]
+files = "Import character models, textures, shaders, and store user configuration"
+network = "Check for add-on and optional extension updates"
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  "*.pyc",
+  "*.pyo",
+  ".git/",
+  ".pytest_cache/",
+]

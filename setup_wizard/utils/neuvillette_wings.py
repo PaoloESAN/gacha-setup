@@ -9,7 +9,7 @@ def is_neuvillette_wing(obj):
                                       for mat in materials))
     if not wing_part:
         return False
-    from setup_wizard.replace_default_materials_setup.game_default_material_replacers import is_specific_character
+    from setup_wizard.materials.replace_default_materials_setup.game_default_material_replacers import is_specific_character
     owner = obj.find_armature() or obj.parent
     character = str(owner.get('gacha_character', '')) if owner else ''
     if character and character.casefold() not in {'character', 'unknown'}:

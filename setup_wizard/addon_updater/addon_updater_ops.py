@@ -809,6 +809,7 @@ def check_for_update_background():
     # Input is an optional callback function. This function should take a bool
     # input, if true: update ready, if false: no update ready.
     updater.check_for_update_async(background_update_callback)
+
     ran_background_check = True
 
 

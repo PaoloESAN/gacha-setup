@@ -28,7 +28,7 @@ from setup_wizard.import_order import GENSHIN_RIGIFY_BONE_SHAPES_FILE_PATH, Next
     get_cache
 
 from setup_wizard.character_rig_setup.character_rigger_props import CharacterRiggerPropertyGroup
-from setup_wizard.texture_import_setup.texture_node_names import TextureNodeNames, V1_GenshinImpactTextureNodeNames, V2_GenshinImpactTextureNodeNames, V3_GenshinImpactTextureNodeNames, V4_GenshinImpactTextureNodeNames
+from setup_wizard.materials.texture_import_setup.texture_node_names import TextureNodeNames, V1_GenshinImpactTextureNodeNames, V2_GenshinImpactTextureNodeNames, V3_GenshinImpactTextureNodeNames, V4_GenshinImpactTextureNodeNames
 from setup_wizard.utils.modifier_utils import get_modifier_property, set_modifier_property
 
 class CharacterRiggerFactory:
@@ -246,7 +246,10 @@ class GenshinImpactCharacterRigger(CharacterRigger):
 
         armature: Armature = _get_character_armature(self.context)
         if not armature:
-            self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
+            if getattr(self.blender_operator, 'next_step_idx', 0):
+                print('[SETUP WIZARD] No armature found; skipping rigging.')
+            else:
+                self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
             return
 
         hand_bones = [bone for bone in armature.pose.bones.values() if 'Hand' in bone.name]
@@ -258,7 +261,7 @@ class GenshinImpactCharacterRigger(CharacterRigger):
 
         # Lighting Panel is an Armature, so it's important this goes after the armature variable initialization above
         # Genshin Shader >= v3.4
-        if character_rigger_props.set_up_lighting_panel:
+        if character_rigger_props.set_up_lighting_panel and not getattr(self.blender_operator, "skip_lighting_panel", False):
             for modifier in light_vectors_modifiers:
                 LightingPanel(self.lighting_panel_file_names.LIGHTING_PANEL_FILEPATH).set_up_lighting_panel(modifier)
 
@@ -401,7 +404,7 @@ class GenshinImpactCharacterRigger(CharacterRigger):
 
         # Sync gi_lighting_control_type and gi_light_mode tags with armature and scene
         if target_rig:
-            if character_rigger_props.set_up_lighting_panel:
+            if character_rigger_props.set_up_lighting_panel and not getattr(self.blender_operator, "skip_lighting_panel", False):
                 target_rig["gi_lighting_control_type"] = "PANEL"
                 target_rig["gi_light_mode"] = "0"
                 self.context.scene.gi_lighting_control_type = "PANEL"
@@ -411,14 +414,6 @@ class GenshinImpactCharacterRigger(CharacterRigger):
                 target_rig["gi_light_mode"] = "0"
                 self.context.scene.gi_lighting_control_type = "THIS_PANEL"
                 self.context.scene.gi_light_mode = "0"
-
-            if self.blender_operator.game_type == GameType.ZENLESS_ZONE_ZERO.name:
-                target_rig["zzz_lighting_control_type"] = "PANEL"
-                target_rig["zzz_light_mode"] = "0"
-                if hasattr(self.context.scene, "zzz_lighting_control_type"):
-                    self.context.scene.zzz_lighting_control_type = "PANEL"
-                if hasattr(self.context.scene, "zzz_light_mode"):
-                    self.context.scene.zzz_light_mode = "0"
 
         if getattr(character_rigger_props, "enable_hair_clothes_physics", False) or getattr(character_rigger_props, "enable_hair_dress_physics", False) or getattr(self.context.scene, "enable_hair_clothes_physics", False) or getattr(self.context.scene, "enable_hair_dress_physics", False):
             from setup_wizard.character_rig_setup.rig_ui_utils import apply_hair_and_clothes_physics, find_target_armature
@@ -477,7 +472,10 @@ class HonkaiStarRailCharacterRigger(CharacterRigger):
 
         armature = _get_character_armature(self.context)
         if not armature:
-            self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
+            if getattr(self.blender_operator, 'next_step_idx', 0):
+                print('[SETUP WIZARD] No armature found; skipping rigging.')
+            else:
+                self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
             return
 
         # Ensure multi-branch duplicated armature (e.g. Stelle) is unified before rigging
@@ -1255,7 +1253,7 @@ class HonkaiStarRailCharacterRigger(CharacterRigger):
         if cache_enabled and filepath:
             cache_using_cache_key(get_cache(cache_enabled), self.rigify_bone_shapes_file_path, filepath)
 
-        from setup_wizard.geometry_nodes_setup.geometry_nodes_setups import refresh_hsr_outline_scale
+        from setup_wizard.materials.geometry_nodes_setup.geometry_nodes_setups import refresh_hsr_outline_scale
         refresh_hsr_outline_scale(self.context)
 
         self.blender_operator.report({'INFO'}, 'Successfully rigged HSR character')
@@ -1277,7 +1275,10 @@ class PunishingGrayRavenCharacterRigger(CharacterRigger):
 
         armature = _get_character_armature(self.context)
         if not armature:
-            self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
+            if getattr(self.blender_operator, 'next_step_idx', 0):
+                print('[SETUP WIZARD] No armature found; skipping rigging.')
+            else:
+                self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
             return
 
         character_rigger_props: CharacterRiggerPropertyGroup = self.context.scene.character_rigger_props
@@ -1327,7 +1328,10 @@ class HonkaiImpact3rdCharacterRigger(CharacterRigger):
 
         armature = _get_character_armature(self.context)
         if not armature:
-            self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
+            if getattr(self.blender_operator, 'next_step_idx', 0):
+                print('[SETUP WIZARD] No armature found; skipping rigging.')
+            else:
+                self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
             return
 
         character_rigger_props: CharacterRiggerPropertyGroup = self.context.scene.character_rigger_props
@@ -1398,7 +1402,10 @@ class HonkaiNexusAnimaCharacterRigger(CharacterRigger):
 
         armature = _get_character_armature(self.context)
         if not armature:
-            self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
+            if getattr(self.blender_operator, 'next_step_idx', 0):
+                print('[SETUP WIZARD] No armature found; skipping rigging.')
+            else:
+                self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
             return
 
         character_rigger_props: CharacterRiggerPropertyGroup = self.context.scene.character_rigger_props
@@ -1445,7 +1452,10 @@ class ZenlessZoneZeroCharacterRigger(CharacterRigger):
 
         armature = _get_character_armature(self.context)
         if not armature:
-            self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
+            if getattr(self.blender_operator, 'next_step_idx', 0):
+                print('[SETUP WIZARD] No armature found; skipping rigging.')
+            else:
+                self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
             return
 
         if _is_bangboo_character(self.context, armature):
@@ -1456,7 +1466,7 @@ class ZenlessZoneZeroCharacterRigger(CharacterRigger):
             # Bangboo builds its own body and facial rig and replaces the source
             # armature, so the regular ZZZ post-processing must not run afterward.
             rig, slots = bangboo_rig(src=armature)
-            if self.context.scene.character_rigger_props.set_up_lighting_panel:
+            if self.context.scene.character_rigger_props.set_up_lighting_panel and not getattr(self.blender_operator, "skip_lighting_panel", False):
                 _merge_bangboo_lighting_panel(self.context, rig)
             organize_bangboo_collections(rig, self.context)
             print('Bangboo rig built:', rig.name, '| face slots:', ', '.join(slots))
@@ -1465,7 +1475,10 @@ class ZenlessZoneZeroCharacterRigger(CharacterRigger):
         character_rigger_props: CharacterRiggerPropertyGroup = self.context.scene.character_rigger_props
         meshes_joined = not (bpy.data.objects.get('Body') and bpy.data.objects.get('Face'))
 
-        use_lighting_panel = character_rigger_props.set_up_lighting_panel
+        use_lighting_panel = (
+            character_rigger_props.set_up_lighting_panel
+            and not getattr(self.blender_operator, "skip_lighting_panel", False)
+        )
 
         try:
             bpy.ops.object.mode_set(mode='OBJECT')
@@ -1835,52 +1848,54 @@ class NevernessToEvernessCharacterRigger(CharacterRigger):
             except Exception as ex:
                 raise RuntimeError(f"Failed to rig NTE character: {ex}") from ex
 
-        try:
-            from setup_wizard.character_rig_setup.nte_face_rig import nte_face_rig_main
-            nte_face_rig_main()
-        except Exception as e:
-            print(f"NTE face rig skipped/notice: {e}")
+        if not getattr(self.blender_operator, "skip_face_rig", False):
+            try:
+                from setup_wizard.character_rig_setup.nte_face_rig import nte_face_rig_main
+                nte_face_rig_main()
+            except Exception as e:
+                print(f"NTE face rig skipped/notice: {e}")
 
         # Attach ZZZ/HSR-style 3D Lighting Panel to NTE rig & connect to Global Material Properties
-        try:
-            from setup_wizard.character_rig_setup.rig_ui_utils import find_target_armature
-            from setup_wizard.character_rig_setup.lighting_panel_setup import (
-                import_nte_lighting_panel,
-                attach_nte_lighting_panel_to_rig,
-                connect_nte_lighting_panel,
-                disconnect_nte_lighting_panel,
-                set_lighting_panel_visibility,
-            )
-            from setup_wizard.ui.character_settings_utils import (
-                get_character_materials,
-                ensure_character_node_trees_isolated,
-            )
+        if not getattr(self.blender_operator, "skip_lighting_panel", False):
+            try:
+                from setup_wizard.character_rig_setup.rig_ui_utils import find_target_armature
+                from setup_wizard.character_rig_setup.lighting_panel_setup import (
+                    import_nte_lighting_panel,
+                    attach_nte_lighting_panel_to_rig,
+                    connect_nte_lighting_panel,
+                    disconnect_nte_lighting_panel,
+                    set_lighting_panel_visibility,
+                )
+                from setup_wizard.ui.character_settings_utils import (
+                    get_character_materials,
+                    ensure_character_node_trees_isolated,
+                )
 
-            active_rig = find_target_armature(self.context, armature) or armature
-            if active_rig and active_rig.type == 'ARMATURE':
-                if import_nte_lighting_panel():
-                    attached = attach_nte_lighting_panel_to_rig(self.context, active_rig)
-                    if attached:
-                        _, nte_mats = get_character_materials(self.context, active_rig)
-                        if nte_mats:
-                            ensure_character_node_trees_isolated(active_rig, nte_mats)
-                        ctrl_type = getattr(self.context.scene, "nte_lighting_control_type", "PANEL")
-                        if ctrl_type not in ("PANEL", "THIS_PANEL"):
-                            ctrl_type = "PANEL"
-                        active_rig["nte_lighting_control_type"] = ctrl_type
-                        if hasattr(self.context.scene, "nte_lighting_control_type"):
-                            self.context.scene.nte_lighting_control_type = ctrl_type
-                        if ctrl_type == "PANEL":
-                            connect_nte_lighting_panel(target_materials=nte_mats or None)
-                            set_lighting_panel_visibility(active_rig, True)
-                        else:
-                            disconnect_nte_lighting_panel(target_materials=nte_mats or None)
-                            set_lighting_panel_visibility(active_rig, False)
-        except Exception as e_lp:
-            print(f"[NTE RIG] Lighting Panel setup notice: {e_lp}")
+                active_rig = find_target_armature(self.context, armature) or armature
+                if active_rig and active_rig.type == 'ARMATURE':
+                    if import_nte_lighting_panel():
+                        attached = attach_nte_lighting_panel_to_rig(self.context, active_rig)
+                        if attached:
+                            _, nte_mats = get_character_materials(self.context, active_rig)
+                            if nte_mats:
+                                ensure_character_node_trees_isolated(active_rig, nte_mats)
+                            ctrl_type = getattr(self.context.scene, "nte_lighting_control_type", "PANEL")
+                            if ctrl_type not in ("PANEL", "THIS_PANEL"):
+                                ctrl_type = "PANEL"
+                            active_rig["nte_lighting_control_type"] = ctrl_type
+                            if hasattr(self.context.scene, "nte_lighting_control_type"):
+                                self.context.scene.nte_lighting_control_type = ctrl_type
+                            if ctrl_type == "PANEL":
+                                connect_nte_lighting_panel(target_materials=nte_mats or None)
+                                set_lighting_panel_visibility(active_rig, True)
+                            else:
+                                disconnect_nte_lighting_panel(target_materials=nte_mats or None)
+                                set_lighting_panel_visibility(active_rig, False)
+            except Exception as e_lp:
+                print(f"[NTE RIG] Lighting Panel setup notice: {e_lp}")
 
         character_rigger_props: CharacterRiggerPropertyGroup = self.context.scene.character_rigger_props
-        if getattr(character_rigger_props, "enable_hair_clothes_physics", False) or getattr(character_rigger_props, "enable_hair_dress_physics", False) or getattr(self.context.scene, "enable_hair_clothes_physics", False) or getattr(self.context.scene, "enable_hair_dress_physics", False):
+        if not getattr(self.blender_operator, "skip_physics", False) and (getattr(character_rigger_props, "enable_hair_clothes_physics", False) or getattr(character_rigger_props, "enable_hair_dress_physics", False) or getattr(self.context.scene, "enable_hair_clothes_physics", False) or getattr(self.context.scene, "enable_hair_dress_physics", False)):
             from setup_wizard.character_rig_setup.rig_ui_utils import apply_hair_and_clothes_physics, find_target_armature
             target_rig = find_target_armature(self.context, armature)
             apply_hair_and_clothes_physics(target_rig, self.context)
@@ -1939,7 +1954,10 @@ class ArknightsEndfieldCharacterRigger(CharacterRigger):
 
         armature = _get_character_armature(self.context)
         if not armature:
-            self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
+            if getattr(self.blender_operator, 'next_step_idx', 0):
+                print('[SETUP WIZARD] No armature found; skipping rigging.')
+            else:
+                self.blender_operator.report({'ERROR'}, 'No armature found. Please import or select a character.')
             return
 
         character_rigger_props: CharacterRiggerPropertyGroup = self.context.scene.character_rigger_props
@@ -1987,7 +2005,7 @@ class ArknightsEndfieldCharacterRigger(CharacterRigger):
             print(f"[AKE Rig Warning] Isaac face rig setup error: {e_face}")
 
         try:
-            from setup_wizard.set_up_head_driver import setup_ake_head_driver_system
+            from setup_wizard.operators.set_up_head_driver import setup_ake_head_driver_system
             setup_ake_head_driver_system(self.context)
         except Exception as e_hd:
             print(f"[AKE Rig Warning] Head driver setup notice: {e_hd}")
@@ -2046,20 +2064,14 @@ class SilverPalaceCharacterRigger(CharacterRigger):
             active_rig["gacha_game"] = GameType.SILVER_PALACE.name
             if active_rig.data:
                 active_rig.data["gacha_game"] = GameType.SILVER_PALACE.name
-            try:
-                create_sp_face_rig(armature=active_rig)
-            except Exception as exc:
-                print(f"[SP RIG] Face panel notice: {exc}")
+            if not getattr(self.blender_operator, "skip_face_rig", False):
+                try:
+                    create_sp_face_rig(armature=active_rig)
+                except Exception as exc:
+                    print(f"[SP RIG] Face panel notice: {exc}")
 
-            # The New shader drives lighting directly from Character Settings.
-            from setup_wizard.ui.character_settings_utils import get_character_materials
-            from setup_wizard.sp_shader.integration import controller
-            _, sp_mats = get_character_materials(self.context, active_rig)
-            ctrl = controller(sp_mats)
-            if ctrl:
-                active_rig["_sp_control"] = ctrl
-            else:
-                # Attach 3D Lighting Panel & connect to Global Material Properties (same as NTE/HSR/ZZZ)
+            # Attach 3D Lighting Panel & connect to Global Material Properties (same as NTE/HSR/ZZZ)
+            if not getattr(self.blender_operator, "skip_lighting_panel", False):
                 try:
                     from setup_wizard.character_rig_setup.lighting_panel_setup import (
                         import_nte_lighting_panel,
@@ -2091,7 +2103,7 @@ class SilverPalaceCharacterRigger(CharacterRigger):
                 except Exception as exc:
                     print(f"[SP RIG] Lighting Panel notice: {exc}")
 
-            if getattr(props, "enable_hair_clothes_physics", False) or getattr(props, "enable_hair_dress_physics", False):
+            if not getattr(self.blender_operator, "skip_physics", False) and (getattr(props, "enable_hair_clothes_physics", False) or getattr(props, "enable_hair_dress_physics", False)):
                 try:
                     from setup_wizard.character_rig_setup.rig_ui_utils import apply_hair_and_clothes_physics
                     apply_hair_and_clothes_physics(active_rig, self.context)
@@ -2099,22 +2111,10 @@ class SilverPalaceCharacterRigger(CharacterRigger):
                     print(f"[SP RIG] Physics notice: {exc}")
 
             try:
-                from setup_wizard.character_rig_setup.wgts_isolation import (
-                    get_or_create_char_wgts,
-                    isolate_wgts_for_character,
-                )
+                from setup_wizard.character_rig_setup.wgts_isolation import isolate_wgts_for_character
                 from setup_wizard.ui.character_settings_utils import resolve_character_name
                 _cn = resolve_character_name(active_rig, getattr(active_rig, "name", "").replace("Rig", ""))
                 isolate_wgts_for_character(active_rig, _cn)
-                if ctrl:
-                    char_coll = next((c for c in active_rig.users_collection if not c.name.startswith("WGTS")), None)
-                    wgt_coll = get_or_create_char_wgts(char_coll, _cn) if char_coll else bpy.data.collections.get(f"WGTS_{_cn}")
-                    if wgt_coll:
-                        for c in list(ctrl.users_collection):
-                            if c != wgt_coll:
-                                c.objects.unlink(ctrl)
-                        if ctrl.name not in wgt_coll.objects:
-                            wgt_coll.objects.link(ctrl)
             except Exception as exc:
                 print(f"[SP RIG] WGTS isolation notice: {exc}")
 

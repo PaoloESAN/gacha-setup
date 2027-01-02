@@ -1,28 +1,50 @@
+import os
 from . import rain, silk
 from .atmosphere import response
 import bpy, math
 from .dsl import G
 
-def _glossy(g, color, rough, normal):
-    d = g.node("ShaderNodeBsdfGlossy", distribution="MULTI_GGX")
-    g.set(d.inputs["Color"], color); g.set(d.inputs["Roughness"], rough); g.ng.links.new(normal, d.inputs["Normal"])
-    s = g.node("ShaderNodeShaderToRGB"); g.ng.links.new(d.outputs[0], s.inputs[0])
-    return s.outputs["Color"]
+def _analytic_glossy(g, color, rough, normal, light_dir=None, key_color=None):
+    """Fast analytic Blinn-Phong/GGX specular replacement for BSDF_GLOSSY + ShaderToRGB."""
+    V = g.node("ShaderNodeNewGeometry").outputs["Incoming"]
+    if light_dir is None:
+        at = g.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="SP_LightDir")
+        v = at.outputs["Vector"]
+        light_dir = g.vnorm(g.mixv(g.gt(g.vmath("LENGTH", v), 0.001), (0.35, -0.8, 0.48), v))
+    H = g.vnorm(g.vadd(V, light_dir))
+    ndh = g.sat(g.vdot(normal, H))
+    ndl = g.sat(g.vdot(normal, light_dir))
+    r = g.sat(rough)
+    sm = g.inv(r)
+    exp = g.lerp(r, 96.0, 4.0)
+    lobe = g.mul(g.pw(ndh, exp), g.mul(g.mad(g.mul(sm, sm), 0.85, 0.15), g.smooth(ndl, -0.05, 0.25)))
+    if key_color is not None:
+        col = g.cmul(color, g.cscale(key_color, 0.35))
+    else:
+        col = color
+    return g.cscale(col, lobe)
 
 def build_fabric():
-    """SP Fabric — dielectric surface (cloth, leather, plastic): lit diffuse + Fresnel-weighted GGX highlight from the scene lights."""
+    """SP Fabric — dielectric surface (cloth, leather, plastic): lit diffuse + Fresnel-weighted analytic highlight."""
     g = G("SP Fabric",
           [("Base Color", "color", (0.8, 0.8, 0.8, 1)), ("Normal", "vector", (0, 0, 1), {"hide_value": True}),
-           ("Light", "color", (1, 1, 1, 1)), ("Roughness", "float", 0.6), ("Spec Strength", "float", 1.0), ("Satin", "float", 0.0)],
+           ("Light", "color", (1, 1, 1, 1)), ("Roughness", "float", 0.6), ("Spec Strength", "float", 1.0), ("Satin", "float", 0.0), ("Highlight Tint", "float", 0.0),
+           ("Light Dir", "vector", (0, -0.7, 0.7)), ("Key Color", "color", (3, 3, 3, 1))],
           [("Color", "color")], compact=True)
     g.section("Diffuse", "SHADING")
     diff = g.tag("Lit Base Color", g.cmul(g.inp["Base Color"], g.inp["Light"]))
     g.section("Highlight", "SPECULAR")
-    fr = g.node("ShaderNodeFresnel"); g.set(fr.inputs["IOR"], 1.45); g.ng.links.new(g.inp["Normal"], fr.inputs["Normal"])
-    s = _glossy(g, (1, 1, 1, 1), g.inp["Roughness"], g.inp["Normal"])
+    # Blender inverts the IOR on back faces, which turns the inside of single-layer cloth into a mirror. Inverting it first cancels that.
+    inside = g.node("ShaderNodeNewGeometry").outputs["Backfacing"]
+    fr = g.node("ShaderNodeFresnel"); g.set(fr.inputs["IOR"], g.tag("Same IOR on Both Sides", g.lerp(inside, 1.45, 1.0 / 1.45)))
+    g.ng.links.new(g.inp["Normal"], fr.inputs["Normal"])
+    s = _analytic_glossy(g, (1, 1, 1, 1), g.inp["Roughness"], g.inp["Normal"], g.inp["Light Dir"], g.inp["Key Color"])
     # Satin term for coated/smooth fabrics (in-game coat sheen); weight (1-roughness)^2 so rough wool/knit stays matte  [A]
     sm = g.tag("Smoothness", g.sub(1.0, g.inp["Roughness"]))
     spec = g.tag("Fresnel + Satin", g.cscale(s, g.add(g.mul(fr.outputs[0], g.inp["Spec Strength"]), g.mul(g.mul(sm, sm), g.inp["Satin"]))))
+    # Cloth whose highlight takes its own color: black stays black, pale cloth does not change.
+    own = g.tag("Cloth Color", g.vmath("MINIMUM", g.cscale(g.inp["Base Color"], 2.5), (1.0, 1.0, 1.0)))
+    spec = g.tag("Tinted Highlight", g.cmul(spec, g.mixc(g.inp["Highlight Tint"], (1, 1, 1, 1), own)))
     spec = g.tag("Highlight · Limited", g.vscale(spec, g.div(1.0, g.mad(g.lum(spec), 3.2, 1.0))))
     g.section("Combine", "SHADING")
     g.out(Color=g.cadd(diff, spec))
@@ -65,17 +87,18 @@ def build_metal_studio():
 def build_metal_matcap():
     """Chrome matcap (game texture T_Matcap_26), sampled with the view-space normal: bright metal whatever the scene world."""
     g = G("SP Metal Matcap", [("Base Color", "color", (0.8, 0.8, 0.8, 1)), ("Normal", "vector", (0, 0, 1), {"hide_value": True}),
-                              ("Light", "color", (1, 1, 1, 1)), ("Matcap Gain", "float", 1.0)], [("Matcap", "color")], compact=True)
+                              ("Light", "color", (1, 1, 1, 1)), ("Matcap Gain", "float", 1.0), ("Highlight Tint", "float", 0.0)], [("Matcap", "color")], compact=True)
     I = g.inp
     from .matbuild import metal_matcap_image
     img = metal_matcap_image()
     g.section("1 · Read the Matcap", "INPUT")
-    vt = g.node("ShaderNodeVectorTransform", vector_type="NORMAL", convert_from="WORLD", convert_to="CAMERA"); g.ng.links.new(I["Normal"], vt.inputs[0])
+    vt = g.node("ShaderNodeVectorTransform", vector_type="NORMAL", convert_from="WORLD", convert_to="CAMERA")
+    g.ng.links.new(I["Normal"], vt.inputs["Vector"])        # by name: Blender 5.3 has a hidden input before it
     uv = g.tag("Matcap UV", g.vmath("MULTIPLY_ADD", vt.outputs[0], (0.5, 0.5, 0.0), (0.5, 0.5, 0.0)))
     tx = g.node("ShaderNodeTexImage", image=img, interpolation="Linear", extension="EXTEND"); tx.label = "Metal Matcap"; g.ng.links.new(uv, tx.inputs["Vector"])
     g.section("2 · Tint & Light", "METAL")
     lf = g.tag("Light on Matcap", g.lerp(g.sat(g.lum(I["Light"])), 0.45, 1.0))
-    tint = g.tag("Metal Tint", g.mixc(0.045, I["Base Color"], (1, 1, 1, 1)))
+    tint = g.tag("Metal Tint", g.mixc(g.mul(0.045, g.inv(I["Highlight Tint"])), I["Base Color"], (1, 1, 1, 1)))
     g.out(Matcap=g.tag("Tinted Matcap", g.cscale(g.cmul(tx.outputs["Color"], tint), g.mul(I["Matcap Gain"], lf))))
     return g.ng
 
@@ -86,7 +109,7 @@ def build_metal():
           [("Base Color", "color", (0.8, 0.8, 0.8, 1)), ("Normal", "vector", (0, 0, 1), {"hide_value": True}),
            ("Light", "color", (1, 1, 1, 1)), ("Roughness", "float", 0.3), ("Reflection Gain", "float", 1.0),
            ("Diffuse Floor", "float", 0.1), ("Light Dir", "vector", (0, 0, 1)), ("Key Color", "color", (3, 3, 3, 1)), ("Ambient Color", "color", (0.3, 0.3, 0.3, 1)),
-           ("Reference Intensity", "float", 2.5), ("Scene Reflection", "float", 0.18), ("Horizon Dark", "float", 0.7), ("Sky Gain", "float", 1.6), ("Matcap Mix", "float", 0.72), ("Matcap Gain", "float", 1.0)],
+           ("Reference Intensity", "float", 2.5), ("Scene Reflection", "float", 0.18), ("Horizon Dark", "float", 0.7), ("Sky Gain", "float", 1.6), ("Matcap Mix", "float", 0.72), ("Matcap Gain", "float", 1.0), ("Highlight Tint", "float", 0.0)],
           [("Color", "color")], compact=True)
     I = g.inp
     N = I["Normal"]
@@ -102,10 +125,10 @@ def build_metal():
     g.section("3 · Studio Reflection", "SPECULAR", "Built-in studio, plus a little of the scene")
     env = g.sub_group("SP Metal Studio", Reflection=R, Key=key, Ambient=amb, Roughness=rough, **{"Light Dir": I["Light Dir"],
                       "Horizon Dark": I["Horizon Dark"], "Sky Gain": I["Sky Gain"]}).outputs["Studio"]
-    studio = g.tag("Studio Reflection", g.cmul(env, g.tag("Metal Tint", g.mixc(0.25, I["Base Color"], (1, 1, 1, 1)))))
-    refl = g.tag("Studio + Scene", g.mixc(I["Scene Reflection"], studio, _glossy(g, I["Base Color"], I["Roughness"], N)))
+    studio = g.tag("Studio Reflection", g.cmul(env, g.tag("Metal Tint", g.mixc(g.mul(0.25, g.inv(I["Highlight Tint"])), I["Base Color"], (1, 1, 1, 1)))))
+    refl = g.tag("Studio + Scene", g.mixc(I["Scene Reflection"], studio, _analytic_glossy(g, I["Base Color"], rough, N, I["Light Dir"], I["Key Color"])))
     g.section("4 · Matcap", "METAL", "Chrome picture, softer on rough metal")
-    mc = g.sub_group("SP Metal Matcap", **{k: I[k] for k in ("Base Color", "Normal", "Light", "Matcap Gain")}).outputs["Matcap"]
+    mc = g.sub_group("SP Metal Matcap", **{k: I[k] for k in ("Base Color", "Normal", "Light", "Matcap Gain", "Highlight Tint")}).outputs["Matcap"]
     # Preserve material colour on conductors. Reduce mirror contrast as roughness rises.
     mc = g.tag("Matcap · Roughness Fade", g.mixc(g.mul(rough, 0.66), mc, g.cscale(studio, 0.48)))
     refl = g.tag("Reflection + Matcap", g.mixc(I["Matcap Mix"], refl, mc))
@@ -117,7 +140,7 @@ def build_metal():
     refl = g.tag("With Sky Strip", g.cadd_scaled(refl, g.cmul(I["Base Color"], key), sky_strip))
     cl = g.tag("Reflection · Light", g.vdot(R, I["Light Dir"]))
     glint = g.tag("Light Glint", g.mul(g.pw(g.sat(cl), g.lerp(rough, 110, 12)), g.inv(rough)))
-    refl = g.tag("With Light Glint", g.cadd_scaled(refl, key, g.mul(glint, 2.1)))
+    refl = g.tag("With Light Glint", g.cadd_scaled(refl, g.cmul(key, g.mixc(I["Highlight Tint"], (1, 1, 1, 1), I["Base Color"])), g.mul(glint, 2.1)))
     g.section("6 · Combine", "SHADING", "Reflections + base color")
     diff = g.tag("Diffuse Floor", g.cscale(g.cmul(I["Base Color"], I["Light"]), I["Diffuse Floor"]))
     g.out(Color=g.cadd_scaled(diff, refl, I["Reflection Gain"]))
@@ -125,13 +148,12 @@ def build_metal():
 
 
 def build_light_setup():
-    """One light direction and its colours, from the rig or from the scene."""
+    """One light direction and its colours, driven directly by the rig Light Direction bone (SP_LightDir)."""
     g = G("SP Light Setup", [("Use Rig Light", "float", 1.0), ("Rig Light Dir", "vector", (0, -0.7, 0.7))],
           [("Light Dir", "vector"), ("Key Color", "color"), ("Ambient Color", "color")], compact=True)
-    g.section("Rig or Scene Light", "LIGHT")
+    g.section("Rig Light", "LIGHT")
     probe = g.sub_group("SP Light Probe")
-    ldir = g.rig_dir(g.inp["Use Rig Light"], g.inp["Rig Light Dir"], probe.outputs["Light Dir"])
-    g.out(**{"Light Dir": g.tag("Light Direction", g.vnorm(ldir)), "Key Color": probe.outputs["Key Color"], "Ambient Color": probe.outputs["Ambient Color"]})
+    g.out(**{"Light Dir": probe.outputs["Light Dir"], "Key Color": probe.outputs["Key Color"], "Ambient Color": probe.outputs["Ambient Color"]})
     return g.ng
 
 
@@ -172,7 +194,7 @@ def build_master():
            ("Soft Blend", "float", 0.7), ("Ramp Threshold", "float", 0.5), ("Ramp Softness", "float", 0.05),
            ("Shade Tint", "color", (0.62, 0.64, 0.76, 1)), ("Fill", "float", 0.45), ("Reference Intensity", "float", 3.2),
            ("Rim Light Intensity", "float", 0.2), ("Rim Shade Intensity", "float", 0.06), ("Rim Exponent", "float", 3.0),
-           ("Rim Color", "color", (1, 1, 1, 1)), ("Spec Strength", "float", 0.25), ("Satin", "float", 0.42), ("Metal Reflection", "float", 1.0), ("Volume", "float", 0.46),
+           ("Rim Color", "color", (1, 1, 1, 1)), ("Spec Strength", "float", 0.25), ("Satin", "float", 0.42), ("Highlight Tint", "float", 0.0), ("Metal Reflection", "float", 1.0), ("Volume", "float", 0.46),
            ("Felt", "float", 0.0), ("Emission", "color", (0, 0, 0, 1)),
            ("Use Rig Light", "float", 1.0), ("Rig Light Dir", "vector", (0, -0.7, 0.7)), ("Shadow Strength", "float", 1.0), ("Debug", "int", 0)]
     g = G("SP Master Shader", ins + rain.SOCKETS + silk.SOCKETS, [("Shader", "shader"), ("Color", "color"), ("Lit", "float")], compact=True)
@@ -198,14 +220,19 @@ def build_master():
 
     g.section("5 · Fabric & Metal", "METAL", "Both are computed, Metallic chooses")
     surface = dict(Light=lit["Light"], Roughness=wet["Roughness"], **same("Base Color", "Normal"))
-    fabric = g.sub_group("SP Fabric", **surface, **same("Spec Strength", "Satin")).outputs["Color"]
-    metal = g.sub_group("SP Metal", **surface, **colors, **same("Reference Intensity"), **{"Reflection Gain": I["Metal Reflection"]}).outputs["Color"]
+    fabric = g.sub_group("SP Fabric", **surface, **same("Spec Strength", "Satin", "Highlight Tint"),
+                         **{"Light Dir": light["Light Dir"], "Key Color": light["Key Color"]}).outputs["Color"]
+    # Shiny cloth is painted slightly metallic. Real metal keeps its white reflections.
+    cloth = g.tag("Tint on Metallic Cloth", g.mul(I["Highlight Tint"], g.inv(g.smooth(metallic, 0.5, 0.85))))
+    metal = g.sub_group("SP Metal", **surface, **colors, **same("Reference Intensity"), **{"Highlight Tint": cloth, "Reflection Gain": I["Metal Reflection"]}).outputs["Color"]
     col = g.sub_group("SP Fabric Metal Mix", Fabric=fabric, Metal=metal, Metallic=metallic, AO=ao, Roughness=wet["Roughness"],
                       Lit=lit["Lit"], **same("Base Color", "Felt")).outputs["Color"]
 
-    g.section("Debug", "DEBUG", "Debug = 0 changes nothing")
-    debug = g.sub_group("SP Surface Debug", Fabric=fabric, Metal=metal, Metallic=metallic, Film=wet["Film"], Drops=wet["Drop Mask"],
-                        Lit=lit["Lit"], Light=lit["Light"], **colors, **same("Debug", "Reference Intensity", "Base Color", "Normal")).outputs
+    use_debug = os.environ.get("SP_SHADER_DEBUG") == "1"
+    if use_debug:
+        g.section("Debug", "DEBUG", "Debug = 0 changes nothing")
+        debug = g.sub_group("SP Surface Debug", Fabric=fabric, Metal=metal, Metallic=metallic, Film=wet["Film"], Drops=wet["Drop Mask"],
+                            Lit=lit["Lit"], Light=lit["Light"], **colors, **same("Debug", "Reference Intensity", "Base Color", "Normal")).outputs
 
     g.section("6 · Silk", "SPECULAR", "Tights and silk only")
     layer = g.sub_group("SP Silk", **{k: I[k] for k, *_ in silk.SOCKETS}, Color=col, Albedo=I["Base Color"], Normal=I["Normal"],
@@ -216,13 +243,17 @@ def build_master():
                       **same("Normal", "Rim Light Intensity", "Rim Shade Intensity", "Rim Color", "Reference Intensity")).outputs["Rim"]
     rim = g.tag("Rim Under Silk", g.cscale(rim, g.lerp(layer["Weight"], 1.0, 0.38)))
     col = g.tag("+ Emission", g.cadd(g.tag("+ Rim Light", g.cadd(layer["Color"], rim)), I["Emission"]))
-    shown = g.tag("View 6 · Rim Light", g.mixc(g.tag("Debug = 6", g.math("COMPARE", I["Debug"], 6.0, 0.5)), debug["View"], rim))
+    if use_debug:
+        shown = g.tag("View 6 · Rim Light", g.mixc(g.tag("Debug = 6", g.math("COMPARE", I["Debug"], 6.0, 0.5)), debug["View"], rim))
 
     g.section("8 · Final Color", "GRADE", "Water on top, then sun, sky and exposure")
     col = response(g, g.tag("+ Water", rain.finish(g, col, wet)), lit["Lit"], layer["Weight"])
-    col = g.tag("Final or Debug View", g.mixc(debug["On"], col, shown))
+    if use_debug:
+        col = g.tag("Final or Debug View", g.mixc(debug["On"], col, shown))
 
     g.section("9 · Transparency", "ALPHA", "Hidden where Alpha is below Clip")
+    from .lighting import panel_ambient_tint
+    col = panel_ambient_tint(g, col)
     em = g.node("ShaderNodeEmission"); g.set(em.inputs["Color"], col)
     clear = g.node("ShaderNodeBsdfTransparent")
     mix = g.node("ShaderNodeMixShader"); g.set(mix.inputs[0], g.tag("Alpha Clip", g.gt(I["Alpha"], I["Clip"])))

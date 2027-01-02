@@ -67,6 +67,26 @@ jobs:
               f.write(changelog_content)
           EOF
 
+      - name: Sync blender_manifest.toml version with tag
+        run: |
+          python - << 'EOF'
+          import os, re
+          tag = "${{ github.ref_name }}".lstrip("v")
+          manifest_path = "setup_wizard/blender_manifest.toml"
+          if os.path.isfile(manifest_path):
+              with open(manifest_path, "r", encoding="utf-8") as f:
+                  m_content = f.read()
+              m_content = re.sub(
+                  r'^version\s*=\s*"[^"]*"',
+                  f'version = "{tag}"',
+                  m_content,
+                  count=1,
+                  flags=re.MULTILINE,
+              )
+              with open(manifest_path, "w", encoding="utf-8") as f:
+                  f.write(m_content)
+          EOF
+
       - name: Create setup wizard zip
         run: |
           zip -r setup_wizard.zip setup_wizard

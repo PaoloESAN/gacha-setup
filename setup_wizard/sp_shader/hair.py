@@ -1,3 +1,4 @@
+import os
 from . import rain
 from .atmosphere import response
 import bpy, math
@@ -61,17 +62,16 @@ def build_opacity():
     tips = g.tag("Lit / Shaded Opacity", g.lerp(I["Lit"], I["Brow Shade"], I["Brow Light"]))
     tips = g.tag("Tip Opacity", g.mad(tips,0.65,0.31))
     coverage = g.tag("Painted Opacity", g.lerp(g.smooth(I["Alpha"],0.14,0.70), tips,1.0))
-    # A02 alpha also encodes a brow fade. Alf's pointed tips go down
-    # to 1/255. Only true holes should disappear with transparency off.
-    cutout = g.tag("Real Holes", g.gt(I["Alpha"], 0.5 / 255.0))
+    # The alpha is only a fade: the strands are modelled and none of the hair maps holds a hole.
+    # Hugin's fringe fades down to exactly 0, so any cut on it chops the ends off.
     g.section("Fringe Over the Eyes", "ALPHA")
     face = g.node("ShaderNodeAttribute",attribute_type="GEOMETRY",attribute_name="SP_Fringe").outputs["Fac"]
     fade = g.tag("Fringe Fade", g.mul(face,I["Fringe"]))
     coverage = g.tag("With Fringe Fade", g.mul(coverage,g.inv(g.sat(g.mul(fade,g.lerp(I["Lit"],1.05,0.84))))))
     g.section("Camera & Shadow", "SHADOW")
-    coverage = g.tag("Camera Opacity", g.mul(cutout, g.lerp(I["Transparency"], 1.0, coverage)))
+    coverage = g.tag("Camera Opacity", g.lerp(I["Transparency"], 1.0, coverage))
     shadow = g.node("ShaderNodeLightPath").outputs["Is Shadow Ray"]
-    opacity = g.tag("Final Opacity", g.lerp(shadow,coverage,g.lerp(I["Transparency"],cutout,g.gt(I["Alpha"], I["Clip"]))))
+    opacity = g.tag("Final Opacity", g.lerp(shadow,coverage,g.lerp(I["Transparency"],1.0,g.gt(I["Alpha"], I["Clip"]))))
     g.out(Opacity=opacity)
     return g.ng
 
@@ -261,9 +261,11 @@ def build_hair():
     g.section("Rain", "WEATHER", "Does nothing when the weather is dry", early=True)
     wet = rain.layer(g, N, view, ldir, 0.4, hair=1.0)
 
-    g.section("Debug", "DEBUG", "Debug = 0 changes nothing", early=True)
-    debug = g.use("SP Hair Debug", "Debug", Lit=m, Highlights=spec, Primary=primary["Lobe"], Secondary=secondary, Base=base, Film=wet["Film"], Drops=wet["Drop Mask"],
-                  **{k: hair[k] for k in ("Primary Mask", "Secondary Mask", "Strand Direction", "Strand Shift")})
+    use_debug = os.environ.get("SP_SHADER_DEBUG") == "1"
+    if use_debug:
+        g.section("Debug", "DEBUG", "Debug = 0 changes nothing", early=True)
+        debug = g.use("SP Hair Debug", "Debug", Lit=m, Highlights=spec, Primary=primary["Lobe"], Secondary=secondary, Base=base, Film=wet["Film"], Drops=wet["Drop Mask"],
+                      **{k: hair[k] for k in ("Primary Mask", "Secondary Mask", "Strand Direction", "Strand Shift")})
 
     g.section("6 · Hair Color", "SHADING", "Diffuse, highlights, dark lines, rim light")
     col = g.use("SP Hair Body", "Base Color", "Normal", "Edge Strength", "Edge Width", "Center Strength", "Energy Conservation", Light=lit["Light"], Lit=m,
@@ -284,9 +286,12 @@ def build_hair():
     g.section("8 · Final Color", "GRADE", "Grey sky and water, then sun, sky and exposure")
     col = g.use("SP Hair Overcast", "Normal", Color=col, **{"Dark Hair": dark})["Color"]
     col = response(g, g.tag("+ Water", rain.finish(g, col, wet)), m)
-    col = g.tag("Final or Debug View", g.mixc(debug["On"], col, debug["View"]))
+    if use_debug:
+        col = g.tag("Final or Debug View", g.mixc(debug["On"], col, debug["View"]))
 
     g.section("9 · Transparency", "ALPHA", "Painted tips, and the fringe over the eyes")
+    from .lighting import panel_ambient_tint
+    col = panel_ambient_tint(g, col)
     em = g.node("ShaderNodeEmission"); g.set(em.inputs["Color"], col)
     clear = g.node("ShaderNodeBsdfTransparent")
     opacity = g.use("SP Hair Opacity", "Alpha", "Clip", "Transparency", "Fringe", "Brow Light", "Brow Shade", Lit=m)["Opacity"]

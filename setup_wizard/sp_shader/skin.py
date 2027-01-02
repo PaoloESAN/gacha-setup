@@ -1,7 +1,9 @@
 """Skin of the body, and the small groups shared with the face."""
+import os
 from . import rain
 from .atmosphere import response
 from .dsl import G
+from .surfaces import _analytic_glossy
 
 
 def build_skin_tone():
@@ -53,14 +55,13 @@ def build_skin_fresnel():
 
 def build_skin_highlight():
     g = G("SP Skin Highlight", [("Base Color", "color", (.8, .7, .66, 1)), ("Normal", "vector", (0, 0, 1), {"hide_value": True}), ("Roughness", "float", 0.75),
-                                ("Lit", "float", 1.0), ("Specular", "float", 0.12), ("Shadow Specular Intensity", "float", 0.5)],
+                                ("Lit", "float", 1.0), ("Specular", "float", 0.12), ("Shadow Specular Intensity", "float", 0.5),
+                                ("Light Dir", "vector", (0, -0.7, 0.7)), ("Key Color", "color", (3, 3, 3, 1))],
           [("Highlight", "color"), ("Tinted", "color")], compact=True)
     I = g.inp
-    g.section("1 · Soft Highlight", "SPECULAR", "Reflection of the scene lights, weaker in shade")
-    d = g.node("ShaderNodeBsdfGlossy", distribution="MULTI_GGX"); g.set(d.inputs["Color"], (1, 1, 1, 1))
-    g.set(d.inputs["Roughness"], I["Roughness"]); g.set(d.inputs["Normal"], I["Normal"])
-    s = g.node("ShaderNodeShaderToRGB"); g.set(s.inputs[0], d.outputs[0])
-    spec = g.tag("Highlight", g.cscale(s.outputs["Color"], g.mul(I["Specular"], g.mixf(I["Lit"], I["Shadow Specular Intensity"], 1.0))))
+    g.section("1 · Soft Highlight", "SPECULAR", "Fast analytic highlight, weaker in shade")
+    s = _analytic_glossy(g, (1, 1, 1, 1), I["Roughness"], I["Normal"], I["Light Dir"], I["Key Color"])
+    spec = g.tag("Highlight", g.cscale(s, g.mul(I["Specular"], g.mixf(I["Lit"], I["Shadow Specular Intensity"], 1.0))))
     g.section("2 · Skin Tint", "SKIN")
     g.out(Highlight=spec, Tinted=g.tag("Tinted Highlight", g.cmul(spec, g.mixc(0.5, (1, 1, 1, 1), I["Base Color"]))))
     return g.ng
@@ -109,11 +110,14 @@ def build_body_skin():
     g.section("5 · Shine", "SPECULAR", "Glow on the edges, and a soft highlight")
     fresnel = g.use("SP Skin Fresnel", "Normal", *(f"Fresnel {s} {n}" for s in ("Light", "Shade") for n in ("Color", "Strength", "Width", "Smooth")),
                     View=view, Light=lit["Light"], Lit=m)["Fresnel"]
-    shine = g.use("SP Skin Highlight", "Base Color", "Normal", "Specular", "Shadow Specular Intensity", Roughness=wet["Roughness"], Lit=m)
+    shine = g.use("SP Skin Highlight", "Base Color", "Normal", "Specular", "Shadow Specular Intensity", Roughness=wet["Roughness"], Lit=m,
+                  **{"Light Dir": light["Light Dir"], "Key Color": light["Key Color"]})
 
-    g.section("Debug", "DEBUG", "Debug = 0 changes nothing", early=True)
-    debug = g.use("SP Skin Debug", "Debug", "Reference Intensity", "Base Color", "Normal", Lit=m, Border=band, Fresnel=fresnel, Highlight=shine["Highlight"],
-                  Roughness=green, AO=ao, Film=wet["Film"], Drops=wet["Drop Mask"], Light=lit["Light"], **colors, **{"Lit Soft": lit["Lit Soft"], "Soft Blend": soft_blend})
+    use_debug = os.environ.get("SP_SHADER_DEBUG") == "1"
+    if use_debug:
+        g.section("Debug", "DEBUG", "Debug = 0 changes nothing", early=True)
+        debug = g.use("SP Skin Debug", "Debug", "Reference Intensity", "Base Color", "Normal", Lit=m, Border=band, Fresnel=fresnel, Highlight=shine["Highlight"],
+                      Roughness=green, AO=ao, Film=wet["Film"], Drops=wet["Drop Mask"], Light=lit["Light"], **colors, **{"Lit Soft": lit["Lit Soft"], "Soft Blend": soft_blend})
 
     g.section("6 · Skin Color", "SKIN", "Pink shadow border, edge glow, skin tone, highlight")
     pink = g.tag("Border Color", g.cmul(I["Base Color"], g.cmul(I["DividingLine Color"], lit["Light"])))
@@ -126,9 +130,12 @@ def build_body_skin():
     g.section("7 · Final Color", "GRADE", "Weather and water, then sun, sky and exposure")
     col = g.use("SP Skin Weather", Color=col)["Color"]
     col = response(g, g.tag("+ Water", rain.finish(g, col, wet)), m)
-    col = g.tag("Final or Debug View", g.mixc(debug["On"], col, debug["View"]))
+    if use_debug:
+        col = g.tag("Final or Debug View", g.mixc(debug["On"], col, debug["View"]))
 
     g.section("8 · Transparency", "ALPHA", "Hidden where Alpha is below Clip")
+    from .lighting import panel_ambient_tint
+    col = panel_ambient_tint(g, col)
     em = g.node("ShaderNodeEmission"); g.set(em.inputs["Color"], col)
     clear = g.node("ShaderNodeBsdfTransparent")
     mix = g.node("ShaderNodeMixShader"); g.set(mix.inputs[0], g.tag("Alpha Clip", g.gt(I["Alpha"], I["Clip"])))

@@ -1,8 +1,9 @@
-"""Munin's dark patent leather shares an atlas with the belt and accessories."""
+"""Dark patent leather that shares an atlas with the belt and accessories."""
 from . import layout
+from .special_parts import PATENT_BOOTS
 
 def apply(mat):
-    if not mat or 'MuninDefault_C_Body01_B01' not in mat.get('_original_material_name',mat.name):
+    if not mat or not any(name in mat.get('_original_material_name',mat.name) for name in PATENT_BOOTS):
         return False
     tree=mat.node_tree
     if not tree or tree.nodes.get("SP Boot Leather"):

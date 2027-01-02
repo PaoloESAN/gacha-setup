@@ -236,17 +236,8 @@ def _merge_or_rename_vertex_groups(bone_map):
                 continue
             vg_base = obj.vertex_groups.get(base_name)
             if vg_base:
-                for v in obj.data.vertices:
-                    try:
-                        w_old = vg_old.weight(v.index)
-                    except RuntimeError:
-                        continue
-                    try:
-                        w_base = vg_base.weight(v.index)
-                    except RuntimeError:
-                        w_base = 0.0
-                    vg_base.add([v.index], min(1.0, w_base + w_old), 'REPLACE')
-                obj.vertex_groups.remove(vg_old)
+                from setup_wizard.rigging.perf_helpers import merge_vertex_groups_fast
+                merge_vertex_groups_fast(obj, old_name, base_name, remove_src=True)
                 print(f"[ARMATURE UNIFY] Merged VG '{old_name}' into '{base_name}' on {obj.name}")
             else:
                 vg_old.name = base_name

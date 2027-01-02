@@ -25,7 +25,10 @@ import os
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-import bpy
+try:
+    import bpy
+except ImportError:  # Allow pure-Python unit tests without bpy
+    bpy = None
 
 
 GACHA_CHAR_PROFILE_KEY = "gacha_character_profile"
@@ -72,10 +75,36 @@ _PROFILES: Dict[str, CharacterSetupProfile] = {}
 _PROFILES_LOADED = False
 
 
-def register_profile(profile: CharacterSetupProfile) -> CharacterSetupProfile:
+def register_profile(
+    profile: CharacterSetupProfile,
+    *,
+    extension_id: str = "builtin",
+    builtin: bool = True,
+) -> CharacterSetupProfile:
     """Registers a :class:`CharacterSetupProfile` by its unique ``id``."""
     _PROFILES[profile.id] = profile
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        get_registry_hub().character_profiles.register(
+            profile.id,
+            profile,
+            extension_id=extension_id,
+            builtin=builtin,
+        )
+    except Exception:
+        pass
     return profile
+
+
+def unregister_profile(profile_id: str, *, force: bool = False) -> bool:
+    """Removes a registered :class:`CharacterSetupProfile`."""
+    removed = _PROFILES.pop(profile_id, None) is not None
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+        get_registry_hub().character_profiles.unregister(profile_id, force=force)
+    except Exception:
+        pass
+    return removed
 
 
 def _ensure_profiles_loaded() -> None:
@@ -91,12 +120,30 @@ def _ensure_profiles_loaded() -> None:
 
 def get_all_profiles() -> List[CharacterSetupProfile]:
     _ensure_profiles_loaded()
-    return list(_PROFILES.values())
+    merged: Dict[str, CharacterSetupProfile] = dict(_PROFILES)
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+
+        for prof in get_registry_hub().character_profiles.values():
+            pid = getattr(prof, "id", "")
+            if pid and pid not in merged:
+                merged[pid] = prof  # type: ignore[assignment]
+    except Exception:
+        pass
+    return list(merged.values())
 
 
 def get_profile_by_id(profile_id: str) -> Optional[CharacterSetupProfile]:
     _ensure_profiles_loaded()
-    return _PROFILES.get(profile_id)
+    hit = _PROFILES.get(profile_id)
+    if hit is not None:
+        return hit
+    try:
+        from setup_wizard.api.registries import get_registry_hub
+
+        return get_registry_hub().character_profiles.get(profile_id)  # type: ignore[return-value]
+    except Exception:
+        return None
 
 
 def _normalize_game_type(game_type: Optional[str]) -> str:
@@ -174,7 +221,7 @@ def _matches_profile_via_existing_detector(
         return True
 
     try:
-        from setup_wizard.replace_default_materials_setup.game_default_material_replacers import (
+        from setup_wizard.materials.replace_default_materials_setup.game_default_material_replacers import (
             is_specific_character,
         )
     except Exception:
@@ -194,6 +241,13 @@ def _matches_profile_via_existing_detector(
     return False
 
 
+_PROFILE_DETECT_CACHE = {}
+
+
+def invalidate_profile_detect_cache() -> None:
+    _PROFILE_DETECT_CACHE.clear()
+
+
 def detect_character_profiles(
     game_type: Optional[str] = None,
     mesh=None,
@@ -205,6 +259,25 @@ def detect_character_profiles(
 ) -> List[CharacterSetupProfile]:
     """Returns all registered profiles matching the given game & character signals."""
     _ensure_profiles_loaded()
+    cache_key = None
+    if arm is not None and mesh is None and material is None and char_dir is None:
+        try:
+            import bpy
+            cache_key = (
+                arm.as_pointer(),
+                game_type,
+                bool(allow_context),
+                len(bpy.data.objects),
+                len(bpy.data.materials),
+                len(_PROFILES),
+                str(arm.get(GACHA_CHAR_PROFILE_KEY, "")),
+            )
+            cached = _PROFILE_DETECT_CACHE.get(cache_key)
+            if cached is not None:
+                return list(cached)
+        except Exception:
+            cache_key = None
+
     matches: List[CharacterSetupProfile] = []
 
     for profile in _PROFILES.values():
@@ -225,6 +298,10 @@ def detect_character_profiles(
         if matched:
             matches.append(profile)
 
+    if cache_key is not None:
+        if len(_PROFILE_DETECT_CACHE) > 64:
+            _PROFILE_DETECT_CACHE.clear()
+        _PROFILE_DETECT_CACHE[cache_key] = list(matches)
     return matches
 
 
@@ -232,6 +309,7 @@ def stamp_character_profile(arm, profile_id: str) -> None:
     """Persists the detected profile id on the armature (and armature.data) for fast UI lookup."""
     if arm is None or not profile_id:
         return
+    invalidate_profile_detect_cache()
     try:
         arm[GACHA_CHAR_PROFILE_KEY] = str(profile_id)
     except Exception:

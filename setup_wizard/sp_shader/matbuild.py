@@ -1,15 +1,15 @@
 """Build the shader in the existing material so Geometry Nodes keeps its references."""
 import os
 import bpy
-from . import rain, silk, effects
+from . import rain, silk, effects, glow, fur
 from .session import current
 
 
-def load_image(path, colorspace="sRGB"):
+def load_image(path, colorspace="sRGB", packed=False):
     if not path or not os.path.isfile(path):
         return None
     path = os.path.abspath(path)
-    mode = "CHANNEL_PACKED" if colorspace == "Non-Color" else "STRAIGHT"
+    mode = "CHANNEL_PACKED" if packed or colorspace == "Non-Color" else "STRAIGHT"
     for img in bpy.data.images:
         if (img.get("_sp_source") == path and img.colorspace_settings.name == colorspace
                 and img.alpha_mode == mode):
@@ -62,10 +62,10 @@ class MatCtx:
         return self.C.get(name, default)
     def tex_file(self, param):
         return self.T.get(param)
-    def image(self, param, colorspace="Non-Color", interp="Linear", uv=None, label=None):
+    def image(self, param, colorspace="Non-Color", interp="Linear", uv=None, label=None, packed=False):
         f = self.tex_file(param)
         if not f: return None
-        img = load_image(f, colorspace)
+        img = load_image(f, colorspace, packed)
         if img is None: return None
         t = self.node("ShaderNodeTexImage", image=img, interpolation=interp, extension="REPEAT")
         if param == "BaseMap": t.name = "SP_BaseMap"
@@ -108,9 +108,9 @@ def build_body(mat, mi_name, mi):
     if nrm: c.l.new(nrm, I["Normal"])
     else:
         geo = c.node("ShaderNodeNewGeometry"); c.l.new(geo.outputs["Normal"], I["Normal"])
-    if c.char=="Munin" and "_Body01_A" in mi_name:
-        I["Satin"].default_value = 0.095
-        I["Spec Strength"].default_value = 0.105
+    # The game mixes the cloth color into its highlights. Tights have their own silk layer.
+    if "Aniso BaseColor Blend" in c.S and "Silk Strength 1" not in c.S:
+        I["Highlight Tint"].default_value = min(1.0, max(0.0, c.S["Aniso BaseColor Blend"]))
     if "_Hat01" in mi_name:
         I["Felt"].default_value = 1.0
     I["Shadow Strength"].default_value = 1.0   # hat special-case removed (facets were outline-hull shadow acne)
@@ -122,20 +122,20 @@ def build_body(mat, mi_name, mi):
         c.l.new(sep.outputs[0], I["Soft Blend"])
     if "RimLight Light Intensity" in c.S: I["Rim Light Intensity"].default_value = c.S["RimLight Light Intensity"]
     if "RimLight Shade  Intensity" in c.S: I["Rim Shade Intensity"].default_value = c.S["RimLight Shade  Intensity"]
-    ct = c.image("Central Tex")      # Munin Body01_C 'reactor core' gem: black base + centre-lit swirl texture tinted by 'Center Color Tint' [APPROXIMATION, ? semantics]
-    if ct:
-        tint = c.color("Center Color Tint", (0.4, 0.4, 1, 1)); k = c.S.get("Central Tex Total Intensity", 1.0) * 0.12
-        mul = c.node("ShaderNodeMix", data_type="RGBA", blend_type="MULTIPLY"); mul.inputs[0].default_value = 1.0; mul.inputs[7].default_value = tint
-        c.l.new(ct.outputs["Color"], mul.inputs[6])
-        sc_ = c.node("ShaderNodeVectorMath", operation="SCALE"); sc_.inputs["Scale"].default_value = k
-        c.l.new(mul.outputs[2], sc_.inputs[0]); c.l.new(sc_.outputs[0], I["Emission"])
     c.l.new(m.outputs["Shader"], c.out.inputs["Surface"])
     effects.bind_fire(c,m)
     effects.bind_gems(c,m)
-    if "_Glass01_" in mi_name: effects.glass(c,m)
+    if "_sp_effect" in c.mat: del c.mat["_sp_effect"]
+    fur.bind(c,m)
+    glow.bind_flow(c,m)
+    glow.bind_light(c,m,mra)
+    glow.bind_water(c,m)
+    glow.bind_orb(c,m)
+    if "_Glass01_" in mi_name or ("GlassRef_Intensity" in c.S and not base): effects.glass(c,m)
     if "_Duct01_" in mi_name:
         noise=c.image("Noise Map","sRGB")
         if noise: c.l.new(noise.outputs[0],I["Base Color"])
+    glow.bind_fluid(c,m)
     return c.mat
 
 def classify(mi_name):
@@ -188,6 +188,25 @@ def build_face(mat, mi_name, mi):
     return c.mat
 
 
+def _second_hair_color(c, inputs, names):
+    """Two-tone hair: the strands of the second color sit in the next UV tile (U above 1) and have their own highlight colors."""
+    pairs = {sock: c.color(name + "【Bicolor】") for sock, name in names.items()}
+    pairs = {sock: color for sock, color in pairs.items() if color}
+    if not pairs:
+        return
+    split = c.node("ShaderNodeSeparateXYZ"); split.label = "UV Tile"
+    c.l.new(c.uv.outputs[0], split.inputs[0])
+    second = c.node("ShaderNodeMath", operation="GREATER_THAN"); second.label = "Second Hair Color"
+    second.inputs[1].default_value = 1.0
+    c.l.new(split.outputs[0], second.inputs[0])
+    for sock, color in pairs.items():
+        mix = c.node("ShaderNodeMix", data_type="RGBA"); mix.label = sock + " · Two-tone"
+        mix.inputs[6].default_value = inputs[sock].default_value
+        mix.inputs[7].default_value = color
+        c.l.new(second.outputs[0], mix.inputs[0])
+        c.l.new(mix.outputs[2], inputs[sock])
+
+
 def build_hair(mat, mi_name, mi):
     c = MatCtx(mat, mi_name, mi)
     h = c.group("SP Hair"); I = h.inputs; S = c.scalar
@@ -198,16 +217,14 @@ def build_hair(mat, mi_name, mi):
         c.mat.show_transparent_back = False
     I["Brow Light"].default_value = S("OpacityBrow Light Opacity Intensity",0.5)
     I["Brow Shade"].default_value = S("OpacityBrow Shade Opacity Intensity",0.2)
-    if c.char == "Alf" and mi_name.endswith("_A02"):
-        # Keep the low-alpha painted ends readable, even against pale skin.
+    # Measured by fringe.fade_share: only the paintings that fade down to nothing need denser ends.
+    share = c.mat.get("_sp_fade_share", 0.0)
+    if share > 0:
+        floor = 0.50 + 0.22 * min(1.0, share / 0.045)
         for key in ("Brow Light", "Brow Shade"):
-            I[key].default_value = 0.72 + 0.28 * I[key].default_value
-    if c.char=="Rosy" and mi_name.endswith("_A02"):
-        # A dense blunt fringe ends entirely above the lashes. Retain its
-        # painted taper, with a higher minimum coverage on the cut ends.
-        for key in ("Brow Light","Brow Shade"):
-            I[key].default_value=0.56+0.44*I[key].default_value
-    base = c.image("BaseMap", "sRGB"); c.l.new(base.outputs["Color"], I["Base Color"]); c.l.new(base.outputs["Alpha"], I["Alpha"])
+            I[key].default_value = floor + (1.0 - floor) * I[key].default_value
+    # The fade is stored next to the colour. Read as straight alpha, a strand turns black where it reaches 0.
+    base = c.image("BaseMap", "sRGB", packed=True); c.l.new(base.outputs["Color"], I["Base Color"]); c.l.new(base.outputs["Alpha"], I["Alpha"])
     nrm = c.normal_map("NormalMap", S("Normal Intensity", 1.0))
     if nrm: c.l.new(nrm, I["Normal"])
     else:
@@ -241,6 +258,15 @@ def build_hair(mat, mi_name, mi):
     for sock, (nm, fn) in P.items():
         v = c.color(nm)
         if v: I[sock].default_value = v
+    # A narrow base band in a bright color burns into white patches (Feys, Ashley's assistant outfit).
+    # Wide bands are left alone: they carry the overall tone of pale hair (Ashley, Munin, Hugin).
+    if S("BaseKajiya_Width", 0.2056) <= 0.3:
+        r, g, b, a = I["Base Color K"].default_value
+        lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        if lum > 0.17:
+            k = 0.17 / lum
+            I["Base Color K"].default_value = (r * k, g * k, b * k, a)
+    _second_hair_color(c, I, {sock: nm for sock, (nm, _) in P.items()})
     SC = {"Base Width": "BaseKajiya_Width", "Base Smooth": "BaseKajiya_Smooth", "Base Shift": "BaseKajiya_SpecularShift",
           "K1 On": "Kajiya1 ON-OFF", "K1 Width": "Kajiya1_Total Width", "K1 Smooth": "Kajiya1_Total_Smooth", "K1 Shift": "Kajiya1_Specular Shift",
           "K1 Inner Width": "Kajiya1_Inner Width", "K1 Inner Smooth": "Kajiya1_Inner Color Smooth", "K1 Jitter": "Kajiya1_Jitter2 Strength",
@@ -284,7 +310,7 @@ def build_eye(mat, mi_name, mi, kind):
         f = c.tex_file("MatcapMap")
         img = load_image(f, "sRGB")
         geo = c.node("ShaderNodeNewGeometry"); vt = c.node("ShaderNodeVectorTransform", vector_type="NORMAL", convert_from="WORLD", convert_to="CAMERA")
-        c.l.new(geo.outputs["Normal"], vt.inputs[0])
+        c.l.new(geo.outputs["Normal"], vt.inputs["Vector"])
         sep = c.node("ShaderNodeSeparateXYZ"); c.l.new(vt.outputs[0], sep.inputs[0])
         mx = c.node("ShaderNodeMath", operation="MULTIPLY_ADD"); mx.inputs[1].default_value = 0.5; mx.inputs[2].default_value = 0.5; c.l.new(sep.outputs[0], mx.inputs[0])
         my = c.node("ShaderNodeMath", operation="MULTIPLY_ADD"); my.inputs[1].default_value = 0.5; my.inputs[2].default_value = 0.5; c.l.new(sep.outputs[1], my.inputs[0])

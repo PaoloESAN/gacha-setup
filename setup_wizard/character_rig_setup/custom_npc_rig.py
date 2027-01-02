@@ -3,7 +3,7 @@
 import bpy
 from mathutils import Vector
 
-from setup_wizard.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
+from setup_wizard.materials.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
 from setup_wizard.character_rig_setup.pole_targets import setup_pole_targets
 from setup_wizard.character_rig_setup.rig_ui_utils import (
     modify_and_run_rig_ui_script,
@@ -188,6 +188,9 @@ def _build_kukulkan_metarig(snap):
                 pb[fn].rigify_type = 'limbs.super_finger'
                 pb[fn].rigify_parameters.make_extra_ik_control = True
                 pb[fn].rigify_parameters.primary_rotation_axis = 'X'
+
+    from setup_wizard.rigging.finger_rig import align_metarig_fingers_uniform
+    align_metarig_fingers_uniform(meta_obj, enable_finger_ik=True)
 
     bpy.ops.object.mode_set(mode='OBJECT')
     return meta_obj, bone_map
@@ -389,6 +392,8 @@ def rig_custom_npc(
     bpy.context.view_layer.objects.active = meta_obj
     bpy.ops.object.select_all(action='DESELECT')
     meta_obj.select_set(True)
+    from setup_wizard.rigging.modifiers import fire_metarig_modifiers
+    fire_metarig_modifiers(meta_obj, bpy.context)
     bpy.ops.pose.rigify_generate()
 
     # Reconstruct original Bone_* bones on the generated rig and attach mapped ones to Rigify DEF-* bones.

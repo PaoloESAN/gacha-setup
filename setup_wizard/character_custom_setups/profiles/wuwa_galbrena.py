@@ -50,19 +50,41 @@ def _hide_galbrena_back_eye_ol(ctx: CharacterSetupContext) -> None:
     fixed = 0
     seen = set()
 
-    # Check materials on scene meshes and in bpy.data.materials (including Outlines Eye_OL)
+    # Scope strictly to ctx.meshes (plus GN-referenced outline materials) when provided.
     candidate_mats = []
-    for obj in bpy.data.objects:
-        if obj.type != 'MESH' or not obj.data:
-            continue
-        for mat in obj.data.materials:
+    if ctx is not None and ctx.meshes:
+        for obj in ctx.meshes:
+            if not getattr(obj, "data", None):
+                continue
+            for mat in getattr(obj.data, "materials", ()) or ():
+                if mat and mat not in seen:
+                    seen.add(mat)
+                    candidate_mats.append(mat)
+            for mod in getattr(obj, "modifiers", ()) or ():
+                if getattr(mod, "type", None) == 'NODES' and getattr(mod, "node_group", None):
+                    iface = getattr(mod.node_group, "interface", None)
+                    for item in getattr(iface, "items_tree", ()) or ():
+                        if getattr(item, "in_out", None) == 'INPUT' and getattr(item, "socket_type", None) == 'NodeSocketMaterial':
+                            from setup_wizard.utils.modifier_utils import get_modifier_property
+                            try:
+                                mat = get_modifier_property(mod, item.identifier)
+                            except Exception:
+                                mat = None
+                            if mat and mat not in seen:
+                                seen.add(mat)
+                                candidate_mats.append(mat)
+    else:
+        for obj in bpy.data.objects:
+            if obj.type != 'MESH' or not obj.data:
+                continue
+            for mat in obj.data.materials:
+                if mat and mat not in seen:
+                    seen.add(mat)
+                    candidate_mats.append(mat)
+        for mat in bpy.data.materials:
             if mat and mat not in seen:
                 seen.add(mat)
                 candidate_mats.append(mat)
-    for mat in bpy.data.materials:
-        if mat and mat not in seen:
-            seen.add(mat)
-            candidate_mats.append(mat)
 
     for mat in candidate_mats:
         low = mat.name.lower()

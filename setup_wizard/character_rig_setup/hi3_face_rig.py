@@ -705,6 +705,11 @@ def hi3_face_rig_main():
     try:
         from setup_wizard.character_rig_setup.wuwa_face_on_model import build_wuwa_face_on_model
         if build_wuwa_face_on_model(bpy.context, armature, face_meshes, head_name):
+            try:
+                from setup_wizard.rigging.widget_packs import retire_duplicate_eyetrack_for_on_face_rig
+                retire_duplicate_eyetrack_for_on_face_rig(armature)
+            except Exception as ret_err:
+                print(f"[HI3 FACE RIG] Notice retiring duplicate eyetrack: {ret_err}")
             print("[HI3 FACE RIG] Successfully created face rig using WuWa on-face rig!")
             return
     except Exception as ex:

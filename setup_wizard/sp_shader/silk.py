@@ -52,14 +52,41 @@ def build():
     c=g.tag("Silk Color", g.cadd(base,g.cscale(g.cmul(i["Silk Tint"],(1.16,1.0,0.96,1)),g.mul(shade,gleam))))
     g.out(Color=g.mixc(weight,i["Color"],c),Weight=weight)
 
+GRADIENT = 9.0      # brightest / darkest part of the painting
+
+
+def painted_range(mat,image):
+    """Dark and bright ends of the texture, only where the model uses it."""
+    import bpy
+    import numpy as np
+    w,h=image.size if image else (0,0)
+    spots=[]
+    for o in bpy.data.objects:
+        if o.type!="MESH" or not w:continue
+        slots={i for i,s in enumerate(o.material_slots) if s.material==mat}
+        layer=o.data.uv_layers.get("UV0")
+        if slots and layer:
+            spots+=[tuple(layer.data[k].uv) for p in o.data.polygons if p.material_index in slots for k in p.loop_indices]
+    if not spots:return 0.0,0.0
+    pixels=np.empty(w*h*4,np.float32)
+    image.pixels.foreach_get(pixels)
+    uv=np.array(spots)%1
+    rgb=pixels.reshape(h,w,4)[(uv[:,1]*(h-1)).astype(int),(uv[:,0]*(w-1)).astype(int),:3]
+    rgb=np.where(rgb>.04045,((rgb+.055)/1.055)**2.4,rgb/12.92)
+    dark,bright=np.percentile(rgb@np.array([.2126,.7152,.0722]),[5,95])
+    return float(dark),float(bright)
+
+
 def density(c,I,base):
-    # Munin's dark hosiery atlas fades towards the ankle. Modulate only the
-    # specular tint using that painted gradient, preserving the normal detail.
-    if not base or "Silk Strength 1" not in c.S or c.char!="Munin":return
+    # Some tights are painted with a strong gradient (sheer thighs, dense ankles).
+    # Modulate only the specular tint with it, preserving the normal detail.
+    if not base or "Silk Strength 1" not in c.S:return
+    dark,bright=painted_range(c.mat,base.image)
+    if bright<GRADIENT*dark or bright<=0.0:return
     lum=c.node("ShaderNodeRGBToBW")
     c.l.new(base.outputs[0],lum.inputs[0])
     strength=c.node("ShaderNodeMapRange",interpolation_type="SMOOTHSTEP",label="Weave Density")
-    for idx,value in enumerate((.020,.064,.125,1.3),1):strength.inputs[idx].default_value=value
+    for idx,value in enumerate((.35*bright,1.12*bright,.125,1.3),1):strength.inputs[idx].default_value=value
     c.l.new(lum.outputs[0],strength.inputs[0])
     tint=c.node("ShaderNodeVectorMath",operation="SCALE")
     tint.inputs[0].default_value=I["Silk Tint"].default_value[:3]

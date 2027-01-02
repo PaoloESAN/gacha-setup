@@ -1,4 +1,4 @@
-from setup_wizard.utilites.new_lights import draw_lights_plus
+from setup_wizard.utilities.new_lights import draw_lights_plus
 """Minimal HNA Character Settings: physics and rim intensity only."""
 import bpy
 from bpy.props import FloatProperty
@@ -80,28 +80,21 @@ class HNA_PT_CharacterSettings(Panel):
         arm, materials = get_character_materials(context)
 
         # 0. Animate Mode (fast playback: lightweight materials, no outlines)
-        from setup_wizard.genshin_animate_mode import is_genshin_animate_mode
-        is_anim = is_genshin_animate_mode(arm, context=context)
-        self.layout.operator(
-            "genshin.toggle_animate_mode",
-            text="Disable Animate Mode" if is_anim else "Enable Animate Mode",
-            icon="SHADING_TEXTURE" if is_anim else "RESTRICT_RENDER_OFF"
+        from setup_wizard.ui.settings_engine.bindings import (
+            draw_animate_mode_button,
+            draw_hair_clothes_physics_section,
+            is_settings_category_visible,
         )
+        draw_animate_mode_button(self.layout, context, arm)
 
-        draw_lights_plus(self.layout, context)
-        rim = self.layout.box()
-        rim.label(text='Rim', icon='SHADING_RENDERED')
-        if any(rim_sockets(mat) for mat in materials):
-            rim.prop(arm, 'hna_rim_intensity', text='Rim Intensity', slider=True)
-        else:
-            rim.label(text='Set up HNA materials first', icon='INFO')
-        box_physics = self.layout.box()
-        box_physics.label(text='Hair & Clothes Physics', icon='PHYSICS')
-        col_physics = box_physics.column(align=True)
-        from setup_wizard.character_rig_setup.rig_ui_utils import has_hair_clothes_physics
-        if has_hair_clothes_physics(context):
-            col_physics.prop(context.scene, 'gi_hair_physics_influence', text='Hair Physics', slider=True)
-            col_physics.prop(context.scene, 'gi_clothes_physics_influence', text='Clothes Physics', slider=True)
-            box_physics.column(align=True).operator('hoyoverse.remove_hair_clothes_physics', text='Remove Physics', icon='PANEL_CLOSE')
-        else:
-            col_physics.operator('hoyoverse.apply_hair_clothes_physics', text='Apply Physics', icon='FILE_REFRESH')
+        if is_settings_category_visible('lighting'):
+            box_lighting = self.layout.box()
+            box_lighting.label(text='Lighting', icon='LIGHT')
+            draw_lights_plus(box_lighting, context)
+            rim = box_lighting.box()
+            rim.label(text='Rim', icon='SHADING_RENDERED')
+            if any(rim_sockets(mat) for mat in materials):
+                rim.prop(arm, 'hna_rim_intensity', text='Rim Intensity', slider=True)
+            else:
+                rim.label(text='Set up HNA materials first', icon='INFO')
+        draw_hair_clothes_physics_section(self.layout, context)

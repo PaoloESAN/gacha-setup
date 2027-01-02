@@ -31,9 +31,7 @@ def addon_installed(search_key):
     return find_addon(search_key) is not None
 
 
-_REQUIRED_OP_TYPES = {
-    'expy': ('OBJECT_OT_expykit_extract_metarig', 'OBJECT_OT_expykit_convert_bone_names'),
-}
+_REQUIRED_OP_TYPES = {}
 
 
 def _required_ops_registered(search_key):

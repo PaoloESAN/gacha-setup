@@ -82,6 +82,9 @@ class CharacterSetupWizardAddonPreferences(bpy.types.AddonPreferences):
         row = iso_box.row()
         row.prop(self, "auto_cleanup_temp_blend")
         row.prop(self, "keep_log_on_error")
+        row_gs = iso_box.row(align=True)
+        row_gs.operator("gacha.open_global_settings", text="Open Global Setup Settings", icon="PREFERENCES")
+        row_gs.operator("gacha.open_extensions_folder", text="Open Extensions Folder", icon="FILE_FOLDER")
 
         layout.separator()
         addon_updater_ops.update_settings_ui(self, context)

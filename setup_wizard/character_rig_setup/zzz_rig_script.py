@@ -8,9 +8,10 @@ from math import pi
 import addon_utils   
 import re             
 
-from setup_wizard.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
+from setup_wizard.materials.geometry_nodes_setup.lighting_panel_names import LightingPanelNames
 from setup_wizard.character_rig_setup.rig_ui_utils import (
     extract_clean_character_name,
+    resolve_rig_character_name,
     setup_standard_bone_collections,
     distribute_standard_rig_bones,
     modify_and_run_rig_ui_script,
@@ -18,6 +19,18 @@ from setup_wizard.character_rig_setup.rig_ui_utils import (
     safe_expykit_convert_bone_names,
 )
 
+
+from setup_wizard.rigging.post_rigify_passes import (
+    STANDARD_RENAME_BONES_LIST,
+    add_default_child_of_constraints,
+    assign_standard_bone_collections,
+    build_standard_rig_ui_splices,
+    cleanup_rig_log_and_isolate_wgts,
+    configure_initial_layer_visibility,
+    deselect_all_pose_bones,
+    drive_lighting_colorwheels,
+    reparent_breast_sub_bones,
+)
 
 def rig_character(
         file_path,
@@ -816,17 +829,6 @@ def rig_character(
             params = breast.rigify_parameters
             params.make_control = params.make_deform = params.make_widget = True
             params.super_copy_widget_type = 'circle'
-    if kachina:
-        for bone_name in ['f_index', 'f_middle', 'f_ring', 'f_pinky']:
-            metapose.bones[f"{bone_name}.01.L"].rigify_parameters.primary_rotation_axis = '-X'
-            metapose.bones[f"{bone_name}.01.R"].rigify_parameters.primary_rotation_axis = '-X'
-    else:
-        for bone_name in ['f_index', 'f_middle', 'f_ring', 'f_pinky']:
-            metapose.bones[f"{bone_name}.01.L"].rigify_parameters.primary_rotation_axis = 'Z'
-            metapose.bones[f"{bone_name}.01.R"].rigify_parameters.primary_rotation_axis = '-Z'
-                                                                           
-        metapose.bones["thumb.01.L"].rigify_parameters.primary_rotation_axis = 'Z'
-        metapose.bones["thumb.01.R"].rigify_parameters.primary_rotation_axis = '-Z'     
 
     ## This part corrects metarm finger rolls
     bpy.ops.object.mode_set(mode='OBJECT')
@@ -879,13 +881,9 @@ def rig_character(
             heel_eb.head.z = sole_z
             heel_eb.tail.z = sole_z
 
-    for bone in metarm.edit_bones:
-        if "f_" in bone.name or "thumb" in bone.name:
-            def_name = "DEF-" + bone.name
-            if def_name in armature.edit_bones:
-                bone.roll = armature.edit_bones[def_name].roll
-            elif bone.name in armature.edit_bones:
-                bone.roll = armature.edit_bones[bone.name].roll
+    # Unified anatomical finger roll alignment & primary_rotation_axis = "X"
+    from setup_wizard.rigging.finger_rig import align_metarig_fingers_uniform
+    align_metarig_fingers_uniform(metarig_obj, orig_armature_obj=obj, enable_finger_ik=(not kachina))
 
     ##########  DETACH PHYSICS BONES,  
 
@@ -928,6 +926,8 @@ def rig_character(
 
     bpy.ops.armature.separate()
     # Generates rigify rig and renames it to 'rigify'
+    from setup_wizard.rigging.modifiers import fire_metarig_modifiers
+    fire_metarig_modifiers(bpy.context.active_object, bpy.context)
     bpy.ops.pose.rigify_generate()
     bpy.data.objects[obj.name].name = "rigify"
     bpy.context.view_layer.objects.active = bpy.data.objects[armature.name + ".001"]
@@ -1025,7 +1025,7 @@ def rig_character(
     except:
         pass
 
-    char_name = extract_clean_character_name(original_name)
+    char_name = resolve_rig_character_name(original_name, arm_obj=rigifyr)
     try:
         if "rigify" in bpy.data.objects and bpy.data.objects["rigify"].users_collection:
             bpy.data.objects["rigify"].users_collection[0].name = char_name
@@ -1335,22 +1335,22 @@ def rig_character(
             if bone.layers[0]:  # Check if the bone is on layer face
                 move_bone(bone.name, 25)  # Move the bone to layer 23
             
-    # Let's append our root_shape custom bones
+    # Let's append our root_shape custom bones in ONE batch load pass
     path_to_file = file_path + "/Collection"
+    from setup_wizard.rigging.perf_helpers import batch_load_rootshape_collections
 
-    # Bring in our collections: root shapes and the eye rig
-
-    bpy.ops.wm.append(filename='append_Root', directory=path_to_file)
-
-    bpy.ops.wm.append(filename='append_Eyes', directory=path_to_file)
-    
-    bpy.ops.wm.append(filename='append_Pelvis', directory=path_to_file)
-    
-    bpy.ops.wm.append(filename='append_Foot', directory=path_to_file)
-    
-    bpy.ops.wm.append(filename='append_Hand', directory=path_to_file)
-    
-    bpy.ops.wm.append(filename='append_Props', directory=path_to_file)
+    batch_load_rootshape_collections(
+        file_path,
+        [
+            "append_Root",
+            "append_Eyes",
+            "append_Pelvis",
+            "append_Foot",
+            "append_Hand",
+            "append_Props",
+        ],
+        link_to_scene=True,
+    )
 
     this_obj = None
     for obj in bpy.data.objects:
@@ -1789,96 +1789,10 @@ def rig_character(
     # Tail IK and flexibility controls are omitted so tails operate smoothly as FK without dependency cycles.
     tail_ik_info = []
 
-    # Add Skirt calculation bones hierarchy parented to hips (Miyabi style: dual Locked Track per leg)
-    hips_b = armature.edit_bones.get("hips") or armature.edit_bones.get("torso")
-    def_thigh_l = armature.edit_bones.get("DEF-thigh.L") or armature.edit_bones.get("thigh.L") or armature.edit_bones.get("thigh_fk.L")
-    def_thigh_r = armature.edit_bones.get("DEF-thigh.R") or armature.edit_bones.get("thigh.R") or armature.edit_bones.get("thigh_fk.R")
-
-    if hips_b:
-        # MCH-Skirt_Parent
-        eb_sk_parent = armature.edit_bones.get("MCH-Skirt_Parent") or armature.edit_bones.new("MCH-Skirt_Parent")
-        eb_sk_parent.parent = hips_b
-        eb_sk_parent.head = hips_b.head.copy()
-        eb_sk_parent.tail = hips_b.head.copy()
-        eb_sk_parent.tail.y += 0.1
-        eb_sk_parent.use_deform = False
-
-        # MCH-Skirt_Parent02 (tracks root/world)
-        eb_sk_p02 = armature.edit_bones.get("MCH-Skirt_Parent02") or armature.edit_bones.new("MCH-Skirt_Parent02")
-        eb_sk_p02.parent = eb_sk_parent
-        eb_sk_p02.head = hips_b.head.copy()
-        eb_sk_p02.tail = hips_b.head.copy()
-        eb_sk_p02.tail.z -= 0.1
-        eb_sk_p02.use_deform = False
-
-        # MCH-INT-Skirt_Parent02 (damped track to Parent02 governed by Skirt_Follow)
-        eb_int_p02 = armature.edit_bones.get("MCH-INT-Skirt_Parent02") or armature.edit_bones.new("MCH-INT-Skirt_Parent02")
-        eb_int_p02.parent = hips_b
-        eb_int_p02.head = hips_b.head.copy()
-        eb_int_p02.tail = hips_b.head.copy()
-        eb_int_p02.tail.z -= 0.1
-        eb_int_p02.use_deform = False
-
-        # 4 Sensor / Calc bones with Locked Track (2 per leg isolating X pitch and Z abduction)
-        if def_thigh_l:
-            eb_calc_xl = armature.edit_bones.get("MCH-Skirt_Auto_Calc_X.L") or armature.edit_bones.new("MCH-Skirt_Auto_Calc_X.L")
-            eb_calc_xl.parent = eb_int_p02
-            eb_calc_xl.head = Vector((def_thigh_l.head.x, def_thigh_l.head.y, hips_b.head.z))
-            eb_calc_xl.tail = Vector((def_thigh_l.head.x, def_thigh_l.head.y, hips_b.head.z - 0.1))
-            eb_calc_xl.use_deform = False
-
-            eb_calc_zl = armature.edit_bones.get("MCH-Skirt_Auto_Calc_Z.L") or armature.edit_bones.new("MCH-Skirt_Auto_Calc_Z.L")
-            eb_calc_zl.parent = eb_int_p02
-            eb_calc_zl.head = eb_calc_xl.head.copy()
-            eb_calc_zl.tail = eb_calc_xl.tail.copy()
-            eb_calc_zl.use_deform = False
-
-        if def_thigh_r:
-            eb_calc_xr = armature.edit_bones.get("MCH-Skirt_Auto_Calc_X.R") or armature.edit_bones.new("MCH-Skirt_Auto_Calc_X.R")
-            eb_calc_xr.parent = eb_int_p02
-            eb_calc_xr.head = Vector((def_thigh_r.head.x, def_thigh_r.head.y, hips_b.head.z))
-            eb_calc_xr.tail = Vector((def_thigh_r.head.x, def_thigh_r.head.y, hips_b.head.z - 0.1))
-            eb_calc_xr.use_deform = False
-
-            eb_calc_zr = armature.edit_bones.get("MCH-Skirt_Auto_Calc_Z.R") or armature.edit_bones.new("MCH-Skirt_Auto_Calc_Z.R")
-            eb_calc_zr.parent = eb_int_p02
-            eb_calc_zr.head = eb_calc_xr.head.copy()
-            eb_calc_zr.tail = eb_calc_xr.tail.copy()
-            eb_calc_zr.use_deform = False
-   
     # RENAME imported bones (Genshin 3-tier root: root=Master, root.001=Offset, root.002=Rigify internal)
-    rename_bones_list = [("root", "root.002")]
-    rename_bones_list.append(("root-inner", "root.001"))
-    rename_bones_list.append(("root-outer", "root"))
-    
-    rename_bones_list.append(("torso", "torso.002"))
-    rename_bones_list.append(("torso-inner", "torso.001"))
-    rename_bones_list.append(("torso-outer", "torso"))
-    
-    rename_bones_list.append(("ik-pivot-L", "foot_ik_pivot.L"))
-    rename_bones_list.append(("mch-ik-pivot-L", "MCH-foot_ik_pivot.L"))
-    rename_bones_list.append(("ik-sub-pivot-L", "foot_ik_sub.L"))
-    rename_bones_list.append(("ik-target-L", "MCH-thigh_ik_target_sub.L"))
-    
-    rename_bones_list.append(("ik-pivot-R", "foot_ik_pivot.R"))
-    rename_bones_list.append(("mch-ik-pivot-R", "MCH-foot_ik_pivot.R"))
-    rename_bones_list.append(("ik-sub-pivot-R", "foot_ik_sub.R"))
-    rename_bones_list.append(("ik-target-R", "MCH-thigh_ik_target_sub.R"))
-    
-    rename_bones_list.append(("hand_ik.L", "hand_ik_wrist.L"))
-    rename_bones_list.append(("hand-ik-L", "hand_ik.L"))
-    rename_bones_list.append(("hand-ik-pivot-L", "hand_ik_pivot.L"))
-    rename_bones_list.append(("mch-hand-ik-pivot-L", "MCH-hand_ik_pivot.L"))
-    rename_bones_list.append(("mch-hand-ik-wrist-L", "MCH-hand_ik_wrist.L"))
-    
-    rename_bones_list.append(("hand_ik.R", "hand_ik_wrist.R"))
-    rename_bones_list.append(("hand-ik-R", "hand_ik.R"))
-    rename_bones_list.append(("hand-ik-pivot-R", "hand_ik_pivot.R"))
-    rename_bones_list.append(("mch-hand-ik-pivot-R", "MCH-hand_ik_pivot.R"))
-    rename_bones_list.append(("mch-hand-ik-wrist-R", "MCH-hand_ik_wrist.R"))
+    rename_bones_list = list(STANDARD_RENAME_BONES_LIST)
 
-    
-    # TORSO POS fixing
+        # TORSO POS fixing
     # armature.edit_bones['torso'].roll = -1.5708
     torso_head_pos = armature.edit_bones['torso'].head.copy()
     torso_tail_pos = armature.edit_bones['torso'].tail.copy()
@@ -2147,248 +2061,6 @@ def rig_character(
     del_bone("palm.L")
     del_bone("palm.R")
 
-    # Universal Skirt Detection & Radial Classification
-    # Identifies skirt/dress/majia chains and classifies them into 8 radial quadrants relative to hips/pelvis:
-    # FRONT_C, FRONT_L, SIDE_L, BACK_L, BACK_C, BACK_R, SIDE_R, FRONT_R
-    pelvis_ref = armature.edit_bones.get("DEF-spine.001") or armature.edit_bones.get("hips") or armature.edit_bones.get("pelvis")
-    pelvis_pos = pelvis_ref.head.copy() if pelvis_ref else Vector((0.0, 0.0, 1.0))
-    
-    # Hoyoverse/ZZZ forward detection: default forward is -Y
-    forward_sign = -1.0
-    head_b_ref = armature.edit_bones.get("head") or armature.edit_bones.get("DEF-head")
-    for b in armature.edit_bones:
-        if "eye" in b.name.lower() and head_b_ref:
-            if b.head.y > head_b_ref.head.y:
-                forward_sign = 1.0
-            else:
-                forward_sign = -1.0
-            break
-
-    # Find root of each skirt/dress chain (only original deform/character bones)
-    skirt_keywords = ["skirt", "dress", "hem", "qun"]
-    sk_bones = []
-    for b in armature.edit_bones:
-        if b.name.startswith(('MCH-', 'CTRL-', 'ORG-', 'DEF-')) or b.name.endswith('_tip'):
-            continue
-        b_low = b.name.lower()
-        if any(k in b_low for k in skirt_keywords):
-            # Exclude breast, chest, arm, sleeve, furisode, hand, collar, weapon, prop
-            if any(ex in b_low for ex in ["breast", "chest", "arm", "sleeve", "furisode", "hand", "shoulder", "collar", "weapon", "prop", "w1", "w2"]):
-                continue
-            # Also ensure parent/ancestor is not a weapon or prop bone
-            curr_p = b.parent
-            is_prop = False
-            while curr_p:
-                p_low = curr_p.name.lower()
-                if any(ex in p_low for ex in ["weapon", "prop", "w1", "w2", "fx_"]):
-                    is_prop = True
-                    break
-                curr_p = curr_p.parent
-            if is_prop:
-                continue
-            # Also ensure parent is at or below pelvis level (not attached to upper spine like spine.002 or spine.003)
-            if b.parent and any(p_ex in b.parent.name.lower() for p_ex in ["spine.002", "spine.003", "chest", "neck", "shoulder", "arm", "head"]):
-                continue
-            sk_bones.append(b)
-
-    all_skirt_deform_names = set(b.name for b in sk_bones)
-
-    # Robust multi-branch chain extraction:
-    # 1. Identify starting roots:
-    #    - Any bone whose parent is NOT in sk_bones
-    #    - Any branch bone whose head is coincident with parent head (< 0.005m, e.g. inner ruffles starting at waist)
-    #    - Any branch bone where parent has multiple children in sk_bones
-    chain_starts = []
-    for b in sk_bones:
-        p = b.parent
-        if not p or p not in sk_bones:
-            chain_starts.append(b)
-        else:
-            dist_p = (b.head - p.head).length
-            if dist_p < 0.005:
-                chain_starts.append(b)
-            elif any(c != b and (c.head - p.head).length >= 0.005 and c.name.rsplit('_', 1)[0] == p.name.rsplit('_', 1)[0] for c in p.children if c in sk_bones):
-                chain_starts.append(b)
-
-    chain_starts.sort(key=lambda b: b.name)
-
-    # Walk children chain for each root, respecting branch separation and prefix continuity
-    chains_list = []
-    visited_skirt_bones = set()
-    for start_b in chain_starts:
-        if start_b.name in visited_skirt_bones:
-            continue
-        chain = [start_b.name]
-        visited_skirt_bones.add(start_b.name)
-        curr = start_b
-        while True:
-            kids = [c for c in curr.children if c in sk_bones and c.name not in visited_skirt_bones]
-            if not kids:
-                break
-            # Filter out coincident children (they start their own branch chains)
-            valid_kids = [c for c in kids if (c.head - curr.head).length >= 0.005]
-            if not valid_kids:
-                break
-            # Pick kid with best prefix match
-            def pfx_score(c):
-                p1 = curr.name.rsplit('_', 1)[0]
-                p2 = c.name.rsplit('_', 1)[0]
-                return 1 if p1 == p2 else 0
-            best_k = max(valid_kids, key=pfx_score)
-            chain.append(best_k.name)
-            visited_skirt_bones.add(best_k.name)
-            curr = best_k
-        if chain:
-            chains_list.append(chain)
-
-    # Fallback to prefix grouping if hierarchy was flat or already reparented
-    if len(sk_bones) > len(visited_skirt_bones) and all(len(c) == 1 for c in chains_list):
-        import re
-        chains_dict = {}
-        for b in sk_bones:
-            m = re.match(r'^(.*?)[_.]?(\d+)$', b.name)
-            if m:
-                prefix, num = m.group(1), int(m.group(2))
-                chains_dict.setdefault(prefix, []).append((num, b.name))
-            else:
-                chains_dict.setdefault(b.name, []).append((0, b.name))
-        chains_list = []
-        for prefix, items in chains_dict.items():
-            items.sort(key=lambda x: x[0])
-            chains_list.append([x[1] for x in items])
-
-    # Classify each chain root and collect bone names by quadrant and chain depth
-    skirt_quadrant_chains = {
-        "FRONT_C": [],
-        "FRONT_L": [],
-        "SIDE_L": [],
-        "BACK_L": [],
-        "BACK_C": [],
-        "BACK_R": [],
-        "SIDE_R": [],
-        "FRONT_R": []
-    }
-
-    import math
-    for chain in chains_list:
-        root_eb = armature.edit_bones[chain[0]]
-        dx = root_eb.head.x - pelvis_pos.x
-        dy = (root_eb.head.y - pelvis_pos.y) * forward_sign
-        angle = math.degrees(math.atan2(dx, dy))
-
-        if -22.5 <= angle < 22.5:
-            cat = "FRONT_C"
-        elif 22.5 <= angle < 67.5:
-            cat = "FRONT_L"
-        elif 67.5 <= angle < 112.5:
-            cat = "SIDE_L"
-        elif 112.5 <= angle < 157.5:
-            cat = "BACK_L"
-        elif angle >= 157.5 or angle < -157.5:
-            cat = "BACK_C"
-        elif -157.5 <= angle < -112.5:
-            cat = "BACK_R"
-        elif -112.5 <= angle < -67.5:
-            cat = "SIDE_R"
-        elif -67.5 <= angle < -22.5:
-            cat = "FRONT_R"
-        else:
-            cat = "FRONT_C"
-
-        skirt_quadrant_chains[cat].append(chain)
-
-    print(f"[ZZZ RIG] Detected skirt chains in {len(chains_list)} locations across 8 radial quadrants.")
-    front_skirt_bones = [b for ch in skirt_quadrant_chains["FRONT_C"] + skirt_quadrant_chains["FRONT_L"] + skirt_quadrant_chains["FRONT_R"] for b in ch]
-    side_skirt_bones = [b for ch in skirt_quadrant_chains["SIDE_L"] + skirt_quadrant_chains["SIDE_R"] for b in ch]
-    back_skirt_bones = [b for ch in skirt_quadrant_chains["BACK_C"] + skirt_quadrant_chains["BACK_L"] + skirt_quadrant_chains["BACK_R"] for b in ch]
-
-    # Build Miyabi-style CTRL chains and tip helper bones for clean Stretch To without dependency cycles
-    skirt_ctrl_chains_data = []
-    all_skirt_ctrl_bones = []
-    all_skirt_deform_bones = []
-    all_skirt_tip_bones = []
-
-    for cat, chains in skirt_quadrant_chains.items():
-        for chain in chains:
-            c_chain = []
-            root_orig = armature.edit_bones[chain[0]]
-            orig_parent = root_orig.parent
-            is_leaf_ruffle = (len(chain) == 1 and orig_parent and orig_parent.name in all_skirt_deform_names)
-
-            for i, bname in enumerate(chain):
-                orig_eb = armature.edit_bones[bname]
-                all_skirt_deform_bones.append(bname)
-                cname = f"CTRL-{bname}"
-                ctrl_eb = armature.edit_bones.get(cname) or armature.edit_bones.new(cname)
-                ctrl_eb.head = orig_eb.head.copy()
-                ctrl_eb.use_deform = False
-                c_chain.append(cname)
-                all_skirt_ctrl_bones.append(cname)
-
-            # Align control tails and deform bone tails along the chain towards the next head
-            for i in range(len(chain)):
-                bname = chain[i]
-                cname = c_chain[i]
-                orig_eb = armature.edit_bones[bname]
-                ctrl_eb = armature.edit_bones[cname]
-                if i < len(chain) - 1:
-                    next_head = armature.edit_bones[chain[i+1]].head.copy()
-                    ctrl_eb.tail = next_head.copy()
-                    orig_eb.tail = next_head.copy()
-                else:
-                    if len(chain) > 1:
-                        prev_head = armature.edit_bones[chain[i-1]].head.copy()
-                        dir_v = (ctrl_eb.head - prev_head).normalized()
-                        seg_len = (ctrl_eb.head - prev_head).length
-                    else:
-                        dir_v = (orig_eb.tail - orig_eb.head).normalized() if orig_eb.length > 0.001 else Vector((0, 0, -1))
-                        seg_len = orig_eb.length if orig_eb.length > 0.001 else 0.05
-                    ctrl_eb.tail = ctrl_eb.head + dir_v * seg_len
-                    orig_eb.tail = ctrl_eb.tail.copy()
-
-            for i, cname in enumerate(c_chain):
-                ctrl_eb = armature.edit_bones[cname]
-                if i == 0:
-                    if orig_parent:
-                        ctrl_parent = armature.edit_bones.get(f"CTRL-{orig_parent.name}")
-                        if not ctrl_parent and orig_parent.name not in all_skirt_deform_names and not orig_parent.name.startswith("CTRL-"):
-                            ctrl_parent = orig_parent
-                        ctrl_eb.parent = ctrl_parent or hips_b
-                    else:
-                        ctrl_eb.parent = hips_b
-                else:
-                    ctrl_eb.parent = armature.edit_bones[c_chain[i-1]]
-
-            tip_name = f"CTRL-{chain[-1]}_tip"
-            tip_eb = armature.edit_bones.get(tip_name) or armature.edit_bones.new(tip_name)
-            last_ctrl = armature.edit_bones[c_chain[-1]]
-            tip_eb.head = last_ctrl.tail.copy()
-            if len(chain) > 1:
-                prev_head = armature.edit_bones[chain[-1]].head.copy()
-                dir_v = (tip_eb.head - prev_head).normalized()
-            else:
-                orig_eb = armature.edit_bones[chain[-1]]
-                dir_v = (orig_eb.tail - orig_eb.head).normalized() if orig_eb.length > 0.001 else Vector((0, 0, -1))
-            tip_eb.tail = tip_eb.head + dir_v * 0.03
-            tip_eb.parent = last_ctrl
-            tip_eb.use_deform = False
-            all_skirt_tip_bones.append(tip_name)
-
-            # Re-parent deform bones to their respective CTRL bones (disconnected)
-            for i, bname in enumerate(chain):
-                def_eb = armature.edit_bones[bname]
-                def_eb.parent = armature.edit_bones[c_chain[i]]
-                def_eb.use_connect = False
-                def_eb.use_deform = True
-
-            skirt_ctrl_chains_data.append({
-                "cat": cat,
-                "deform_chain": chain,
-                "ctrl_chain": c_chain,
-                "tip_name": tip_name,
-                "is_leaf_ruffle": is_leaf_ruffle
-            })                                                            
-
     # Switch to pose mode for subsequent operations
     bpy.ops.object.mode_set(mode='POSE')
     faceplate_arm = bpy.context.scene.objects[char_name+"Rig"]
@@ -2477,8 +2149,6 @@ def rig_character(
                 except Exception:
                     pass
 
-            set_prop(plate, "Skirt_Auto", 1.00, 0.0, 1.0, "Auto Skirt Collision")
-            set_prop(plate, "Toggle Skirt Constraints", 1.00, 0.0, 1.0, "Auto Skirt Collision")
             set_prop(plate, "Toggle Shoulder Constraints", 1.00, 0.0, 1.0, "Auto Shoulder Constraints")
             if "Viewport Outlines" in plate:
                 del plate["Viewport Outlines"]
@@ -2486,236 +2156,7 @@ def rig_character(
             set_prop(plate, "Neck Follow", 1.00, 0.0, 1.0, "Neck Follow")
             set_prop(plate, "Use Head Controller", 0.00, 0.0, 1.0, "Use Head Tracker Controller")
             set_prop(plate, "EyeCorrection", 1.00, 0.0, 1.0, "Adjust Pupil Wink Distance")
-            set_prop(plate, "Skirt_Follow", 0.00, 0.0, 1.0, "Skirt Follow (Torso)")
             set_prop(plate, "Shirt_Follow", 1.00, 0.0, 1.0, "Shirt Follow")
-
-        # Setup Miyabi-style parent and calculation tracking constraints
-        root_target_bname = "root" if "root" in rig_obj_ref.pose.bones else ("root.002" if "root.002" in rig_obj_ref.pose.bones else "root.001")
-        pb_p02 = rig_obj_ref.pose.bones.get("MCH-Skirt_Parent02")
-        if pb_p02 and root_target_bname in rig_obj_ref.pose.bones:
-            for c in list(pb_p02.constraints): pb_p02.constraints.remove(c)
-            cr = pb_p02.constraints.new('COPY_ROTATION')
-            cr.target = rig_obj_ref
-            cr.subtarget = root_target_bname
-
-        pb_int_p02 = rig_obj_ref.pose.bones.get("MCH-INT-Skirt_Parent02")
-        if pb_int_p02:
-            for c in list(pb_int_p02.constraints): pb_int_p02.constraints.remove(c)
-            dt = pb_int_p02.constraints.new('DAMPED_TRACK')
-            dt.target = rig_obj_ref
-            dt.subtarget = "MCH-Skirt_Parent02"
-            dt.track_axis = 'TRACK_NEGATIVE_Z'
-            dt.head_tail = 1.0
-            if plate:
-                drv_f = dt.driver_add("influence").driver
-                drv_f.type = 'SCRIPTED'
-                var_f = drv_f.variables.new()
-                var_f.name = "Skirt_Follow"
-                var_f.type = 'SINGLE_PROP'
-                var_f.targets[0].id = rig_obj_ref
-                var_f.targets[0].data_path = 'pose.bones["plate-settings"]["Skirt_Follow"]'
-                drv_f.expression = "Skirt_Follow"
-
-        # Setup 4 sensor calculation bones with LOCKED_TRACK targeting thighs
-        calc_cfgs = [
-            ("MCH-Skirt_Auto_Calc_X.L", "DEF-thigh.L", 'LOCK_X', 'XYZ'),
-            ("MCH-Skirt_Auto_Calc_Z.L", "DEF-thigh.L", 'LOCK_Z', 'ZXY'),
-            ("MCH-Skirt_Auto_Calc_X.R", "DEF-thigh.R", 'LOCK_X', 'XYZ'),
-            ("MCH-Skirt_Auto_Calc_Z.R", "DEF-thigh.R", 'LOCK_Z', 'ZXY'),
-        ]
-
-        for cname, th_name, lock_ax, rot_m in calc_cfgs:
-            calc_pb = rig_obj_ref.pose.bones.get(cname)
-            if calc_pb and th_name in rig_obj_ref.pose.bones:
-                calc_pb.rotation_mode = rot_m
-                for c in list(calc_pb.constraints): calc_pb.constraints.remove(c)
-                lt = calc_pb.constraints.new('LOCKED_TRACK')
-                lt.name = f"Track {lock_ax}"
-                lt.target = rig_obj_ref
-                lt.subtarget = th_name
-                lt.track_axis = 'TRACK_Y'
-                lt.lock_axis = lock_ax
-                lt.head_tail = 0.8
-
-        # Setup STRETCH_TO constraints on all deform bones (volume='VOLUME_XZX')
-        for chain_data in skirt_ctrl_chains_data:
-            chain = chain_data["deform_chain"]
-            c_chain = chain_data["ctrl_chain"]
-            tip_name = chain_data["tip_name"]
-            for i, bname in enumerate(chain):
-                pb = rig_obj_ref.pose.bones.get(bname)
-                if pb:
-                    for c in list(pb.constraints): pb.constraints.remove(c)
-                    st = pb.constraints.new('STRETCH_TO')
-                    st.name = "Stretch To"
-                    st.target = rig_obj_ref
-                    st.volume = 'VOLUME_XZX'
-                    st.head_tail = 0.0
-                    if i < len(chain) - 1:
-                        st.subtarget = c_chain[i+1]
-                    else:
-                        st.subtarget = tip_name
-                    tgt_b = rig_obj_ref.data.bones.get(st.subtarget)
-                    b_ref = rig_obj_ref.data.bones.get(bname)
-                    if tgt_b and b_ref:
-                        dist = (tgt_b.head_local - b_ref.head_local).length
-                        st.rest_length = dist if dist > 0.001 else b_ref.length
-
-        # Assign custom shape widgets to CTRL bones
-        skirt_wgt = bpy.data.objects.get("eye circle") or bpy.data.objects.get("Circle.001") or bpy.data.objects.get("Circle")
-        for cname in all_skirt_ctrl_bones:
-            ctrl_pb = rig_obj_ref.pose.bones.get(cname)
-            if ctrl_pb and skirt_wgt:
-                ctrl_pb.custom_shape = skirt_wgt
-                ctrl_pb.custom_shape_scale_xyz = (0.5, 0.5, 0.5)
-
-        # Helper to add TRANSFORM collision deflection constraint driven by Skirt_Auto
-        def add_skirt_deflect(ctrl_bone_name, const_name, calc_bone_name, map_from_ax, map_to_ax, from_range, to_range):
-            pb = rig_obj_ref.pose.bones.get(ctrl_bone_name)
-            if not pb or calc_bone_name not in rig_obj_ref.pose.bones:
-                return
-            co = pb.constraints.new('TRANSFORM')
-            co.name = const_name
-            co.target = rig_obj_ref
-            co.subtarget = calc_bone_name
-            co.target_space = 'LOCAL'
-            co.owner_space = 'LOCAL'
-            co.map_from = 'ROTATION'
-            co.map_to = 'ROTATION'
-            co.use_motion_extrapolate = False
-
-            f1, f2 = from_range
-            t1, t2 = to_range
-
-            if f1 <= f2:
-                from_min, from_max = f1, f2
-                to_min, to_max = t1, t2
-            else:
-                from_min, from_max = f2, f1
-                to_min, to_max = t2, t1
-
-            if map_from_ax == 'X':
-                co.from_min_x_rot = math.radians(from_min)
-                co.from_max_x_rot = math.radians(from_max)
-            elif map_from_ax == 'Z':
-                co.from_min_z_rot = math.radians(from_min)
-                co.from_max_z_rot = math.radians(from_max)
-
-            if map_to_ax == 'X':
-                co.map_to_x_from = map_from_ax
-                co.to_min_x_rot = math.radians(to_min)
-                co.to_max_x_rot = math.radians(to_max)
-            elif map_to_ax == 'Z':
-                co.map_to_z_from = map_from_ax
-                co.to_min_z_rot = math.radians(to_min)
-                co.to_max_z_rot = math.radians(to_max)
-
-            # Driver on influence
-            if plate:
-                drv = co.driver_add("influence").driver
-                drv.type = 'SCRIPTED'
-                var = drv.variables.new()
-                var.name = "Skirt_Auto"
-                var.type = 'SINGLE_PROP'
-                var.targets[0].id = rig_obj_ref
-                var.targets[0].data_path = 'pose.bones["plate-settings"]["Skirt_Auto"]'
-                drv.expression = "Skirt_Auto"
-
-        # Compute cumulative-to-local chain factors matching Miyabi's natural drape
-        def compute_skirt_chain_factors(n):
-            if n <= 1:
-                return [1.0]
-            if n == 2:
-                return [0.60, 0.40]
-            if n == 3:
-                return [0.50, 0.30, 0.20]
-            if n == 4:
-                # Matches Miyabi reference rig:
-                # Bone 0: ~50% of total world deflection (~21°-25°)
-                # Bone 1: ~75% of total world deflection (~32°-38°)
-                # Bone 2: ~90% of total world deflection (~38°-44°)
-                # Bone 3: 100% of total world deflection (~42°-49°)
-                return [0.50, 0.25, 0.15, 0.10]
-            # General N
-            cumul = [0.45 + 0.55 * (i / (n - 1)) ** 0.8 for i in range(n)]
-            cumul[0] = 0.45
-            factors = [cumul[0]]
-            for i in range(1, n):
-                factors.append(cumul[i] - cumul[i - 1])
-            return factors
-
-        # Apply deflection constraints per radial quadrant across full chain
-        for chain_data in skirt_ctrl_chains_data:
-            if chain_data.get("is_leaf_ruffle", False):
-                continue
-            cat = chain_data["cat"]
-            c_chain = chain_data["ctrl_chain"]
-            n = len(c_chain)
-            factors = compute_skirt_chain_factors(n)
-
-            for i, cname in enumerate(c_chain):
-                f = factors[i]
-                if cat == "FRONT_C":
-                    # Both legs forward -> pitch forward (-X) matching Miyabi ~45°
-                    add_skirt_deflect(cname, "Deflect L Leg", "MCH-Skirt_Auto_Calc_X.L", 'X', 'X', (0, -22), (0, -45 * f))
-                    add_skirt_deflect(cname, "Deflect R Leg", "MCH-Skirt_Auto_Calc_X.R", 'X', 'X', (0, -22), (0, -45 * f))
-
-                elif "FRONT_L" in cat:
-                    # Primary: Left leg forward -> pitch forward (-X) up to -52°
-                    add_skirt_deflect(cname, "Pitch L Leg", "MCH-Skirt_Auto_Calc_X.L", 'X', 'X', (0, -22), (0, -52 * f))
-                    # Primary: Left leg forward -> flare outward (-Z) up to -20°
-                    add_skirt_deflect(cname, "Flare L Leg Forward", "MCH-Skirt_Auto_Calc_X.L", 'X', 'Z', (0, -22), (0, -20 * f))
-                    # Secondary: Right leg forward -> cross-coupling pitch (-X) up to -14°
-                    add_skirt_deflect(cname, "Pitch R Leg Cross", "MCH-Skirt_Auto_Calc_X.R", 'X', 'X', (0, -22), (0, -14 * f))
-                    # Left leg abduct (-Z) -> flare outward (-Z) up to -28°
-                    add_skirt_deflect(cname, "Abduct L Leg", "MCH-Skirt_Auto_Calc_Z.L", 'Z', 'Z', (0, -22), (0, -28 * f))
-                    add_skirt_deflect(cname, "Pitch L Leg Abduct", "MCH-Skirt_Auto_Calc_Z.L", 'Z', 'X', (0, -22), (0, -22 * f))
-
-                elif "FRONT_R" in cat:
-                    # Primary: Right leg forward -> pitch forward (-X) up to -52°
-                    add_skirt_deflect(cname, "Pitch R Leg", "MCH-Skirt_Auto_Calc_X.R", 'X', 'X', (0, -22), (0, -52 * f))
-                    # Primary: Right leg forward -> flare outward (+Z) up to +20°
-                    add_skirt_deflect(cname, "Flare R Leg Forward", "MCH-Skirt_Auto_Calc_X.R", 'X', 'Z', (0, -22), (0, 20 * f))
-                    # Secondary: Left leg forward -> cross-coupling pitch (-X) up to -14°
-                    add_skirt_deflect(cname, "Pitch L Leg Cross", "MCH-Skirt_Auto_Calc_X.L", 'X', 'X', (0, -22), (0, -14 * f))
-                    # Right leg abduct (+Z) -> flare outward (+Z) up to +28°
-                    add_skirt_deflect(cname, "Abduct R Leg", "MCH-Skirt_Auto_Calc_Z.R", 'Z', 'Z', (0, 22), (0, 28 * f))
-                    add_skirt_deflect(cname, "Pitch R Leg Abduct", "MCH-Skirt_Auto_Calc_Z.R", 'Z', 'X', (0, 22), (0, -22 * f))
-
-                elif "SIDE_L" in cat:
-                    # Left leg abduct (-Z) -> flare outward (-Z) up to -45°
-                    add_skirt_deflect(cname, "Abduct L Leg", "MCH-Skirt_Auto_Calc_Z.L", 'Z', 'Z', (0, -22), (0, -45 * f))
-                    # Left leg forward (-X) -> flare outward (-Z) up to -30°
-                    add_skirt_deflect(cname, "Flare L Leg Forward", "MCH-Skirt_Auto_Calc_X.L", 'X', 'Z', (0, -22), (0, -30 * f))
-                    # Left leg forward (-X) -> slight pitch forward (-X) up to -16°
-                    add_skirt_deflect(cname, "Pitch L Leg Forward", "MCH-Skirt_Auto_Calc_X.L", 'X', 'X', (0, -22), (0, -16 * f))
-
-                elif "SIDE_R" in cat:
-                    # Right leg abduct (+Z) -> flare outward (+Z) up to +45°
-                    add_skirt_deflect(cname, "Abduct R Leg", "MCH-Skirt_Auto_Calc_Z.R", 'Z', 'Z', (0, 22), (0, 45 * f))
-                    # Right leg forward (-X) -> flare outward (+Z) up to +30°
-                    add_skirt_deflect(cname, "Flare R Leg Forward", "MCH-Skirt_Auto_Calc_X.R", 'X', 'Z', (0, -22), (0, 30 * f))
-                    # Right leg forward (-X) -> slight pitch forward (-X) up to -16°
-                    add_skirt_deflect(cname, "Pitch R Leg Forward", "MCH-Skirt_Auto_Calc_X.R", 'X', 'X', (0, -22), (0, -16 * f))
-
-                elif "BACK_L" in cat:
-                    # Left leg back (+X) -> pitch backward (+X) up to +35°
-                    add_skirt_deflect(cname, "Back L Leg", "MCH-Skirt_Auto_Calc_X.L", 'X', 'X', (0, 20), (0, 35 * f))
-                    # Left leg abduct (-Z) -> flare outward (-Z) up to -24°
-                    add_skirt_deflect(cname, "Abduct L Leg", "MCH-Skirt_Auto_Calc_Z.L", 'Z', 'Z', (0, -22), (0, -24 * f))
-                    add_skirt_deflect(cname, "Pitch L Leg Abduct", "MCH-Skirt_Auto_Calc_Z.L", 'Z', 'X', (0, -22), (0, 16 * f))
-
-                elif "BACK_R" in cat:
-                    # Right leg back (+X) -> pitch backward (+X) up to +35°
-                    add_skirt_deflect(cname, "Back R Leg", "MCH-Skirt_Auto_Calc_X.R", 'X', 'X', (0, 20), (0, 35 * f))
-                    # Right leg abduct (+Z) -> flare outward (+Z) up to +24°
-                    add_skirt_deflect(cname, "Abduct R Leg", "MCH-Skirt_Auto_Calc_Z.R", 'Z', 'Z', (0, 22), (0, 24 * f))
-                    add_skirt_deflect(cname, "Pitch R Leg Abduct", "MCH-Skirt_Auto_Calc_Z.R", 'Z', 'X', (0, 22), (0, 16 * f))
-
-                elif cat == "BACK_C":
-                    # Kick back (+X) -> flare backward (+X) up to +28°
-                    add_skirt_deflect(cname, "Back L Leg", "MCH-Skirt_Auto_Calc_X.L", 'X', 'X', (0, 20), (0, 28 * f))
-                    add_skirt_deflect(cname, "Back R Leg", "MCH-Skirt_Auto_Calc_X.R", 'X', 'X', (0, 20), (0, 28 * f))
 
     # Let's go into object mode and select the three face parts to begin adding shape key drivers
     bpy.ops.object.mode_set(mode='OBJECT')
@@ -2745,10 +2186,6 @@ def rig_character(
         # Create the scripted expression driver
         driver.type = 'SCRIPTED'
         driver.expression = expression  
-
-        # Update the dependencies
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        depsgraph.update()
         
 
     # Since we're still in object mode, here we can add the head pole object in the neck to track head movement
@@ -2946,10 +2383,6 @@ def rig_character(
         driver.type = 'SCRIPTED'
         driver.expression = expr
 
-        # Update the dependencies
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        depsgraph.update()
-
     try:
         add_driver_to_bone_transform("eyelid-invis-control", 
         "location", 1, [
@@ -3102,21 +2535,9 @@ def rig_character(
     except:
         pass
 
-    # Let's add empty 'child of' constraints to limbs, torso and root. Ready to use in case char holds obj/stands on obj
-    def add_child_of(bone_name):
-        this_bone = bpy.context.scene.objects[char_name+"Rig"].pose.bones[bone_name]
-        co = this_bone.constraints.new('CHILD_OF')
+    add_default_child_of_constraints(bpy.context.scene.objects.get(char_name + "Rig"), add_child_of_constraints)
 
-    if add_child_of_constraints: 
-        add_child_of("hand-ik-L")
-        add_child_of("hand-ik-R")
-        add_child_of("foot_ik.R")
-        add_child_of("foot_ik.L")
-        add_child_of("torso-outer")
-        add_child_of("root")
-        
-        
-    # Here we can set up the two damped track constraints to make the head follow the controller bone.
+        # Here we can set up the two damped track constraints to make the head follow the controller bone.
     # This makes the head bone follow the controller
     head_controller = bpy.context.scene.objects[char_name+"Rig"].pose.bones["head"]
     co = head_controller.constraints.new('DAMPED_TRACK')
@@ -3133,8 +2554,6 @@ def rig_character(
     head_var.type = 'SINGLE_PROP'
     head_var.targets[0].id = bpy.context.scene.objects[ourRig]
     head_var.targets[0].data_path = 'pose.bones["plate-settings"]["Use Head Controller"]'
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    depsgraph.update()
 
     if not use_head_tracker:
         if "plate-settings" in this_obj.pose.bones:
@@ -3155,8 +2574,6 @@ def rig_character(
     head_pole_var.type = 'SINGLE_PROP'
     head_pole_var.targets[0].id = bpy.context.scene.objects[ourRig]
     head_pole_var.targets[0].data_path = 'pose.bones["plate-settings"]["Use Head Controller"]'
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    depsgraph.update()
 
     # Set star custom shape on head-controller / head direction (Genshin primo-joint star style)
     star_obj = bpy.data.objects.get("primo-joint") or bpy.data.objects.get("head-control-shape")
@@ -3446,8 +2863,6 @@ def rig_character(
         var.type = 'SINGLE_PROP'
         var.targets[0].id = bpy.context.scene.objects[ourRig]
         var.targets[0].data_path = path_str
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        depsgraph.update()
     
     prepare_tweak_bone("forearm_tweak.L", "forearm_tweak-pin.L")
     prepare_tweak_bone("forearm_tweak.R", "forearm_tweak-pin.R")
@@ -3573,9 +2988,6 @@ def rig_character(
         var.targets[0].data_path = location_str
 
         driver.expression = "var == 1"
-
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        depsgraph.update()
         
         # Toggle the constraint off, we HAVE to reenable it later to work!!
         new.enabled = False
@@ -3607,8 +3019,7 @@ def rig_character(
         var.targets[0].id = bpy.data.objects[char_name+"Rig"]
         var.targets[0].data_path = new_var
 
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        depsgraph.update()
+    bpy.context.evaluated_depsgraph_get().update()
     # Connect Head Follow and Neck Follow from plate-settings directly to Rigify's head and neck constraints
     if this_obj.animation_data:
         for fcurve in this_obj.animation_data.drivers:
@@ -3760,18 +3171,9 @@ def rig_character(
     this_obj.pose.bones["MCH-shin_tweak-pin.parent.R"].constraints[0].enabled = True
     this_obj.pose.bones["MCH-torso.parent"].constraints[0].enabled = True
     
-    # Deselect everything, we're done.
-    try:
-        for bone in bpy.context.active_object.pose.bones:
-            bone.bone.select = False
-    except AttributeError:
-        # Blender 5.1+: Bone.select was removed from the data API
-        try:
-            bpy.ops.pose.select_all(action='DESELECT')
-        except:
-            pass
-        
-    # EDITING ui.py TEXT FILE --------------------------------------------
+    deselect_all_pose_bones()
+
+        # EDITING ui.py TEXT FILE --------------------------------------------
     rig_file = bpy.data.texts.get(original_name + '_ui.py') or bpy.data.texts.get('rig_ui.py')
     rig_char_id = char_name
     if rig_file:
@@ -3779,21 +3181,6 @@ def rig_character(
             rig_char_id = rig_file.as_string().split('rig_id = "')[1].split('"')[0]
         except Exception:
             pass
-
-    def generate_string_for_limb_pin(pin_bone, gear_bone, tweak_bone, text):
-        return "\n        if is_selected({'"+pin_bone+"'}):\n            layout.prop(pose_bones['"+tweak_bone+"'], '[\"tweak_pin\"]', text='"+text+"', slider=True)\n        if is_selected({'"+gear_bone+"'}):\n            layout.prop(pose_bones['"+tweak_bone+"'], '[\"tweak_pin\"]', text='"+text+"', slider=True)"
-    
-    def generate_string_for_parent_switch(bone):
-        return "\n        if is_selected({'"+bone+"'}):\n            group1 = layout.row(align=True)\n            group2 = group1.split(factor=0.55, align=True)\n            props = group2.operator('pose.rigify_switch_parent_"+rig_char_id+"\', text=\'Parent Switch\', icon=\'DOWNARROW_HLT\')\n            props.bone = \'"+bone+"\'\n            props.prop_bone = \'"+bone+"\'\n            props.prop_id=\'parent_switch\'\n            props.parent_names = '[\"None\", \"root\", \"root.001\", \"root.002\", \"torso\", \"chest\"]'\n            props.locks = (False, False, False)\n            group2.prop(pose_bones['"+bone+"'], '[\"parent_switch\"]', text='')\n            props = group1.operator('pose.rigify_switch_parent_bake_"+rig_char_id+"', text='', icon='ACTION_TWEAK')\n            props.bone = '"+bone+"'\n            props.prop_bone='"+bone+"'\n            props.prop_id='parent_switch'\n            props.parent_names='[\"None\", \"root\", \"root.001\", \"root.002\", \"torso\", \"chest\"]'\n            props.locks = (False, False, False)"
-
-    def generate_string_for_ik_switch(bone, prop1, prop2):
-        return "\n        if is_selected({'"+bone+"'}):\n            group1 = layout.row(align=True)\n            group2 = group1.split(factor=0.55, align=True)\n            props = group2.operator('pose.rigify_switch_parent_"+rig_char_id+"\', text=\'Parent Switch\', icon=\'DOWNARROW_HLT\')\n            props.bone = \'"+prop1+"\'\n            props.prop_bone = \'"+prop2+"\'\n            props.prop_id=\'IK_parent\'\n            props.parent_names = '[\"None\", \"root\", \"root.001\", \"root.002\", \"torso\", \"chest\"]'\n            props.locks = (False, False, False)\n            group2.prop(pose_bones['"+prop2+"'], '[\"IK_parent\"]', text='')\n            props = group1.operator('pose.rigify_switch_parent_bake_"+rig_char_id+"', text='', icon='ACTION_TWEAK')\n            props.bone = '"+prop1+"'\n            props.prop_bone='"+prop2+"'\n            props.prop_id='IK_parent'\n            props.parent_names='[\"None\", \"root\", \"root.001\", \"root.002\", \"torso\", \"chest\"]'\n            props.locks = (False, False, False)"
-        
-    def generate_string_for_settings_slider():
-        return '\n        if is_selected({"plate-settings"}):\n            layout.prop(pose_bones["plate-settings"], \'["Use Head Controller"]\', text="Use Head Tracker Controller", slider=True)\n            layout.prop(pose_bones["plate-settings"], \'["Head Follow"]\', text="Head Follow", slider=True)\n            layout.prop(pose_bones["plate-settings"], \'["Neck Follow"]\', text="Neck Follow", slider=True)\n            if "Skirt_Auto" in pose_bones["plate-settings"]:\n                layout.prop(pose_bones["plate-settings"], \'["Skirt_Auto"]\', text="Skirt Auto", slider=True)\n            if "Skirt_Follow" in pose_bones["plate-settings"]:\n                layout.prop(pose_bones["plate-settings"], \'["Skirt_Follow"]\', text="Skirt Follow", slider=True)\n            layout.prop(pose_bones["plate-settings"], \'["EyeCorrection"]\', text="Adjust Pupil Wink Distance", slider=True)'
-
-    def generate_string_for_head_controller_slider():
-        return '\n        if is_selected({"head-controller"}):\n            layout.prop(pose_bones["plate-settings"], \'["Use Head Controller"]\', text="Use Head Tracker Controller", slider=True)\n        if is_selected({"head"}):\n            layout.prop(pose_bones["plate-settings"], \'["Use Head Controller"]\', text="Use Head Tracker Controller", slider=True)'
 
     from setup_wizard.character_rig_setup.remielle_wings_rig import (
         setup_remielle_wings_rig,
@@ -3808,52 +3195,14 @@ def rig_character(
         assign_bone_to_group_fn=assign_bone_to_group,
     )
 
-    splices = [
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_parent_switch("forearm_tweak-pin.L")},
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_limb_pin("forearm_tweak-pin.L", "upper_arm_parent.L", "forearm_tweak.L", "Elbow Pin")},
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_parent_switch("forearm_tweak-pin.R")},
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_limb_pin("forearm_tweak-pin.R", "upper_arm_parent.R", "forearm_tweak.R", "Elbow Pin")},
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_ik_switch("hand_ik_pivot.L", "hand_ik.L", "upper_arm_parent.L")},
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_ik_switch("hand_ik_pivot.R", "hand_ik.R", "upper_arm_parent.R")},
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_ik_switch("foot_ik_pivot.L", "foot_ik.L", "thigh_parent.L")},
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_ik_switch("foot_ik_pivot.R", "foot_ik.R", "thigh_parent.R")},
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_parent_switch("shin_tweak-pin.L")},
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_limb_pin("shin_tweak-pin.L", "thigh_parent.L", "shin_tweak.L", "Knee Pin")},
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_parent_switch("shin_tweak-pin.R")},
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_limb_pin("shin_tweak-pin.R", "thigh_parent.R", "shin_tweak.R", "Knee Pin")},
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_settings_slider()},
-        {"divider": "num_rig_separators[0] += 1", "text": '\n        if is_selected({"plate-settings"}):\n            layout.prop(pose_bones["plate-settings"], \'["Toggle Shoulder Constraints"]\', text="Auto Shoulder Constraints", slider=True)'},
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_head_controller_slider()},
-        {"divider": "num_rig_separators[0] += 1", "text": generate_string_for_parent_switch("head-controller")},
-    ]
+    splices = build_standard_rig_ui_splices(rig_char_id, split_factor=0.55, settings_mode="zzz")
+
     if _is_remielle_char:
         splices.append({"divider": "num_rig_separators[0] += 1", "text": generate_remielle_wing_ui_splice()})
 
     modify_and_run_rig_ui_script(this_obj, original_name, char_name=char_name, extra_splices=splices)
     
-    # Ensure all breast sub-bones (breast.L.001 - breast.L.005, breast.R.001 - breast.R.005, etc.) are parented to DEF-breast.L / DEF-breast.R
-    try:
-        if bpy.context.object and bpy.context.object.type == 'ARMATURE':
-            bpy.ops.object.mode_set(mode='EDIT')
-            eb = bpy.context.object.data.edit_bones
-
-            def_l = eb.get("DEF-breast.L") or eb.get("breast.L")
-            def_r = eb.get("DEF-breast.R") or eb.get("breast.R")
-
-            for b in eb:
-                b_low = b.name.lower()
-                if b.name in ["breast.L", "breast.R", "DEF-breast.L", "DEF-breast.R", "ORG-breast.L", "ORG-breast.R", "MCH-breast.L", "MCH-breast.R"]:
-                    continue
-                if ("breast.l" in b_low or "breast_l" in b_low or "skn_l_chest" in b_low or "chest_l" in b_low or "+breast l" in b_low) and def_l:
-                    b.parent = def_l
-                    b.use_connect = False
-                elif ("breast.r" in b_low or "breast_r" in b_low or "skn_r_chest" in b_low or "chest_r" in b_low or "+breast r" in b_low) and def_r:
-                    b.parent = def_r
-                    b.use_connect = False
-
-            bpy.ops.object.mode_set(mode='OBJECT')
-    except Exception as ex:
-        print(f"[DEBUG] breast sub-bones parenting warning: {ex}")
+    reparent_breast_sub_bones(bpy.context.object)
 
     # Fix chest weights pointing at non-deforming controls (e.g. Belle-default:
     # VGs 'breast.L'/'breast.R' match control bones with use_deform=False while
@@ -3923,646 +3272,29 @@ def rig_character(
     # DONE MODIFYING ui.py FILE --------------------------------------------
     
     
-    # Tie the visibility of the RGB circle meshes to the visibility of the lighting layer/collection
-    def drive_visibility_with_prop(obj_name, path):
-        driver_obj = bpy.data.objects.get(obj_name)
-        if not driver_obj:
-            return
-        try:
-            driver_obj.hide_render = True
-        except Exception:
-            pass
-        try:
-            driver = driver_obj.driver_add("hide_viewport").driver
-            
-            driver.type = 'SCRIPTED'
-            driver.expression = 'not is_visible'
-            
-            var = driver.variables.new() if not driver.variables else driver.variables[0]
-            var.name = "is_visible"
-            var.type = "SINGLE_PROP"
-            var.targets[0].id_type = "ARMATURE"
-            var.targets[0].id = armature
-            if is_version_4:
-                var.targets[0].data_path = path
-            else:
-                var.targets[0].data_path = "layers[1]"
-        except Exception as ex:
-            print(f"[ZZZ] drive_visibility_with_prop notice for {obj_name}: {ex}")
-        
-    drive_visibility_with_prop("ColorWheel-Ambient", "collections[\"Lighting\"].is_visible")
-    drive_visibility_with_prop("ColorWheel-Fresnel", "collections[\"Lighting\"].is_visible")
-    drive_visibility_with_prop("ColorWheel-Lit", "collections[\"Lighting\"].is_visible")
-    drive_visibility_with_prop("ColorWheel-RimLit", "collections[\"Lighting\"].is_visible")
-    drive_visibility_with_prop("ColorWheel-RimShadow", "collections[\"Lighting\"].is_visible")
-    drive_visibility_with_prop("ColorWheel-Shadow", "collections[\"Lighting\"].is_visible")
-    drive_visibility_with_prop("ColorWheel-SoftLit", "collections[\"Lighting\"].is_visible")
-    drive_visibility_with_prop("ColorWheel-SoftShadow", "collections[\"Lighting\"].is_visible")
+    drive_lighting_colorwheels(armature, lighting_panel_rig_obj, is_version_4, log_prefix="ZZZ", require_lighting_panel=False)
+    configure_initial_layer_visibility(bpy.context.object, lighting_panel_rig_obj, is_version_4, include_props=True, include_weapon=True, include_hair_clothes_cage=True, include_light_panel_collections=True)
 
-    for obj in bpy.data.objects:
-        if "colorwheel" in obj.name.lower():
-            try:
-                obj.hide_render = True
-            except Exception:
-                pass
-  
-    
-    # Post modification, Adjustment of bone layers/collections.
-    if not is_version_4:
-        for x in range(29):
-            if x>0:
-                bpy.context.object.data.layers[x] = False
-                
-        # Disable/Enable Rig UI layers we care about
-        bpy.context.object.data.layers[0] = True
-        bpy.context.object.data.layers[1] = True if lighting_panel_rig_obj else False  # Lighting
-        bpy.context.object.data.layers[3] = True
-        bpy.context.object.data.layers[4] = False
-        bpy.context.object.data.layers[5] = True
-        bpy.context.object.data.layers[6] = False
-        bpy.context.object.data.layers[7] = True
-        bpy.context.object.data.layers[8] = False
-        bpy.context.object.data.layers[10] = True
-        bpy.context.object.data.layers[11] = False
-        bpy.context.object.data.layers[13] = True
-        bpy.context.object.data.layers[14] = False
-        bpy.context.object.data.layers[16] = True
-        bpy.context.object.data.layers[17] = False
-        bpy.context.object.data.layers[20] = False
-        bpy.context.object.data.layers[21] = False
-        bpy.context.object.data.layers[22] = False
-        bpy.context.object.data.layers[28] = True
-        bpy.context.object.data.layers[26] = False
-        bpy.context.object.data.collections["Tweaks"].is_visible = False
-        if "Props" in bpy.context.object.data.collections:
-            bpy.context.object.data.collections["Props"].is_visible = False
-        if "Weapon" in bpy.context.object.data.collections:
-            bpy.context.object.data.collections["Weapon"].is_visible = False
-        if "Face" in bpy.context.object.data.collections:
-            bpy.context.object.data.collections["Face"].is_visible = True
-        bpy.context.object.data.collections["Pivots & Pins"].is_visible = False
-        bpy.context.object.data.collections["Offsets"].is_visible = False
-        bpy.context.object.data.collections["Torso (FK)"].is_visible = False
-        bpy.context.object.data.collections["Fingers (Detail)"].is_visible = False
-        bpy.context.object.data.collections["Arm.L (FK)"].is_visible = False
-        bpy.context.object.data.collections["Arm.R (FK)"].is_visible = False
-        bpy.context.object.data.collections["Leg.L (FK)"].is_visible = False
-        bpy.context.object.data.collections["Leg.R (FK)"].is_visible = False
-        bpy.context.object.data.collections["Hair"].is_visible = False
-        bpy.context.object.data.collections["Clothes"].is_visible = False
-        bpy.context.object.data.collections["Cage"].is_visible = False
-        bpy.context.object.data.collections["Other"].is_visible = False
-        if "Light Panel Extras" in bpy.context.object.data.collections:
-            bpy.context.object.data.collections["Light Panel Extras"].is_visible = False
-        if "Light Panel" in bpy.context.object.data.collections:
-            bpy.context.object.data.collections["Light Panel"].is_visible = True
-    
-    # Send the given bone to its new location for either version. Adjusted for actual layer num.
-    # MOVING OF BONES BELOW -------------------------------
-    def bone_to_layer(bone, layer, collection, second_coll="None"):
-        arm = bpy.context.object
-        if bone in arm.data.bones:
-            if is_version_4:
-                target_coll = arm.data.collections.get(collection)
-                if not target_coll:
-                    target_coll = arm.data.collections.new(collection)
-                target_coll.assign(arm.data.bones[bone])
-                if collection != "Other" and "Other" in arm.data.collections:
-                    try:
-                        arm.data.collections["Other"].unassign(arm.data.bones[bone])
-                    except Exception:
-                        pass
-                if second_coll != "None":
-                    scoll = arm.data.collections.get(second_coll)
-                    if not scoll:
-                        scoll = arm.data.collections.new(second_coll)
-                    scoll.assign(arm.data.bones[bone])
-            else:
-                move_bone(bone,layer)
-                
-    # Since we've looped through ever 4.0 bone to place in 'other' above, we'll have to do so as well for 3.6
-    if not is_version_4:
-        for bone in bpy.context.active_object.pose.bones:
-            bone_to_layer(bone.name, 25, "Other")            
-    
-    loop_arm = bpy.context.object.data
-    for bone in loop_arm.bones:
-        if "tweak" in bone.name and "MCH" not in bone.name and "pin" not in bone.name:
-            bone_to_layer(bone.name, 2, "Tweaks")  
-    
-    # Moving to Tweaks (werent catched in loop)
-    bone_to_layer("tweak_spine", 2, "Tweaks") 
-    bone_to_layer("tweak_spine.001", 2, "Tweaks") 
-    bone_to_layer("tweak_spine.002", 2, "Tweaks") 
-    bone_to_layer("tweak_spine.003", 2, "Tweaks") 
-    bone_to_layer("tweak_spine.004", 2, "Tweaks") 
-    bone_to_layer("tweak_spine.005", 2, "Tweaks") 
-    # MOVING PIVOTS AND PINS
-    bone_to_layer("torso_pivot.002", 19, "Pivots & Pins") 
-    bone_to_layer("forearm_tweak-pin.L", 19, "Pivots & Pins") 
-    bone_to_layer("hand_ik_pivot.L", 19, "Pivots & Pins") 
-    bone_to_layer("hand_ik_pivot.R", 19, "Pivots & Pins") 
-    bone_to_layer("forearm_tweak-pin.R", 19, "Pivots & Pins") 
-    bone_to_layer("shin_tweak-pin.L", 19, "Pivots & Pins") 
-    bone_to_layer("shin_tweak-pin.R", 19, "Pivots & Pins") 
-    bone_to_layer("foot_ik_pivot.L", 19, "Pivots & Pins") 
-    bone_to_layer("foot_ik_pivot.R", 19, "Pivots & Pins") 
-    
-    # MOVING FACE (head-controller, eye tracking in Face collection, plate-settings in Root)
-    bone_to_layer("plate-settings", 28, "Root")
-    bone_to_layer("head-controller", 0, "Face")
-    bone_to_layer("eyetrack", 0, "Face")
-    bone_to_layer("eyetrack_L", 0, "Face")        
-    bone_to_layer("eyetrack_R", 0, "Face")  
-    bone_to_layer("Face-Root", 0, "Face")
-    
-    # Moving Torso
-    bone_to_layer("head", 3, "Torso (IK)")  
-    bone_to_layer("neck", 3, "Torso (IK)")  
-    bone_to_layer("chest", 3, "Torso (IK)")  
-    bone_to_layer("torso", 3, "Torso (IK)")  
-    bone_to_layer("torso.001", 26, "Offsets")  
-    bone_to_layer("torso.002", 26, "Offsets")  
-    bone_to_layer("hips", 3, "Torso (IK)")  
-    
-    bone_to_layer("spine_fk.003", 4, "Torso (FK)")  
-    bone_to_layer("spine_fk.002", 4, "Torso (FK)")  
-    bone_to_layer("spine_fk.001", 4, "Torso (FK)")  
-    bone_to_layer("spine_fk", 4, "Torso (FK)")  
-    
-    # Moving Fingers
-    bone_to_layer("thumb.01_master.L", 5, "Fingers")  
-    bone_to_layer("thumb.01_master.R", 5, "Fingers")  
-    bone_to_layer("f_index.01_master.L", 5, "Fingers")  
-    bone_to_layer("f_index.01_master.R", 5, "Fingers")  
-    bone_to_layer("f_middle.01_master.L", 5, "Fingers")  
-    bone_to_layer("f_middle.01_master.R", 5, "Fingers")  
-    bone_to_layer("f_ring.01_master.L", 5, "Fingers")  
-    bone_to_layer("f_ring.01_master.R", 5, "Fingers")  
-    bone_to_layer("f_pinky.01_master.L", 5, "Fingers")  
-    bone_to_layer("f_pinky.01_master.R", 5, "Fingers")  
-    
-    bone_to_layer("thumb.01.L", 6, "Fingers (Detail)")  
-    bone_to_layer("thumb.01.R", 6, "Fingers (Detail)")  
-    bone_to_layer("thumb.02.L", 6, "Fingers (Detail)")  
-    bone_to_layer("thumb.02.R", 6, "Fingers (Detail)")  
-    bone_to_layer("thumb.03.L", 6, "Fingers (Detail)")  
-    bone_to_layer("thumb.03.R", 6, "Fingers (Detail)")  
-    bone_to_layer("thumb.01.L.001", 6, "Fingers (Detail)")  
-    bone_to_layer("thumb.01.R.001", 6, "Fingers (Detail)")  
-    bone_to_layer("f_index.01.L", 6, "Fingers (Detail)")  
-    bone_to_layer("f_index.01.R", 6, "Fingers (Detail)")  
-    bone_to_layer("f_index.02.L", 6, "Fingers (Detail)")  
-    bone_to_layer("f_index.02.R", 6, "Fingers (Detail)")  
-    bone_to_layer("f_index.03.L", 6, "Fingers (Detail)")  
-    bone_to_layer("f_index.03.R", 6, "Fingers (Detail)")  
-    bone_to_layer("f_index.01.L.001", 6, "Fingers (Detail)")  
-    bone_to_layer("f_index.01.R.001", 6, "Fingers (Detail)")  
-    bone_to_layer("f_middle.01.L", 6, "Fingers (Detail)")  
-    bone_to_layer("f_middle.01.R", 6, "Fingers (Detail)")  
-    bone_to_layer("f_middle.02.L", 6, "Fingers (Detail)")  
-    bone_to_layer("f_middle.02.R", 6, "Fingers (Detail)")  
-    bone_to_layer("f_middle.03.L", 6, "Fingers (Detail)")  
-    bone_to_layer("f_middle.03.R", 6, "Fingers (Detail)")  
-    bone_to_layer("f_middle.01.L.001", 6, "Fingers (Detail)")  
-    bone_to_layer("f_middle.01.R.001", 6, "Fingers (Detail)")  
-    bone_to_layer("f_ring.01.L", 6, "Fingers (Detail)")  
-    bone_to_layer("f_ring.01.R", 6, "Fingers (Detail)")  
-    bone_to_layer("f_ring.02.L", 6, "Fingers (Detail)")  
-    bone_to_layer("f_ring.02.R", 6, "Fingers (Detail)")  
-    bone_to_layer("f_ring.03.L", 6, "Fingers (Detail)")  
-    bone_to_layer("f_ring.03.R", 6, "Fingers (Detail)")  
-    bone_to_layer("f_ring.01.L.001", 6, "Fingers (Detail)")  
-    bone_to_layer("f_ring.01.R.001", 6, "Fingers (Detail)")  
-    bone_to_layer("f_pinky.01.L", 6, "Fingers (Detail)")  
-    bone_to_layer("f_pinky.01.R", 6, "Fingers (Detail)")  
-    bone_to_layer("f_pinky.02.L", 6, "Fingers (Detail)")  
-    bone_to_layer("f_pinky.02.R", 6, "Fingers (Detail)")  
-    bone_to_layer("f_pinky.03.L", 6, "Fingers (Detail)")  
-    bone_to_layer("f_pinky.03.R", 6, "Fingers (Detail)")  
-    bone_to_layer("f_pinky.01.L.001", 6, "Fingers (Detail)")  
-    bone_to_layer("f_pinky.01.R.001", 6, "Fingers (Detail)") 
+        # Send the given bone to its new location for either version. Adjusted for actual layer num.
+    def _zzz_post_def(rig_obj):
+        if _is_remielle_char:
+            assign_remielle_wing_collections(rig_obj)
 
-    # IK Fingers
-    try:
-        bone_to_layer("thumb.01_ik.L", 6, "Fingers (Detail)") 
-        bone_to_layer("thumb.01_ik.R", 6, "Fingers (Detail)") 
-        bone_to_layer("f_index.01_ik.L", 6, "Fingers (Detail)") 
-        bone_to_layer("f_index.01_ik.R", 6, "Fingers (Detail)") 
-        bone_to_layer("f_middle.01_ik.L", 6, "Fingers (Detail)") 
-        bone_to_layer("f_middle.01_ik.R", 6, "Fingers (Detail)") 
-        bone_to_layer("f_ring.01_ik.L", 6, "Fingers (Detail)") 
-        bone_to_layer("f_ring.01_ik.R", 6, "Fingers (Detail)") 
-        bone_to_layer("f_pinky.01_ik.L", 6, "Fingers (Detail)") 
-        bone_to_layer("f_pinky.01_ik.R", 6, "Fingers (Detail)") 
-    except:
-        pass
+    assign_standard_bone_collections(
+        this_obj,
+        is_version_4=is_version_4,
+        lighting_panel_rig_obj=lighting_panel_rig_obj,
+        detected_weapon_bone_names=detected_weapon_bone_names,
+        include_eyetrack_in_face=True,
+        add_rim_lighting_bones=True,
+        move_eyebone_proxies_to_other=True,
+        include_vis_ik_targets=True,
+        exclude_clothing_weapon_false_positives=False,
+        skip_main_breast_in_physics=True,
+        post_def_hook=_zzz_post_def,
+    )
 
-    if lighting_panel_rig_obj:
-        bone_to_layer("Lighting Panel", 1, "Lighting")
-        bone_to_layer("FresnelToggle", 1, "Lighting")
-        bone_to_layer("Fresnel", 1, "Lighting")
-        bone_to_layer("FresnelSize", 1, "Lighting")
-        bone_to_layer("Ambient", 1, "Lighting")
-        bone_to_layer("SoftLit", 1, "Lighting")
-        bone_to_layer("Lit", 1, "Lighting")  # Sharp Lit
-        bone_to_layer("SoftShadow", 1, "Lighting")
-        bone_to_layer("Shadow", 1, "Lighting")  # Sharp Shadow
-        bone_to_layer("RimShadow", 1, "Lighting")
-        bone_to_layer("Rim Lit", 1, "Lighting")
-        bone_to_layer("Rim.L", 1, "Lighting")
-        bone_to_layer("Rim.R", 1, "Lighting")
-        bone_to_layer("RimX", 1, "Lighting")
-        bone_to_layer("RimY", 1, "Lighting")
-        bone_to_layer("RimLitPin", 1, "Lighting")
-        bone_to_layer("ShadowOffset", 1, "Lighting")
-        bone_to_layer("ShadowPin", 1, "Lighting")
-        bone_to_layer("LitPin", 1, "Lighting")
-        bone_to_layer("AmbientPin", 1, "Lighting")
-        bone_to_layer("RimShadowPin", 1, "Lighting")
-        bone_to_layer("SoftShadowPin", 1, "Lighting")
-        bone_to_layer("SoftLitPin", 1, "Lighting")
-        bone_to_layer("FresnelPin", 1, "Lighting")
-
-    # Pass in a list, all of those bones will be moved accordingly.
-    def fast_bone_move(bone_list, layer, collection):
-        for bone in bone_list:
-            bone_to_layer(bone, layer, collection)
-    
-    # Refactoring old bone move functionalities
-    list_move_to_other = ["+UpperArmTwistA02.L","+UpperArmTwistA01.L","+UpperArmTwistA01.R","+UpperArmTwistA02.R","eye.R","eye.L","+ToothBone D A01","+ToothBone U A01","+ToothBone A A01"]
-    fast_bone_move(list_move_to_other, 25, "Other")
-    
-    if toe_bones_exist:
-        bone_to_layer("toe_ik.L", 13, "Leg.L (IK)")
-        bone_to_layer("toe_ik.R", 16, "Leg.R (IK)")
-    else:
-        bone_to_layer("toe_ik.L", 25, "Other")
-        bone_to_layer("toe_ik.R", 25, "Other")
-    
-    bone_to_layer("upper_arm_ik.L", 7, "Arm.L (IK)")
-    bone_to_layer("upper_arm_ik.R", 10, "Arm.R (IK)")
-    
-    bone_to_layer("thigh_ik.L", 13, "Leg.L (IK)")
-    bone_to_layer("thigh_ik.R", 16, "Leg.R (IK)")
-        
-    try:
-        bone_to_layer("+EyeBone L A01.001", 25, "Other")
-        bone_to_layer("+EyeBone R A01.001", 25, "Other")
-    except:
-        pass
-               
-    if no_eyes:
-        bone_to_layer("eyetrack",25,"Other")
-        bone_to_layer("eyetrack_L",25,"Other")
-        bone_to_layer("eyetrack_R",25,"Other")
-           
-    # New bones, post append 
-    list_to_send_other = [
-        "MCH-thigh_ik_target_sub.L", "MCH-thigh_ik_target_sub.R",
-        "MCH-foot_ik_pivot.L", "MCH-foot_ik_pivot.R",
-        "MCH-hand_ik_pivot.L", "MCH-hand_ik_pivot.R",
-        "MCH-hand_ik_wrist.L", "MCH-hand_ik_wrist.R",
-        "MCH-torso_pivot.002",
-        "MCH-head-controller-parent",
-        "MCH-Skirt_Parent", "MCH-Skirt_Parent02", "MCH-INT-Skirt_Parent02",
-        "MCH-Skirt_Auto_Calc_X.L", "MCH-Skirt_Auto_Calc_Z.L",
-        "MCH-Skirt_Auto_Calc_X.R", "MCH-Skirt_Auto_Calc_Z.R",
-    ] + all_skirt_tip_bones
-    
-    fast_bone_move(list_to_send_other, 25, "Other")
-    fast_bone_move(all_skirt_deform_bones, 29, "Cage")
-    fast_bone_move(all_skirt_ctrl_bones, 22, "Clothes")
-    for cb in all_skirt_ctrl_bones:
-        cb_low = cb.lower()
-        if ".l" in cb_low or "_l" in cb_low or " l" in cb_low:
-            assign_bone_to_group(cb, "Limbs L")
-        elif ".r" in cb_low or "_r" in cb_low or " r" in cb_low:
-            assign_bone_to_group(cb, "Limbs R")
-        else:
-            assign_bone_to_group(cb, "Torso")
-    
-    send_to_pivots = ["foot_ik_pivot.L","foot_ik_pivot.R","hand_ik_pivot.L","hand_ik_pivot.R","torso_pivot.002","forearm_tweak-pin.L","forearm_tweak-pin.R","shin_tweak-pin.L","shin_tweak-pin.R"]
-    fast_bone_move(send_to_pivots, 19, "Pivots & Pins")
-    
-    bone_to_layer("root", 28, "Root")
-    bone_to_layer("root.001", 28, "Root")
-    bone_to_layer("root.002", 28, "Root")
-    assign_bone_to_group("root", "Root")
-    assign_bone_to_group("root.001", "Root")
-    assign_bone_to_group("root.002", "Root")
-    bone_to_layer("plate-settings", 28, "Root")
-    assign_bone_to_group("plate-settings", "Root")
-    
-    bone_to_layer("hand_ik.L",7,"Arm.L (IK)")
-    bone_to_layer("hand_ik_wrist.L",26,"Offsets")
-    bone_to_layer("upper_arm_parent.L",[7,8],"Arm.L (IK)","Arm.L (FK)")
-    bone_to_layer("upper_arm_ik_target.L",7,"Arm.L (IK)")
-    bone_to_layer("VIS-upper_arm_ik_target.L",7,"Arm.L (IK)")
-    bone_to_layer("shoulder.L",[7,8],"Arm.L (IK)","Arm.L (FK)")
-    
-    bone_to_layer("hand_ik.R",10,"Arm.R (IK)")
-    bone_to_layer("upper_arm_parent.R",[10,11],"Arm.R (IK)","Arm.R (FK)")
-    bone_to_layer("hand_ik_wrist.R",26,"Offsets")
-    bone_to_layer("upper_arm_ik_target.R",10,"Arm.R (IK)")
-    bone_to_layer("VIS-upper_arm_ik_target.R",10,"Arm.R (IK)")
-    bone_to_layer("shoulder.R",[10,11],"Arm.R (IK)","Arm.R (FK)")
-    
-    bone_to_layer("upper_arm_fk.L",8,"Arm.L (FK)")
-    bone_to_layer("forearm_fk.L",8,"Arm.L (FK)")
-    bone_to_layer("hand_fk.L",8,"Arm.L (FK)")
-    
-    bone_to_layer("upper_arm_fk.R",11,"Arm.R (FK)")
-    bone_to_layer("forearm_fk.R",11,"Arm.R (FK)")
-    bone_to_layer("hand_fk.R",11,"Arm.R (FK)")
-    
-    bone_to_layer("foot_ik.L",13,"Leg.L (IK)")
-    bone_to_layer("thigh_parent.L",[13,14],"Leg.L (IK)","Leg.L (FK)")
-    bone_to_layer("thigh_ik_target.L",13,"Leg.L (IK)")
-    bone_to_layer("VIS-thigh_ik_target.L",13,"Leg.L (IK)")
-    bone_to_layer("foot_ik_sub.L",26,"Offsets")
-    bone_to_layer("foot_spin_ik.L",13,"Leg.L (IK)")
-    bone_to_layer("foot_heel_ik.L",13,"Leg.L (IK)")
-    
-    bone_to_layer("thigh_fk.L",14,"Leg.L (FK)")
-    bone_to_layer("shin_fk.L",14,"Leg.L (FK)")
-    bone_to_layer("foot_fk.L",14,"Leg.L (FK)")
-    bone_to_layer("toe_fk.L",14,"Leg.L (FK)")
-    
-    bone_to_layer("foot_ik.R",16,"Leg.R (IK)")
-    bone_to_layer("thigh_parent.R",[16,17],"Leg.R (IK)","Leg.R (FK)")    
-    bone_to_layer("thigh_ik_target.R",16,"Leg.R (IK)")
-    bone_to_layer("VIS-thigh_ik_target.R",16,"Leg.R (IK)")
-    bone_to_layer("foot_ik_sub.R",26,"Offsets")
-    bone_to_layer("foot_spin_ik.R",16,"Leg.R (IK)")
-    bone_to_layer("foot_heel_ik.R",16,"Leg.R (IK)")
-    
-    bone_to_layer("thigh_fk.R",17,"Leg.R (FK)")
-    bone_to_layer("shin_fk.R",17,"Leg.R (FK)")
-    bone_to_layer("foot_fk.R",17,"Leg.R (FK)")
-    bone_to_layer("toe_fk.R",17,"Leg.R (FK)")
-    
-    # Move main circular controls to Torso (IK)
-    main_breast_controls = ["breast.L", "breast.R", "breast_master", "breath", "breath.L", "breath.R", "breath_master", "bust.L", "bust.R"]
-    for c_name in main_breast_controls:
-        bone_to_layer(c_name, 3, "Torso (IK)")
-
-    # Move all stick / deform breast bones to 'Other' collection so only circular widgets remain in Torso (IK)
-    for b in loop_arm.bones:
-        b_low = b.name.lower()
-        if ("breast" in b_low or "breath" in b_low or "bust" in b_low or "chest" in b_low or "boob" in b_low):
-            if b.name not in main_breast_controls:
-                bone_to_layer(b.name, 25, "Other")
-    
-    bone_to_layer("prop.L", 21, "Weapon")
-    bone_to_layer("prop.R", 21, "Weapon")
-
-    # Assign all detected weapon bones to Weapon collection
-    for wb_name in detected_weapon_bone_names:
-        bone_to_layer(wb_name, 21, "Weapon")
-
-    # Catch any remaining weapon bones (excluding back/spine weaponbox)
-    for b in loop_arm.bones:
-        b_low = b.name.lower()
-        if "box" in b_low or "weaponbox" in b_low:
-            continue
-        if any(k in b_low for k in ["prop1", "prop2", "weapon", "garape", "grape", "equip"]) or "_wpn_" in b_low or b_low.endswith(("_wpn", "_wp")) or b_low.startswith(("wpn_", "wp_")) or "_wp_" in b_low or "_weapon_" in b_low or "_garape_" in b_low or "_grape_" in b_low or "garape" in b_low or "grape" in b_low:
-            bone_to_layer(b.name, 21, "Weapon")
-
-    # Ensure all face bones (slider-, frame-, eyetrack, plate-, Face-, Wink, etc.) are in Face (excluding plate-settings which is Root)
-    for b in loop_arm.bones:
-        b_low = b.name.lower()
-        if "plate-settings" in b_low:
-            continue
-        if any(k in b_low for k in ["slider-", "frame-", "eyetrack", "brow-", "eye-", "mouth-", "plate-", "face-", "wgt-eye", "wink"]):
-            bone_to_layer(b.name, 0, "Face")
-
-    # Explicitly enforce plate-settings in Root collection and Root group
-    bone_to_layer("plate-settings", 28, "Root")
-    assign_bone_to_group("plate-settings", "Root")
-    if is_version_4:
-        c_face = loop_arm.collections.get("Face")
-        if c_face and "plate-settings" in loop_arm.bones:
-            try:
-                c_face.unassign(loop_arm.bones["plate-settings"])
-            except Exception:
-                pass
-        c_root = loop_arm.collections.get("Root")
-        if c_root and "plate-settings" in loop_arm.bones:
-            try:
-                c_root.assign(loop_arm.bones["plate-settings"])
-            except Exception:
-                pass
-
-    print("Done.")
-    
-    def loop_place_physics():
-        # This list contains every bone that we should simply not handle as part of physics.
-        ignore_list = {
-            "+UpperArmTwistA02.L",
-            "+UpperArmTwistA01.L",
-            "+UpperArmTwistA01.R",
-            "+UpperArmTwistA02.R",
-            "eye.R",
-            "eye.L",
-            "+ToothBone D A01",
-            "+ToothBone U A01",
-            "+ToothBone A A01",
-            "+EyeBone L A01",
-            "+EyeBoneA02.L",
-            "+EyeBone R A01",
-            "+EyeBoneA02.R",
-            "+EyeBone R A01.001",
-            "+EyeBone L A01.001",
-            "+PelvisTwist CF A01",
-            "+ForeArmTwistSA01.R",
-            "+ForeArmTwistSA01.L",
-            "+ShoulderSA01.L",
-            "+ShoulderSA01.R",
-            "+ElbowSA01.R",
-            "+ElbowSA01.L",
-            "+KneeFA01.R",
-            "+KneeFA01.L",
-            "+SkirtAllF CF A01",
-            "+ForearmTwistSA01.R",
-            "+ForearmTwistSA01.L",
-            "+ThighTwistSA01.R",
-            "+ThighTwistSA01.L"
-        }
-
-        hair_keywords = [
-            "hair", "eardrop", "headline", "ahoge", "bangs", "ponytail", "twintail", "bone00"
-        ]
-        clothes_keywords = [
-            "ribbon", "sleeve", "strap", "skirt", "button", "belt", "cloth", "dress",
-            "cape", "coat", "hem", "scarf", "tassel", "string", "chain", "acc",
-            "qun", "xiu", "sce", "tail", "amice", "pants", "sock", "shoe",
-            "necklace", "earring", "pendant", "badge", "prop", "breast"
-        ]
-
-        rigify_keywords = [
-            "tweak", "_fk", "_ik", "master", "thumb", "f_index", "f_middle", "f_ring", "f_pinky",
-            "forearm", "upper_arm", "thigh", "shin", "foot", "toe", "hand", "shoulder",
-            "spine", "torso", "head", "neck", "root", "twist"
-        ]
-
-        arm_bones = this_obj.data.bones if is_version_4 else bpy.context.active_object.pose.bones
-
-        for bone in arm_bones:
-            b_name = bone.name
-            b_low = b_name.lower()
-
-            if b_name.startswith("DEF-") or b_name.startswith("ORG-") or b_name.startswith("MCH-"):
-                continue
-
-            if b_name in main_breast_controls:
-                continue
-
-            if _is_remielle_char and is_remielle_wing_bone_name(b_name):
-                continue
-
-            if b_name.endswith("_tip") or b_name in all_skirt_tip_bones:
-                bone_to_layer(b_name, 25, "Other")
-                continue
-
-            if b_name in all_skirt_deform_bones:
-                bone_to_layer(b_name, 24, "Cage")
-                continue
-
-            if b_name in ignore_list:
-                bone_to_layer(b_name, 25, "Other")
-                continue
-
-            # Skip standard Rigify controls unless explicitly hair or clothes
-            if any(rk in b_low for rk in rigify_keywords) and not (
-                b_name.startswith("+") or any(k in b_low for k in ["hair", "skirt", "dress", "cloth", "ribbon", "tail", "amice"])
-            ):
-                continue
-
-            # 1. Hair matching (handles ZZZ "Hair 1.L", "Hair", "+Hair", etc.)
-            if any(hk in b_low for hk in hair_keywords) or "+Hair" in b_name or "+hair" in b_name:
-                bone_to_layer(b_name, 20, "Hair")
-            # 2. Clothes / Dress matching (handles ZZZ "Amice", "Skirt", secondary bones, "+", etc.)
-            elif any(ck in b_low for ck in clothes_keywords) or (b_name.startswith("+") and b_name not in ignore_list):
-                bone_to_layer(b_name, 22, "Clothes")
-            elif "amice" in b_low or (("fk" not in b_low and "tweak" not in b_low and "twist" not in b_low and "hair" not in b_low) and (b_name[-1].isdigit() or (len(b_name) >= 3 and b_name[-3].isdigit())) and not any(rk in b_low for rk in rigify_keywords)):
-                bone_to_layer(b_name, 22, "Clothes")
-
-    loop_place_physics()
-    
-    def loop_place_def():
-        # Handpicked bones to serve as the def layer.
-        list_custom_skel = ["DEF-thigh.L", "DEF-thigh.R","DEF-shin.L","DEF-shin.R","DEF-foot.L","DEF-foot.R","DEF-spine.001","DEF-spine.002","DEF-spine.003","DEF-spine.004","DEF-spine.006","+UpperArmTwistA02.L","+UpperArmTwistA02.R","DEF-forearm.L","DEF-forearm.R","DEF-hand.R","DEF-hand.L","DEF-shoulder.R","DEF-shoulder.L"]
-        
-        for bone in list_custom_skel:
-            bone_to_layer(bone,24,"Cage")
-        
-        # Otherwise, anything picked up by VG scan, enable below and disable above.
-        #for bone in armature.bones:
-        #    if bone.name in vertex_groups_list:
-        #        bone_to_layer(bone.name,24,"Cage")
-
-        
-    loop_place_def()
-    fast_bone_move(all_skirt_deform_bones, 24, "Cage")
-    fast_bone_move(all_skirt_ctrl_bones, 22, "Clothes")
-    fast_bone_move(all_skirt_tip_bones, 25, "Other")
-
-    if _is_remielle_char:
-        assign_remielle_wing_collections(this_obj)
-
-    # Dedicated Tails bone collection (Rig Layers): tail chains.
-    # Runs after loop_place_physics (which drops "tail" bones into Clothes).
-    # Ponytail/twintail stay in Hair; deform/mechanism bones stay out.
-    if is_version_4 and hasattr(this_obj.data, "collections"):
-        try:
-            tails_coll = this_obj.data.collections.get("Tails") or this_obj.data.collections.new("Tails")
-            try:
-                tails_coll.is_visible = True
-            except Exception:
-                pass
-            for b in this_obj.data.bones:
-                bn = b.name
-                bl = bn.lower()
-                if "tail" not in bl:
-                    continue
-                if bn.startswith(("DEF-", "MCH-", "ORG-")):
-                    continue
-                if any(k in bl for k in ("hook", "tweak", "eyetrack", "pendant", "hair", "ponytail", "twintail", "eardrop", "ahoge")):
-                    continue
-                tails_coll.assign(b)
-                for _oc in ("Other", "Clothes"):
-                    _c = this_obj.data.collections.get(_oc)
-                    if _c:
-                        try:
-                            _c.unassign(b)
-                        except Exception:
-                            pass
-        except Exception as e_tails:
-            print(f"[TAILS] Bone collection notice: {e_tails}")
-
-    # Final sweep: dissolve any facerig or props collections into Face and Weapon, hooks to Other, all roots to Root
-    if is_version_4 and hasattr(this_obj.data, "collections"):
-        colls = this_obj.data.collections
-        face_coll = colls.get("Face") or colls.new("Face")
-        root_coll = colls.get("Root") or colls.new("Root")
-        other_coll = colls.get("Other") or colls.new("Other")
-        to_remove = []
-        for c in colls:
-            c_low = c.name.lower()
-            if "facerig" in c_low or "face hook" in c_low:
-                for b in list(c.bones):
-                    if "hook" in b.name.lower():
-                        other_coll.assign(b)
-                    else:
-                        face_coll.assign(b)
-                to_remove.append(c)
-            elif c.name in ["Props", "props"]:
-                w_coll = colls.get("Weapon") or colls.new("Weapon")
-                for b in list(c.bones):
-                    w_coll.assign(b)
-                to_remove.append(c)
-            elif "weaponbox" in c_low:
-                target_c = colls.get("Clothes") or colls.get("Other")
-                if target_c:
-                    for b in list(c.bones):
-                        target_c.assign(b)
-                to_remove.append(c)
-        for c in to_remove:
-            try:
-                colls.remove(c)
-            except Exception:
-                pass
-
-        # Move all hook bones (e.g. CTRL-Skn_L_highlights_hook) to Other and remove from Face
-        for b in this_obj.data.bones:
-            if "hook" in b.name.lower():
-                other_coll.assign(b)
-                if face_coll:
-                    face_coll.unassign(b)
-
-        # Ensure all 3 root bones (root, root.001, root.002) and plate-settings are in Root collection
-        for r_name in ["root", "root.001", "root.002", "plate-settings"]:
-            rb = this_obj.data.bones.get(r_name)
-            if rb:
-                root_coll.assign(rb)
-                if "Offsets" in colls:
-                    colls["Offsets"].unassign(rb)
-                if other_coll:
-                    other_coll.unassign(rb)
-                if r_name == "plate-settings" and face_coll:
-                    face_coll.unassign(rb)
-
-        face_coll.is_visible = True
-        root_coll.is_visible = True
-        if "Weapon" in colls:
-            actual_w_bones = [b for b in colls["Weapon"].bones if b.name not in ["prop.L", "prop.R"]]
-            colls["Weapon"].is_visible = len(actual_w_bones) > 0
-    else:
-        actual_w_bones = [b for b in this_obj.data.bones if b.layers[21] and b.name not in ["prop.L", "prop.R"]]
-        this_obj.data.layers[21] = len(actual_w_bones) > 0
-
-    # MOVING OF BONES END -------------------------------    
+        # MOVING OF BONES END -------------------------------    
 
     # Assign tweak custom shape to all tail bones (_Tail_) except IK bones
     tweak_shape = (
@@ -4585,27 +3317,14 @@ def rig_character(
     from setup_wizard.utils.zzz_shoulder_weights import smooth_zzz_shoulder_weights
     smooth_zzz_shoulder_weights(this_obj)
 
-    log_text = bpy.data.texts.get("RIG_LOG")
-    if log_text:
-        bpy.data.texts.remove(log_text)
-    if _rig_log:
-        for msg in _rig_log:
-            print(f"[ZZZ RIG LOG] {msg}")
-
-    # Final Append-safe sweep: consolidate scene-root wgt / wgt.00X / WGTS leftovers
-    # created later in this function (merge_duplicate_collections, slider appends...)
-    # into WGTS_<Char> nested in the character collection.
-    try:
-        from setup_wizard.character_rig_setup.wgts_isolation import isolate_wgts_for_character
-        _rig_final = bpy.data.objects.get(char_name + "Rig")
-        if _rig_final is None:
-            try:
-                _rig_final = this_obj
-            except Exception:
-                _rig_final = None
-        isolate_wgts_for_character(_rig_final, char_name)
-    except Exception as e_wgts:
-        print(f"[ZZZ RIG] Final WGTS sweep notice: {e_wgts}")
+    _rig_final = bpy.data.objects.get(char_name + "Rig") or this_obj
+    cleanup_rig_log_and_isolate_wgts(
+        _rig_final,
+        char_name,
+        rig_log=_rig_log,
+        log_prefix="ZZZ",
+        package_character_collection=False,
+    )
 
     from setup_wizard.character_rig_setup.pole_targets import setup_pole_targets
     setup_pole_targets(this_obj, use_arm_ik_poles, use_leg_ik_poles)
@@ -4721,66 +3440,12 @@ def position_zzz_weapons_below_lighting_panel(rig):
                     bpy.ops.object.mode_set(mode=orig_mode)
         except Exception:
             pass
-    
-def setup_neck_and_head_follow(neck_follow_value=1.0, head_follow_value=1.0):
-    if bpy.context.object and hasattr(bpy.context.object, "pose") and bpy.context.object.pose:
-        for t_name in ["torso", "torso.002"]:
-            torso_pb = bpy.context.object.pose.bones.get(t_name)
-            if torso_pb:
-                if "neck_follow" in torso_pb:
-                    torso_pb["neck_follow"] = neck_follow_value
-                if "head_follow" in torso_pb:
-                    torso_pb["head_follow"] = head_follow_value
 
-
-# Make it so that the finger scale controls can be scaled on the X axis to curl in just the fingertips instead of the entire finger.
-def setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(rigified_rig):
-    bpy.ops.object.mode_set(mode='POSE')
-
-    for oDrv in rigified_rig.animation_data.drivers:
-        for variable in oDrv.driver.variables:
-            for target in variable.targets:
-                if ".03" in oDrv.data_path and target.data_path[-7:] == "scale.y":
-                    target.data_path = target.data_path[:-1] + "x"
-
-
-    fingerlist = ["thumb.01_master", "f_index.01_master", "f_middle.01_master", "f_ring.01_master", "f_pinky.01_master"]
-    for side in [".L", ".R"]:
-        for bone in fingerlist:
-            rigified_rig.pose.bones[bone + side].lock_scale[0] = False
-
-
-# Let's 'exclude' that wgt collection: https://blenderartists.org/t/disable-exlude-from-view-layer-in-collection/1324744
-def searchForLayerCollection(layerColl, coll_name):
-    found = None
-    if (layerColl.name == coll_name):
-        return layerColl
-    for layer in layerColl.children:
-        found = searchForLayerCollection(layer, coll_name)
-        if found:
-            return found
-
-
-def searchForParentLayerCollection(layerColl, coll_name):
-    found = None
-    for layer in layerColl.children:
-        if (layer.name == coll_name):
-            return layerColl
-        found = searchForParentLayerCollection(layer, coll_name)
-        if found:
-            return found
-
-
-def disable_collection(collection_name):
-    view_layer_collection = bpy.context.view_layer.layer_collection
-
-    layer_collection_to_disable = searchForLayerCollection(view_layer_collection, collection_name)
-    if layer_collection_to_disable:
-        layer_collection_to_disable.exclude = True
-        return True
-    return False
-
-
-def move_collection_into_collection(source, destination, collection):  
-    destination.children.link(collection)
-    source.children.unlink(collection)
+from setup_wizard.rigging.post_rigify_passes import (
+    disable_collection,
+    move_collection_into_collection,
+    searchForLayerCollection,
+    searchForParentLayerCollection,
+    setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips,
+    setup_neck_and_head_follow,
+)

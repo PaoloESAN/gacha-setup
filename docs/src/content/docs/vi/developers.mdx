@@ -91,8 +91,16 @@ scope.register_game(
         # category="Others",  # Mặc định là "Others" (khuyên dùng)
         wizard_operator="my_game.setup",
         model_formats=("fbx", "uemodel"),
+        # Tùy chọn: các bước Manual riêng (hoặc show_manual_setup=False để ẩn bảng Manual)
+        manual_steps=(
+            sw_api.ManualStepSpec("my_game.import_model", "Import Model", "IMPORT"),
+            sw_api.ManualStepSpec("my_game.setup_rig", "Build Rig", "OUTLINER_OB_ARMATURE"),
+        ),
     )
 )
+
+# Rig tùy chỉnh (không dùng Rigify) có bone collections Blender 4+ sẽ tự động hiển thị trong tab Rig Layers
+# sau khi gọi sw_api.character.stamp_game(rig, "MY_GAME", char_name).
 
 rig = sw_api.rig.run_base_rig(
     context,
@@ -134,4 +142,7 @@ sw_api.face_rig.build_shapekey_panel(context, rig, face_mesh, head_bone="DEF-spi
 - **`sw_api.face_rig`**: `list_engines`, `list_isaac_bone_roles`, `attach_isaac_3d`, `check_mesh_compatibility`, `build`, `build_shapekey_panel`, `register_face_rig_engine`.
 - **`sw_api.ui`**: `find_unlinked_socket`, `draw_animatable_socket`.
 - **`sw_api.motion`**: `parse_vpd_file`, `map_mmd_bones`, `apply_vmd`, `convert_fk_to_ik`.
-- **`sw_api.engine` & `sw_api.isolation`**: `is_goo_engine`, `apply_goo_link_variants`, `setup_compositor`, `isolation.launch_job`, `register_extension_updater`.
+- **`sw_api.engine` & `sw_api.isolation`**: `is_goo_engine`, `apply_goo_link_variants`, `setup_compositor`, `isolation.launch_job`, `register_extension_updater` (thêm nút **Check for Updates** trực tiếp trên thẻ tiện ích trong **Global Settings → Extensions**).
+- **Multishader Đa Game**: `ShaderDefinition(game_id="*", game_ids=(...), on_apply_shader=...)` và `SettingsSectionSpec(game_id="*", shader_ids=(...), poll=...)` tự động áp dụng cho mọi game (kể cả game mở rộng mới) và xuất hiện trong **Global Settings → Shaders → Universal Multishader**.
+- **Sẵn sàng, Sự kiện & Bản đồ xương chung**: `sw_api.version`, `is_ready()`, `when_ready(cb)`, `supports(feature)`, `scope.on("character_setup_finished" | "rig_generated" | "materials_applied" | ...)`, `sw_api.rig.get_control(rig, "hand.L")` và `get_controls(rig, group="fingers" | "arms" | "legs" | "ik" | "fk" | "torso" | "face" | "all")`. `validate_extension()` kiểm tra đầy đủ cả 16 registry trong `RegistryHub`.
+

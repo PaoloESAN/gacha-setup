@@ -135,6 +135,11 @@ def register():
             # category="Others",                    # Optionnel : "Others" par défaut (recommandé)
             wizard_operator="my_game.setup",
             model_formats=("fbx", "uemodel"),
+            # Optionnel : étapes personnalisées dans Manual (ou show_manual_setup=False pour masquer Manual)
+            manual_steps=(
+                sw_api.ManualStepSpec("my_game.import_model", "Import Model", "IMPORT"),
+                sw_api.ManualStepSpec("my_game.setup_rig", "Build Rig", "OUTLINER_OB_ARMATURE"),
+            ),
             icon_path=str(ROOT / "assets/icon.png"),
             change_logo=str(ROOT / "assets/logo.png"),
         )
@@ -158,6 +163,10 @@ rig = sw_api.rig.run_base_rig(
     on_after_rig=lambda rig, ctx: None,
 )
 ```
+
+:::tip[Rigs personnalisés (hors Rigify)]
+Si votre jeu crée son propre rig avec des collections d'os Blender 4+, appelez simplement `sw_api.character.stamp_game(rig, GAME_ID, char_name)` : l'onglet **Rig Layers** de Character Settings affiche automatiquement toutes les collections non vides avec visibilité et solo (`★`).
+:::
 
 ---
 
@@ -203,4 +212,7 @@ Sockets standards du Lighting Panel 3D (`sw_api.lighting_panel.attach(context, r
 - **`sw_api.face_rig`** : `list_engines`, `list_isaac_bone_roles`, `attach_isaac_3d`, `check_mesh_compatibility`, `build`, `build_shapekey_panel`, `register_face_rig_engine`.
 - **`sw_api.ui`** : `find_unlinked_socket`, `draw_animatable_socket`.
 - **`sw_api.motion`** : `parse_vpd_file`, `map_mmd_bones`, `apply_vmd`, `convert_fk_to_ik`.
-- **`sw_api.engine` & `sw_api.isolation`** : `is_goo_engine`, `apply_goo_link_variants`, `setup_compositor`, `isolation.launch_job`, `register_extension_updater`.
+- **`sw_api.engine` & `sw_api.isolation`** : `is_goo_engine`, `apply_goo_link_variants`, `setup_compositor`, `isolation.launch_job`, `register_extension_updater` (ajoute un bouton **Check for Updates** directement sur la carte de l'extension dans **Global Settings → Extensions**).
+- **Multishaders universels** : `ShaderDefinition(game_id="*", game_ids=(...), on_apply_shader=...)` et `SettingsSectionSpec(game_id="*", shader_ids=(...), poll=...)` s'appliquent automatiquement à tous les jeux (y compris futurs) et apparaissent dans **Global Settings → Shaders → Universal Multishader**.
+- **Disponibilité, événements & contrôles universels** : `sw_api.version`, `is_ready()`, `when_ready(cb)`, `supports(feature)`, `scope.on("character_setup_finished" | "rig_generated" | "materials_applied" | ...)`, `sw_api.rig.get_control(rig, "hand.L")` et `get_controls(rig, group="fingers" | "arms" | "legs" | "ik" | "fk" | "torso" | "face" | "all")`. `validate_extension()` vérifie les 16 registres du `RegistryHub`.
+

@@ -83,6 +83,11 @@ Vous trouverez ici les plateformes où télécharger les modèles de personnages
   - [Character Assets](https://hjtstudio.com/ef) par **[jideeh](https://ko-fi.com/jideeh)**, **hiragara**, **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)**
   - [Character Assets](https://drive.google.com/drive/folders/1HhYu3KYx01vCzc_O6Kd4TacP-XCQSLx7?usp=drive_link) par **hiragara**
 
+### Silver Palace
+
+- **Personnages :**
+  - [Character Assets](https://hjtstudio.com/sp) par **[jideeh](https://ko-fi.com/jideeh)**, **hiragara**, **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)**
+
 ### Miliastra Wonderland
 
-- [MW Customizer](https://rehoyotoon.pages.dev/miliastra/customizer/) par **[HoyoToon](https://discord.com/invite/hoyotoon)**
+- [Wardrobe · HJT Studio](https://hjtstudio.com/Wardrobe/#gi) par **[jideeh](https://ko-fi.com/jideeh)**, **hiragara**, **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)**

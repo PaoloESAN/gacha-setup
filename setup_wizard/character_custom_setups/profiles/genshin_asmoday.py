@@ -27,9 +27,21 @@ ASMODAY_PROFILE_ID = "genshin_asmoday"
 _ASMODAY_PATCH_TAG = "csw_asmoday_hand_effect"
 
 
-def _find_asmoday_starcloak_materials() -> list:
+def _find_asmoday_starcloak_materials(ctx: CharacterSetupContext = None) -> list:
     mats = []
-    for mat in bpy.data.materials:
+    source_mats = []
+    if ctx is not None and ctx.meshes:
+        seen = set()
+        for mesh in ctx.meshes:
+            for slot in getattr(mesh, "material_slots", ()) or ():
+                mat = getattr(slot, "material", None)
+                if mat and mat.name not in seen:
+                    seen.add(mat.name)
+                    source_mats.append(mat)
+    else:
+        source_mats = list(bpy.data.materials)
+
+    for mat in source_mats:
         if not mat or not mat.use_nodes or not mat.node_tree:
             continue
         for node in mat.node_tree.nodes:
@@ -177,7 +189,7 @@ def _patch_vfx_group(ng_vfx) -> None:
 
 def apply_asmoday_hand_effect(ctx: CharacterSetupContext) -> None:
     """Applies Asmoday's StarCloak arm effect setup idempotently."""
-    targets = _find_asmoday_starcloak_materials()
+    targets = _find_asmoday_starcloak_materials(ctx)
     if not targets:
         return
 

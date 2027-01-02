@@ -202,73 +202,12 @@ def rig_character(
             head_bone_temp.tail[1] = head_bone_temp.head[1]
             head_bone_temp.tail[2] = head_bone_temp.head[2] + 0.0538
 
-    # 2. Comprehensive abadidea mapping for Arknights: Endfield
-    abadidea = {
-        # Pelvis & Spine
-        "Bip001_Pelvis": "spine",
-        "Bip001_Spine": "spine.001",
-        "Bip001_Spine1": "spine.002",
-        "Bip001_Spine2": "spine.003",
-        "Bip001_Neck": "spine.004",
-        "Bip001_Head": "spine.006",
-        # Arms (Left)
-        "Bip001_L_Clavicle": "shoulder.L",
-        "Bip001_L_UpperArm": "upper_arm.L",
-        "Bip001_L_Forearm": "forearm.L",
-        "Bip001_L_Hand": "hand.L",
-        # Fingers (Left)
-        "Bip001_L_Finger0": "thumb.01.L",
-        "Bip001_L_Finger01": "thumb.02.L",
-        "Bip001_L_Finger02": "thumb.03.L",
-        "Bip001_L_Finger1": "f_index.01.L",
-        "Bip001_L_Finger11": "f_index.02.L",
-        "Bip001_L_Finger12": "f_index.03.L",
-        "Bip001_L_Finger2": "f_middle.01.L",
-        "Bip001_L_Finger21": "f_middle.02.L",
-        "Bip001_L_Finger22": "f_middle.03.L",
-        "Bip001_L_Finger3": "f_ring.01.L",
-        "Bip001_L_Finger31": "f_ring.02.L",
-        "Bip001_L_Finger32": "f_ring.03.L",
-        "Bip001_L_Finger4": "f_pinky.01.L",
-        "Bip001_L_Finger41": "f_pinky.02.L",
-        "Bip001_L_Finger42": "f_pinky.03.L",
-        # Arms (Right)
-        "Bip001_R_Clavicle": "shoulder.R",
-        "Bip001_R_UpperArm": "upper_arm.R",
-        "Bip001_R_Forearm": "forearm.R",
-        "Bip001_R_Hand": "hand.R",
-        # Fingers (Right)
-        "Bip001_R_Finger0": "thumb.01.R",
-        "Bip001_R_Finger01": "thumb.02.R",
-        "Bip001_R_Finger02": "thumb.03.R",
-        "Bip001_R_Finger1": "f_index.01.R",
-        "Bip001_R_Finger11": "f_index.02.R",
-        "Bip001_R_Finger12": "f_index.03.R",
-        "Bip001_R_Finger2": "f_middle.01.R",
-        "Bip001_R_Finger21": "f_middle.02.R",
-        "Bip001_R_Finger22": "f_middle.03.R",
-        "Bip001_R_Finger3": "f_ring.01.R",
-        "Bip001_R_Finger31": "f_ring.02.R",
-        "Bip001_R_Finger32": "f_ring.03.R",
-        "Bip001_R_Finger4": "f_pinky.01.R",
-        "Bip001_R_Finger41": "f_pinky.02.R",
-        "Bip001_R_Finger42": "f_pinky.03.R",
-        # Legs
-        "Bip001_L_Thigh": "thigh.L",
-        "Bip001_L_Calf": "shin.L",
-        "Bip001_L_Foot": "foot.L",
-        "Bip001_L_Toe0": "toe.L",
-        "Bip001_R_Thigh": "thigh.R",
-        "Bip001_R_Calf": "shin.R",
-        "Bip001_R_Foot": "foot.R",
-        "Bip001_R_Toe0": "toe.R",
-    }
-
-    # Support variants with spaces instead of underscores
-    for k, v in list(abadidea.items()):
-        spaced = k.replace("_", " ")
-        if spaced not in abadidea:
-            abadidea[spaced] = v
+    # 2. Comprehensive abadidea mapping for Arknights: Endfield (shared pure-Python table)
+    from setup_wizard.rigging.bone_maps import resolve_bip001_map
+    abadidea = resolve_bip001_map(
+        [b.name for b in armature.edit_bones],
+        include_toes=toe_bones_exist,
+    )
 
     # Dynamic detection for breast bones
     for b in armature.edit_bones:
@@ -463,32 +402,9 @@ def rig_character(
                 if t_meta:
                     t_meta.align_roll(thumb_curl_vec)
 
-        # Copy rolls from metarig to character armature deformation bones
-        for bone in metarig_obj.data.edit_bones:
-            if "f_" in bone.name or "thumb" in bone.name:
-                for cand in [bone.name, "DEF-" + bone.name]:
-                    if cand in armature.edit_bones:
-                        armature.edit_bones[cand].roll = bone.roll
-
-        # Set primary rotation axis in Pose mode:
-        # Fingers keep "X" (curling into palm)
-        bpy.ops.object.mode_set(mode="POSE")
-        for fname in ["f_index.01", "f_middle.01", "f_ring.01", "f_pinky.01"]:
-            for side in [".L", ".R"]:
-                bone = metarig_obj.pose.bones.get(fname + side)
-                if bone and hasattr(bone, "rigify_parameters"):
-                    bone.rigify_parameters.make_extra_ik_control = True
-                    bone.rigify_parameters.primary_rotation_axis = "X"
-
-        # Thumb primary rotation axis matching ZZZ ('Z' on L, '-Z' on R)
-        b_thumb_l = metarig_obj.pose.bones.get("thumb.01.L")
-        if b_thumb_l and hasattr(b_thumb_l, "rigify_parameters"):
-            b_thumb_l.rigify_parameters.make_extra_ik_control = True
-            b_thumb_l.rigify_parameters.primary_rotation_axis = "Z"
-        b_thumb_r = metarig_obj.pose.bones.get("thumb.01.R")
-        if b_thumb_r and hasattr(b_thumb_r, "rigify_parameters"):
-            b_thumb_r.rigify_parameters.make_extra_ik_control = True
-            b_thumb_r.rigify_parameters.primary_rotation_axis = "-Z"
+        # Unified anatomical finger roll alignment & primary_rotation_axis = "X"
+        from setup_wizard.rigging.finger_rig import align_metarig_fingers_uniform
+        align_metarig_fingers_uniform(metarig_obj, orig_armature_obj=obj, enable_finger_ik=True)
         bpy.ops.object.mode_set(mode="EDIT")
 
         # Align metarig breast bones to character's actual breast bones
@@ -574,6 +490,8 @@ def rig_character(
         context.view_layer.objects.active = metarig_obj
         bpy.ops.object.mode_set(mode="POSE")
 
+    from setup_wizard.rigging.modifiers import fire_metarig_modifiers
+    fire_metarig_modifiers(metarig_obj, context)
     bpy.ops.pose.rigify_generate()
 
     bpy.data.objects[obj.name].name = "rigify"
@@ -663,20 +581,18 @@ def rig_character(
     if hasattr(rigifyr.data, "display_type"):
         rigifyr.data.display_type = "STICK"
 
-    # 9. Append and assign custom bone shapes from RootShape.blend
+    # 9. Append and assign custom bone shapes from RootShape.blend in ONE batch load pass
     try:
         if file_path:
-            path_to_file = file_path if "/Collection" in file_path else file_path + "/Collection"
-            for coll_name in ["append_Root", "append_Eyes", "append_Pelvis", "append_Foot", "append_Hand", "append_Face Plate"]:
-                try:
-                    bpy.ops.wm.append(filename=coll_name, directory=path_to_file)
-                except Exception:
-                    pass
-            try:
-                path_to_objs = file_path if "/Object" in file_path else file_path + "/Object"
-                bpy.ops.wm.append(filename="setting-circle", directory=path_to_objs)
-            except Exception:
-                pass
+            blend_file = file_path.split("/Collection")[0].split("/Object")[0]
+            from setup_wizard.rigging.perf_helpers import batch_load_rootshape_collections
+
+            batch_load_rootshape_collections(
+                blend_file,
+                ["append_Root", "append_Eyes", "append_Pelvis", "append_Foot", "append_Hand", "append_Face Plate"],
+                link_to_scene=True,
+                object_names=["setting-circle"],
+            )
     except Exception as e:
         print(f"[AKE RIG] Notice appending bone shapes: {e}")
 
@@ -1195,274 +1111,13 @@ def rig_character(
                     elif "head" in rigifyr.data.bones:
                         obj_item.parent_bone = "head"
 
-    # 15b. head-controller + MCH (paridad NTE/WuWa). Sin empty Head_Pole:
-    # track directo a neck. Face rig Isaac no se toca.
-    try:
-        from mathutils import Vector as _Vec
-    except Exception:
-        from mathutils import Vector as _Vec
-    _ake_head_name = None
-    for _hb_cand in ["head", "DEF-spine.006", "spine.006", "Head"]:
-        if _hb_cand in rigifyr.data.bones:
-            _ake_head_name = _hb_cand
-            break
-    if _ake_head_name is None:
-        for _b in rigifyr.data.bones:
-            if "head" in _b.name.lower():
-                _ake_head_name = _b.name
-                break
-
-    def _ake_head_track_axis():
-        try:
-            _b = rigifyr.data.bones.get(_ake_head_name) if _ake_head_name else None
-            if _b is None:
-                return "TRACK_Z"
-            _rot = (rigifyr.matrix_world.to_3x3() @ _b.matrix_local.to_3x3())
-            _head_w = rigifyr.matrix_world @ _b.head_local
-            _fwd = None
-            _el = rigifyr.data.bones.get("DEF-eye.L") or rigifyr.data.bones.get("eye.L")
-            _er = rigifyr.data.bones.get("DEF-eye.R") or rigifyr.data.bones.get("eye.R")
-            if _el is not None and _er is not None:
-                _fwd = ((rigifyr.matrix_world @ _el.head_local)
-                        + (rigifyr.matrix_world @ _er.head_local)) * 0.5 - _head_w
-                if _fwd.length < 1e-6:
-                    _fwd = None
-            if _fwd is None:
-                _fwd = rigifyr.matrix_world.to_3x3() @ _Vec((0.0, -1.0, 0.0))
-            _fwd = _fwd.normalized()
-            _best, _best_dot = "TRACK_Z", -2.0
-            for _ax, _tn in [((1.0, 0.0, 0.0), "TRACK_X"),
-                             ((-1.0, 0.0, 0.0), "TRACK_NEGATIVE_X"),
-                             ((0.0, 0.0, 1.0), "TRACK_Z"),
-                             ((0.0, 0.0, -1.0), "TRACK_NEGATIVE_Z")]:
-                _d = (_rot @ _Vec(_ax)).normalized().dot(_fwd)
-                if _d > _best_dot:
-                    _best, _best_dot = _tn, _d
-            return _best
-        except Exception as ex_ax:
-            print(f"[AKE RIG] track axis notice: {ex_ax}")
-            return "TRACK_Z"
-
-    try:
-        context.view_layer.objects.active = rigifyr
-        bpy.ops.object.mode_set(mode='EDIT')
-        _ebh = rigifyr.data.edit_bones
-        _he = _ebh.get(_ake_head_name) if _ake_head_name else None
-        _hp_h2 = _he.head[2] if _he is not None else 1.2
-        _hp_t2 = _he.tail[2] if _he is not None else 1.3
-        _hc = _ebh.get("head-controller") or _ebh.new("head-controller")
-        try:
-            _hc.head[0] = 0
-            _hc.head[1] = -0.3
-            _hc.head[2] = _hp_h2
-            _hc.tail[0] = 0
-            _hc.tail[1] = -0.3
-            _hc.tail[2] = _hp_t2
-            _hc.use_deform = False
-        except Exception:
-            pass
-        _mch = _ebh.get("MCH-head-controller-parent") or _ebh.new("MCH-head-controller-parent")
-        try:
-            _mch.head = _hc.head.copy()
-            _mch.tail = _hc.head.copy()
-            _mch.tail.y += 0.05
-            if (_mch.tail - _mch.head).length < 0.01:
-                _mch.length = 0.05
-            _mch.roll = 0
-            _mch.parent = None
-            _mch.use_deform = False
-            _hc.parent = _mch
-        except Exception as ex_mch:
-            print(f"[AKE RIG] head-controller edit notice: {ex_mch}")
-        bpy.ops.object.mode_set(mode='OBJECT')
-    except Exception as ex_hce:
-        print(f"[AKE RIG] head-controller edit-mode notice: {ex_hce}")
-        try:
-            bpy.ops.object.mode_set(mode='OBJECT')
-        except Exception:
-            pass
-
-    _sw_cands = ["root", "root.001", "root.002", "torso", "chest"]
-    _sw_targets = [_b for _b in _sw_cands if _b in rigifyr.pose.bones]
-    _sw_default = (_sw_targets.index("root.002") + 1) if "root.002" in _sw_targets else 1
-    try:
-        context.view_layer.objects.active = rigifyr
-        bpy.ops.object.mode_set(mode='POSE')
-        _head_pb = rigifyr.pose.bones.get(_ake_head_name) if _ake_head_name else None
-        _hc_pb = rigifyr.pose.bones.get("head-controller")
-        if _head_pb is not None and _hc_pb is not None:
-            for _c in [c for c in _head_pb.constraints if c.type == 'DAMPED_TRACK']:
-                try:
-                    _head_pb.constraints.remove(_c)
-                except Exception:
-                    pass
-            _dt = _head_pb.constraints.new('DAMPED_TRACK')
-            _dt.target = rigifyr
-            _dt.subtarget = "head-controller"
-            _dt.track_axis = _ake_head_track_axis()
-            try:
-                _drv = _dt.driver_add("influence").driver
-                _drv.type = 'SCRIPTED'
-                _drv.expression = 'bone'
-                _vv = _drv.variables.new()
-                _vv.name = "bone"
-                _vv.type = 'SINGLE_PROP'
-                _vv.targets[0].id = rigifyr
-                _vv.targets[0].data_path = 'pose.bones["plate-settings"]["Use Head Controller"]'
-            except Exception:
-                pass
-            _pole_bone = "neck" if "neck" in rigifyr.pose.bones else (_ake_head_name or "head")
-            for _c in [c for c in _hc_pb.constraints if c.type == 'DAMPED_TRACK']:
-                try:
-                    _hc_pb.constraints.remove(_c)
-                except Exception:
-                    pass
-            _dt2 = _hc_pb.constraints.new('DAMPED_TRACK')
-            _dt2.target = rigifyr
-            _dt2.subtarget = _pole_bone
-            _dt2.head_tail = 0.0
-            _dt2.track_axis = "TRACK_NEGATIVE_Z"
-            try:
-                _drv2 = _dt2.driver_add("influence").driver
-                _drv2.type = 'SCRIPTED'
-                _drv2.expression = 'bone'
-                _vv2 = _drv2.variables.new()
-                _vv2.name = "bone"
-                _vv2.type = 'SINGLE_PROP'
-                _vv2.targets[0].id = rigifyr
-                _vv2.targets[0].data_path = 'pose.bones["plate-settings"]["Use Head Controller"]'
-            except Exception:
-                pass
-        _star = bpy.data.objects.get("head-control-shape") or bpy.data.objects.get("primo-joint")
-        if _hc_pb is not None and _star is not None:
-            try:
-                _hc_pb.custom_shape = _star
-                _hc_pb.use_custom_shape_bone_size = False
-                _hc_pb.custom_shape_scale_xyz = (0.035, 0.035, 0.035)
-            except Exception:
-                pass
-        if _hc_pb is not None:
-            try:
-                _hc_pb["parent_switch"] = _sw_default
-                _hc_pb.id_properties_ui("parent_switch").update(
-                    items=[("P0", "None", ""), ("P1", "root", ""), ("P2", "root.001", ""),
-                           ("P3", "root.002", ""), ("P4", "torso", ""), ("P5", "chest", "")],
-                    default=_sw_default, description="Head Controller Parent")
-            except Exception:
-                pass
-        _mch_pb = rigifyr.pose.bones.get("MCH-head-controller-parent")
-        if _mch_pb is not None and _hc_pb is not None and _sw_targets:
-            try:
-                _const = _mch_pb.constraints.get("SWITCH PARENT") or _mch_pb.constraints.new('ARMATURE')
-                _const.name = "SWITCH PARENT"
-                while len(_const.targets) < len(_sw_targets):
-                    _const.targets.new()
-                for _i, _sub in enumerate(_sw_targets):
-                    try:
-                        _const.targets[_i].target = rigifyr
-                        _const.targets[_i].subtarget = _sub
-                    except Exception:
-                        pass
-                for _x in range(len(_sw_targets)):
-                    try:
-                        _dr = _const.targets[_x].driver_add("weight").driver
-                        _vr = _dr.variables.new()
-                        _vr.name = "toggle"
-                        _vr.type = 'SINGLE_PROP'
-                        _vr.targets[0].id = rigifyr
-                        _vr.targets[0].data_path = 'pose.bones["head-controller"]["parent_switch"]'
-                        _dr.type = 'SCRIPTED'
-                        _dr.expression = "toggle == " + str(_x + 1)
-                    except Exception:
-                        pass
-                _const.enabled = False
-                _const.enabled = True
-            except Exception as ex_sw:
-                print(f"[AKE RIG] head parent switch notice: {ex_sw}")
-    except Exception as ex_head:
-        print(f"[AKE RIG] head-controller pose notice: {ex_head}")
-        try:
-            bpy.ops.object.mode_set(mode='OBJECT')
-        except Exception:
-            pass
-
-    if add_child_of_constraints:
-        for _cb in ["hand_ik.L", "hand_ik.R", "foot_ik.R", "foot_ik.L", "torso", "root"]:
-            _pb_c = rigifyr.pose.bones.get(_cb)
-            if _pb_c is not None and not any(c.type == 'CHILD_OF' for c in _pb_c.constraints):
-                try:
-                    _pb_c.constraints.new('CHILD_OF')
-                except Exception:
-                    pass
-    try:
-        bpy.ops.object.mode_set(mode='OBJECT')
-    except Exception:
-        pass
-
-    # Pase final EDIT: re-afirma head-controller->MCH
-    try:
-        context.view_layer.objects.active = rigifyr
-        bpy.ops.object.mode_set(mode='EDIT')
-        _eb2 = rigifyr.data.edit_bones
-        _mch2 = _eb2.get("MCH-head-controller-parent")
-        _hc2 = _eb2.get("head-controller")
-        if _hc2 is not None:
-            if _mch2 is None:
-                _mch2 = _eb2.new("MCH-head-controller-parent")
-                _mch2.head = _hc2.head.copy()
-                _mch2.tail = _hc2.head.copy()
-                _mch2.tail.y += 0.05
-                if (_mch2.tail - _mch2.head).length < 0.01:
-                    _mch2.length = 0.05
-                _mch2.roll = 0
-                _mch2.parent = None
-                _mch2.use_deform = False
-            if _hc2.parent != _mch2:
-                _hc2.parent = _mch2
-        bpy.ops.object.mode_set(mode='OBJECT')
-    except Exception as ex_par:
-        print(f"[AKE RIG] final parenting pass notice: {ex_par}")
-        try:
-            bpy.ops.object.mode_set(mode='OBJECT')
-        except Exception:
-            pass
-
-    # head-controller en Face Y Torso (IK): el face rig Isaac oculta la coleccion
-    # Face al final y el hueso quedaria invisible (el hueso se muestra si ALGUNA
-    # de sus colecciones esta visible). Roots/plate ya estan en Root.
-    if hasattr(rigifyr.data, "collections"):
-        try:
-            _face_coll = rigifyr.data.collections.get("Face")
-            if _face_coll is None:
-                _face_coll = rigifyr.data.collections.new("Face")
-            _hcb = rigifyr.data.bones.get("head-controller")
-            if _hcb is not None:
-                _face_coll.assign(_hcb)
-                _tik_coll = rigifyr.data.collections.get("Torso (IK)")
-                if _tik_coll is None:
-                    _tik_coll = rigifyr.data.collections.new("Torso (IK)")
-                _tik_coll.assign(_hcb)
-                try:
-                    _tik_coll.is_visible = True
-                except Exception:
-                    pass
-            # MCH-head-controller-parent a Other (oculta): es mecanismo interno,
-            # no debe verse en escena.
-            _mch_b = rigifyr.data.bones.get("MCH-head-controller-parent")
-            if _mch_b is not None:
-                _other_coll = rigifyr.data.collections.get("Other")
-                if _other_coll is None:
-                    _other_coll = rigifyr.data.collections.new("Other")
-                for _c in list(_mch_b.collections):
-                    if _c != _other_coll:
-                        try:
-                            _c.unassign(_mch_b)
-                        except Exception:
-                            pass
-                _other_coll.assign(_mch_b)
-            _face_coll.is_visible = True
-        except Exception as ex_coll:
-            print(f"[AKE RIG] head-controller collection notice: {ex_coll}")
+    # 15b. Shared head-controller + MCH-head-controller-parent + SWITCH PARENT + CHILD_OF
+    from setup_wizard.rigging.common_rig_passes import setup_head_controller
+    setup_head_controller(
+        context,
+        rigifyr,
+        add_child_of_constraints=add_child_of_constraints,
+    )
 
     # 16. Update and run Rigify UI script
     def generate_string_for_settings_slider():
@@ -1515,7 +1170,7 @@ def rig_character(
     # 17. Organize collections: Light goes with the character rig, the legacy
     # Lighting collection is dissolved (never nested in WGTS).
     try:
-        from setup_wizard.set_up_head_driver import organize_ake_lighting_collections
+        from setup_wizard.operators.set_up_head_driver import organize_ake_lighting_collections
         organize_ake_lighting_collections(context, rigifyr)
     except Exception as e_org:
         print(f"[AKE RIG] Notice organizing Lighting and WGTS collections: {e_org}")

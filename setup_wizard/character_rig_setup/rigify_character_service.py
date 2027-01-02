@@ -25,3 +25,28 @@ class RigifyCharacterService:
         from setup_wizard.character_rig_setup.light_direction_bone import setup_light_direction_bone
         game_type = getattr(self, "game_type", None) or getattr(self.blender_operator, "game_type", None)
         setup_light_direction_bone(self.context, game_type)
+
+        # Apply unified RigConfig (poles, IK/FK, stretch, collections, widget pack) uniformly
+        try:
+            import bpy
+            from setup_wizard.rigging.config import apply_rig_config_to_armature, resolve_active_rig_config
+
+            def _is_rigify_armature(obj):
+                return bool(obj and getattr(obj, "type", None) == "ARMATURE" and getattr(obj, "data", None) and obj.data.get("rig_id"))
+
+            rig = getattr(self.context, "active_object", None)
+            if not _is_rigify_armature(rig):
+                selected = getattr(self.context, "selected_objects", None) or ()
+                rig = next((o for o in selected if _is_rigify_armature(o)), None)
+            if rig is None:
+                scene_objs = getattr(getattr(self.context, "scene", None), "objects", None) or ()
+                scene_rigs = [o for o in scene_objs if _is_rigify_armature(o)]
+                if scene_rigs:
+                    rig = next((o for o in scene_rigs if not o.get("gacha_rig_config_applied")), scene_rigs[0])
+            if rig is None:
+                rig = next((o for o in bpy.data.objects if _is_rigify_armature(o)), None)
+            if rig is not None:
+                cfg = resolve_active_rig_config(self.context)
+                apply_rig_config_to_armature(rig, cfg, game_id=str(game_type or ""))
+        except Exception as exc:
+            print(f"[SETUP WIZARD] Notice applying unified RigConfig: {exc}")

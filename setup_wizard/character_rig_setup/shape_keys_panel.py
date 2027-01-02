@@ -344,6 +344,45 @@ def _align_origin_to_lighting_panel(origin_world, armature=None):
     return aligned
 
 
+import re
+
+_LR_SUFFIX_RE = re.compile(r"^(.*?)[\s_.-]+([LR])$")
+_LR_WORD_RE = re.compile(r"^(.*?)\b(Left|Right)\b(.*)$", re.IGNORECASE)
+
+
+def _extract_lr_stem(item):
+    """Return ``(normalized_stem, 'L'|'R')`` if ``item`` represents a sided control, else ``None``."""
+    if not isinstance(item, dict):
+        return None
+    text = str(item.get("label") or item.get("name") or "").strip()
+    if not text:
+        return None
+    m = _LR_SUFFIX_RE.match(text)
+    if m:
+        return (m.group(1).strip().lower(), m.group(2).upper())
+    m = _LR_WORD_RE.match(text)
+    if m:
+        side = "L" if m.group(2).lower() == "left" else "R"
+        stem = (m.group(1).strip() + " " + m.group(3).strip()).strip().lower()
+        return (stem, side)
+    return None
+
+
+def _order_lr_viewer_facing(items):
+    """Ensure paired L/R controls place R on viewer-left and L on viewer-right (mirroring the front view)."""
+    out = list(items)
+    i = 0
+    while i + 1 < len(out):
+        a = _extract_lr_stem(out[i])
+        b = _extract_lr_stem(out[i + 1])
+        if a and b and a[0] == b[0] and a[1] == "L" and b[1] == "R":
+            out[i], out[i + 1] = out[i + 1], out[i]
+            i += 2
+        else:
+            i += 1
+    return out
+
+
 def build_shape_keys_panel(
     panel_columns,
     origin_world,
@@ -1099,7 +1138,7 @@ def build_shape_keys_panel(
                 rtype = row.get('type', 'grid')
 
                 if rtype == 'grid':
-                    items = row.get('items', [])
+                    items = _order_lr_viewer_facing(row.get('items', []))
                     if not items:
                         continue
                     ncols = max(1, int(row.get('cols', 2)))
@@ -1116,7 +1155,7 @@ def build_shape_keys_panel(
 
                 elif rtype == 'pad_and_sliders':
                     pad = row.get('pad')
-                    sliders = row.get('sliders', [])
+                    sliders = _order_lr_viewer_facing(row.get('sliders', []))
                     s_cols = max(1, int(row.get('slider_cols', 1)))
                     pad_sz = row.get('pad_size', PAD2D_SIZE)
 
@@ -1143,7 +1182,7 @@ def build_shape_keys_panel(
 
                 elif rtype == 'vsliders_and_pad':
                     pad = row.get('pad')
-                    vsliders = row.get('vsliders', [])
+                    vsliders = _order_lr_viewer_facing(row.get('vsliders', []))
                     v_h = row.get('v_height', VSLIDER_H)
                     pad_sz = row.get('pad_size', v_h)
 
@@ -1202,7 +1241,7 @@ def build_shape_keys_panel(
                     z -= v_h + u * 0.060
 
                 elif rtype == 'pads_row':
-                    pads = row.get('pads', [])
+                    pads = _order_lr_viewer_facing(row.get('pads', []))
                     if not pads:
                         continue
                     psize = row.get('pad_size', u * 0.28)
@@ -1216,7 +1255,7 @@ def build_shape_keys_panel(
                     z -= psize + (u * 0.055 if has_lbl else 0.0)
 
                 elif rtype == 'radial_pads_row':
-                    pads = row.get('pads', [])
+                    pads = _order_lr_viewer_facing(row.get('pads', []))
                     if not pads:
                         continue
                     psize = row.get('pad_size', u * 0.44)

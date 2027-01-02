@@ -574,22 +574,18 @@ def rig_character(
         # Rotating generated controls alone leaves Rigify's scale-driven curl
         # and IK hinges on the old axes. Generate all three from this roll.
         _align_limb_axes_and_bends(metarm_ebs)
-        _align_finger_axes(metarm_ebs, armature_ebs)
 
-        # Set primary rotation axis in Pose mode on metarig for fingers, thumb, and limbs
+        # Set primary rotation axis in Pose mode on metarig for limbs
         bpy.ops.object.mode_set(mode='POSE')
         metapose = metarig_obj.pose
         for limb_name in ("thigh.L", "thigh.R", "upper_arm.L", "upper_arm.R"):
             limb_pb = metapose.bones.get(limb_name)
             if limb_pb and hasattr(limb_pb, "rigify_parameters") and hasattr(limb_pb.rigify_parameters, "rotation_axis"):
                 limb_pb.rigify_parameters.rotation_axis = "x"
-        for fname in ["f_index", "f_middle", "f_ring", "f_pinky", "thumb"]:
-            for side in [".L", ".R"]:
-                p_b = metapose.bones.get(f"{fname}.01{side}")
-                if p_b and hasattr(p_b, 'rigify_parameters'):
-                    # WuWa lets Rigify infer the thumb hinge from its own
-                    # chain, instead of forcing the four-finger palm frame.
-                    p_b.rigify_parameters.primary_rotation_axis = "automatic" if fname == "thumb" else "X"
+
+        # Unified anatomical finger roll alignment & primary_rotation_axis = "X"
+        from setup_wizard.rigging.finger_rig import align_metarig_fingers_uniform
+        align_metarig_fingers_uniform(metarig_obj, orig_armature_obj=obj, enable_finger_ik=True)
 
         bpy.ops.object.mode_set(mode='OBJECT')
         bpy.ops.object.select_all(action='DESELECT')
@@ -598,6 +594,8 @@ def rig_character(
         bpy.ops.object.mode_set(mode='POSE')
         from setup_wizard.character_rig_setup.finger_ik import enable_finger_ik_controls
         enable_finger_ik_controls(metarig_obj)
+        from setup_wizard.rigging.modifiers import fire_metarig_modifiers
+        fire_metarig_modifiers(metarig_obj, bpy.context)
         bpy.ops.pose.rigify_generate()
 
     # Find generated Rigify rig
@@ -614,14 +612,22 @@ def rig_character(
     # añade, asi que NO se traen (quedarian huerfanos en escena y primo-joint
     # ganaria el OR del star dando un shape distinto al de ZZZ).
     if rigifyr and file_path and os.path.isfile(file_path):
-        _obj_dir = file_path if "/Object" in file_path else file_path + "/Object"
-        for _shape_name in ["root plate.002", "root plate.001", "root plate",
-                            "head-control-shape"]:
-            if bpy.data.objects.get(_shape_name) is None:
-                try:
-                    bpy.ops.wm.append(filename=_shape_name, directory=_obj_dir)
-                except Exception as ex_app:
-                    print(f"[NTE RIG] shape append notice '{_shape_name}': {ex_app}")
+        _needed_shapes = [
+            _sn for _sn in ("root plate.002", "root plate.001", "root plate", "head-control-shape")
+            if bpy.data.objects.get(_sn) is None
+        ]
+        if _needed_shapes:
+            try:
+                from setup_wizard.rigging.perf_helpers import batch_load_rootshape_collections
+
+                batch_load_rootshape_collections(
+                    file_path,
+                    (),
+                    link_to_scene=False,
+                    object_names=_needed_shapes,
+                )
+            except Exception as ex_app:
+                print(f"[NTE RIG] shape batch append notice: {ex_app}")
 
     # Adjust master finger controls size in Edit mode and Pose mode
     if rigifyr:
@@ -730,20 +736,13 @@ def rig_character(
                 if ik_pb is not None:
                     ik_pb.ik_stretch = 0.0
 
-        # Allow uniform XYZ scaling on finger master controls without Z-axis lock distortion
-        for fname in ("f_index", "f_middle", "f_ring", "f_pinky", "thumb"):
-            for side in (".L", ".R"):
-                fm_pb = rigifyr.pose.bones.get(f"{fname}.01_master{side}")
-                if fm_pb is not None:
-                    fm_pb.lock_scale[:] = (False, False, False)
-
-        # Genshin/ZZZ parity: scale.x curls finger tip (.03), scale.y curls .01/.02
-        if getattr(rigifyr, "animation_data", None):
-            for oDrv in rigifyr.animation_data.drivers:
-                for variable in oDrv.driver.variables:
-                    for target in variable.targets:
-                        if ".03" in oDrv.data_path and target.data_path.endswith("scale.y"):
-                            target.data_path = target.data_path[:-1] + "x"
+        # Unified finger master curl drivers (Y curls .02, X curls .03, lock_scale=(False, False, True))
+        from setup_wizard.rigging.post_rigify_passes import (
+            setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips,
+        )
+        setup_finger_scale_controls_on_x_axis_to_curl_just_the_fingertips(
+            rigifyr, verify_curl_polarity=True
+        )
 
         # Ensure breast controls are unlocked
         for b_name in ("breast.L", "breast.R"):
@@ -1288,156 +1287,25 @@ def rig_character(
                 except Exception:
                     pass
 
-        # head-controller sigue a neck DIRECTO (sin objeto Head_Pole en escena:
-        # el empty global se lo robaban entre personajes y quedaba huerfano).
-        # Limpieza: se elimina Head_Pole preexistente SOLO si cuelga de este rig
-        # (el de ZZZ/otros juegos no se toca).
+        # Shared head-controller + MCH-head-controller-parent + SWITCH PARENT + CHILD_OF
         try:
             bpy.ops.object.mode_set(mode='OBJECT')
-            _hp_old = bpy.data.objects.get("Head_Pole")
-            if _hp_old is not None and getattr(_hp_old, "parent", None) == rigifyr:
-                try:
-                    bpy.data.objects.remove(_hp_old, do_unlink=True)
-                except Exception:
-                    pass
-            context.view_layer.objects.active = rigifyr
-            bpy.ops.object.mode_set(mode='POSE')
-            _head_pb = rigifyr.pose.bones.get("head")
-            _hc_pb = rigifyr.pose.bones.get("head-controller")
-            if _head_pb is not None and _hc_pb is not None:
-                for _c in [c for c in _head_pb.constraints if c.type == 'DAMPED_TRACK']:
-                    try:
-                        _head_pb.constraints.remove(_c)
-                    except Exception:
-                        pass
-                _dt = _head_pb.constraints.new('DAMPED_TRACK')
-                _dt.target = rigifyr
-                _dt.subtarget = "head-controller"
-                _dt.track_axis = "TRACK_Z"
-                try:
-                    _drv = _dt.driver_add("influence").driver
-                    _drv.type = 'SCRIPTED'
-                    _drv.expression = 'bone'
-                    _vv = _drv.variables.new()
-                    _vv.name = "bone"
-                    _vv.type = 'SINGLE_PROP'
-                    _vv.targets[0].id = rigifyr
-                    _vv.targets[0].data_path = 'pose.bones["plate-settings"]["Use Head Controller"]'
-                except Exception:
-                    pass
-                for _c in [c for c in _hc_pb.constraints if c.type == 'DAMPED_TRACK']:
-                    try:
-                        _hc_pb.constraints.remove(_c)
-                    except Exception:
-                        pass
-                _dt2 = _hc_pb.constraints.new('DAMPED_TRACK')
-                _dt2.target = rigifyr
-                _dt2.subtarget = "neck" if "neck" in rigifyr.pose.bones else "head"
-                _dt2.head_tail = 0.0
-                _dt2.track_axis = "TRACK_NEGATIVE_Z"
-                try:
-                    _drv2 = _dt2.driver_add("influence").driver
-                    _drv2.type = 'SCRIPTED'
-                    _drv2.expression = 'bone'
-                    _vv2 = _drv2.variables.new()
-                    _vv2.name = "bone"
-                    _vv2.type = 'SINGLE_PROP'
-                    _vv2.targets[0].id = rigifyr
-                    _vv2.targets[0].data_path = 'pose.bones["plate-settings"]["Use Head Controller"]'
-                except Exception:
-                    pass
-            # star shape + parent_switch dropdown (ZZZ: head-control-shape manda;
-            # primo-joint no existe en escenas ZZZ, queda solo de fallback)
-            _star = bpy.data.objects.get("head-control-shape") or bpy.data.objects.get("primo-joint")
-            if _hc_pb is not None and _star is not None:
-                try:
-                    _hc_pb.custom_shape = _star
-                    _hc_pb.use_custom_shape_bone_size = False
-                    _hc_pb.custom_shape_scale_xyz = (0.016, 0.016, 0.016)
-                except Exception:
-                    pass
-            _switch_items = [("P0", "None", ""), ("P1", "root", ""), ("P2", "root.001", ""),
-                             ("P3", "root.002", ""), ("P4", "torso", ""), ("P5", "chest", "")]
-            if _hc_pb is not None:
-                try:
-                    _hc_pb["parent_switch"] = 3
-                    _hc_pb.id_properties_ui("parent_switch").update(
-                        items=_switch_items, default=3, description="Head Controller Parent")
-                except Exception:
-                    pass
-            _mch_pb = rigifyr.pose.bones.get("MCH-head-controller-parent")
-            if _mch_pb is not None and _hc_pb is not None:
-                try:
-                    _const = _mch_pb.constraints.get("SWITCH PARENT") or _mch_pb.constraints.new('ARMATURE')
-                    _const.name = "SWITCH PARENT"
-                    while len(_const.targets) < 5:
-                        _const.targets.new()
-                    # NTE no tiene torso.002 (ese target rompia el grafo con 'Could not
-                    #find op_from'); se usa torso. Default P3 = root.002.
-                    for _i, _sub in enumerate(["root", "root.001", "root.002", "torso", "chest"]):
-                        try:
-                            _const.targets[_i].target = rigifyr
-                            _const.targets[_i].subtarget = _sub
-                        except Exception:
-                            pass
-                    for _x in range(5):
-                        try:
-                            _dr = _const.targets[_x].driver_add("weight").driver
-                            _vr = _dr.variables.new()
-                            _vr.name = "toggle"
-                            _vr.type = 'SINGLE_PROP'
-                            _vr.targets[0].id = rigifyr
-                            _vr.targets[0].data_path = 'pose.bones["head-controller"]["parent_switch"]'
-                            _dr.type = 'SCRIPTED'
-                            _dr.expression = "toggle == " + str(_x + 1)
-                        except Exception:
-                            pass
-                    _const.enabled = False
-                    _const.enabled = True
-                except Exception as ex_sw:
-                    print(f"[NTE RIG] head parent switch notice: {ex_sw}")
-        except Exception as ex_head:
-            print(f"[NTE RIG] head-controller pose notice: {ex_head}")
-            try:
-                context.view_layer.objects.active = rigifyr
-                bpy.ops.object.mode_set(mode='POSE')
-            except Exception:
-                pass
+        except Exception:
+            pass
+        from setup_wizard.rigging.common_rig_passes import setup_head_controller
+        setup_head_controller(
+            context,
+            rigifyr,
+            head_bone_name="head",
+            add_child_of_constraints=add_child_of_constraints,
+            ensure_bones=False,
+        )
 
-        # ChildOf vacías listas para usar (ZZZ) solo si flag
-        if add_child_of_constraints:
-            for _cb in ["hand_ik.L", "hand_ik.R", "foot_ik.R", "foot_ik.L", "torso", "root"]:
-                _pb_c = rigifyr.pose.bones.get(_cb)
-                if _pb_c is not None and not any(c.type == 'CHILD_OF' for c in _pb_c.constraints):
-                    try:
-                        _pb_c.constraints.new('CHILD_OF')
-                    except Exception:
-                        pass
-
-        bpy.ops.object.mode_set(mode='OBJECT')
-
-    # Pase final EDIT: re-afirma parenting (head-controller->MCH, plate->head,
-    # trio root idempotente). Garantiza el estado final aunque algun paso
-    # intermedio haya tocado jerarquias.
+    # Pase final EDIT: re-afirma plate->head y trio root idempotente.
     try:
         context.view_layer.objects.active = rigifyr
         bpy.ops.object.mode_set(mode='EDIT')
         _eb2 = rigifyr.data.edit_bones
-        _mch2 = _eb2.get("MCH-head-controller-parent")
-        _hc2 = _eb2.get("head-controller")
-        if _hc2 is not None:
-            if _mch2 is None:
-                _mch2 = _eb2.new("MCH-head-controller-parent")
-                _mch2.head = _hc2.head.copy()
-                _mch2.tail = _hc2.head.copy()
-                _mch2.tail.y += 0.05
-                if (_mch2.tail - _mch2.head).length < 0.01:
-                    _mch2.length = 0.05
-                _mch2.roll = 0
-                _mch2.parent = None
-                _mch2.use_deform = False
-            if _hc2.parent != _mch2:
-                _hc2.parent = _mch2
         _pl2 = _eb2.get("plate-settings")
         _hd2 = _eb2.get("head")
         if _pl2 is not None and _hd2 is not None and _pl2.parent != _hd2:
@@ -1584,58 +1452,9 @@ def rig_character(
 
 
 def _ensure_root_trio(rigifyr):
-    """Garantiza root/root.001/root.002 con cadena root.002->root.001->root (ZZZ).
-
-    Idempotente: crea el tier que falte (cura rigs parciales/stale) y fuerza
-    la jerarquia + props->root.002. Requiere EDIT mode activo en rigifyr.
-    """
-    if rigifyr is None:
-        return
-    eb = rigifyr.data.edit_bones
-    if "root" in eb and "root.001" not in eb and "root.002" not in eb:
-        r0 = eb["root"]
-        _h = r0.head.copy()
-        _t = r0.tail.copy()
-        _rl = r0.roll
-        r0.name = "root.002"
-        r002 = eb["root.002"]
-        e001 = eb.new("root.001")
-        e001.head = _h.copy()
-        e001.tail = _t.copy()
-        e001.roll = _rl
-        e001.parent = None
-        e000 = eb.new("root")
-        e000.head = _h.copy()
-        e000.tail = _t.copy()
-        e000.roll = _rl
-        e000.parent = None
-    for _n in ["root.002", "root.001", "root"]:
-        if _n not in eb:
-            _ref = eb.get("root.002") or eb.get("root.001") or eb.get("root")
-            _nb = eb.new(_n)
-            if _ref is not None:
-                _nb.head = _ref.head.copy()
-                _nb.tail = _ref.tail.copy()
-                _nb.roll = _ref.roll
-            else:
-                _nb.head = mathutils.Vector((0.0, 0.0, 0.0))
-                _nb.tail = mathutils.Vector((0.0, 0.0, 0.5))
-                _nb.roll = 0
-            _nb.parent = None
-    _r2 = eb.get("root.002")
-    _r1 = eb.get("root.001")
-    _r0b = eb.get("root")
-    if _r2 is not None and _r1 is not None and _r2.parent != _r1:
-        _r2.parent = _r1
-    if _r1 is not None and _r0b is not None and _r1.parent != _r0b:
-        _r1.parent = _r0b
-    if _r0b is not None and _r0b.parent is not None:
-        _r0b.parent = None
-    if _r2 is not None:
-        for _pn in ["prop.L", "prop.R"]:
-            _ep = eb.get(_pn)
-            if _ep is not None and _ep.parent != _r2:
-                _ep.parent = _r2
+    """Garantiza root/root.001/root.002 con cadena root.002->root.001->root (delegates to common_rig_passes)."""
+    from setup_wizard.rigging.common_rig_passes import ensure_root_trio_edit
+    ensure_root_trio_edit(rigifyr)
 
 
 def _strip_nte_torso_follow_ui(rigifyr, original_name, char_name):

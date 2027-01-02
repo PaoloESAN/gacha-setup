@@ -17,20 +17,68 @@ Use this skill whenever the user wants to create, adapt, or debug a **Blender 4.
 6. **No Expy-Kit required**: Gacha Setup uses native `DirectRigifyMetarigBuilder` — only Blender's built-in **Rigify** is required.
 7. **Always stamp rigs for custom games**: If you build your own rig (instead of `run_base_rig`), call `sw_api.character.stamp_game(rig, GAME_ID, char_name)` so **Character Settings**, **Rig Layers**, and **Select Character** recognize the character automatically.
 8. **Game Selector category**: Omit `category` on `GameDefinition` (recommended) so your game appears under **`Others`** automatically; only pass a custom `category="..."` if you explicitly want a dedicated column in the Game Selector.
-9. **Mandatory Isolated Mode**: Every custom `wizard_operator` must delegate to `sw_api.isolation.launch_job(...)` when `sw_api.isolation.should_launch_isolated()` is `True` (and run the actual setup inside the worker when `sw_api.isolation.is_in_worker()` is `True`):
+9. **Mandatory Isolated Mode (Always Default)**: Every custom `wizard_operator.execute()` **must** run through `sw_api.isolation.run_isolated_setup(...)` (preferred 1-call helper) so it **always** executes in Gacha Setup's isolated background worker by default, and runs your setup function directly once inside the worker:
    ```python
-   if sw_api.isolation.should_launch_isolated():
-       return sw_api.isolation.launch_job(
-           context,
-           game_id=GAME_ID,
-           character_directory=char_dir,
-           selected_model_file=filepath,
-           wizard_operator=self.bl_idname,
-           operator=self,
-           operator_kwargs={"filepath": filepath},
-           scene_props={"my_opt": context.scene.my_opt},
-       )
+   return sw_api.isolation.run_isolated_setup(
+       context,
+       game_id=GAME_ID,
+       character_directory=char_dir,
+       selected_model_file=filepath,
+       operator=self,
+       scene_props={"my_opt": context.scene.my_opt},
+       run_fn=lambda: run_my_character_setup(context, char_dir, filepath),
+   )
    ```
+   (`launch_job` automatically normalizes `self.bl_idname` such as `MY_GAME_OT_setup_wizard_ui` → `my_game.setup_wizard_ui`, forwards `directory`/`filepath`, shows progress/log UI, and caches the resulting `.blend`.)
+10. **Mandatory Gacha Setup Rig, Outliner & Face Panel Standard (`sw_api.rig.finalize_extension_rig`)**: Whenever your extension builds a custom rig (or finishes a character setup), **always** call `sw_api.rig.finalize_extension_rig(...)` at the end so your game matches every built-in game's polish out of the box:
+    - **Unified bone shapes & sticks**: applies Gacha Setup's active `WidgetPack` (`RootShape.blend`) + `RigConfig`, and sets `display_type = 'STICK'` + `show_in_front = True`.
+    - **Standard bone collections**: places unclassified/internal deform bones into **`Others`** (hidden alongside `DEF`/`MCH`/`ORG`/`Props`).
+    - **`Light Direction` bone**: wires the shader's `Light Direction` empty directly into a `Light Direction` pose bone on the armature.
+    - **Generic 3D Shape Keys Face Panel**: automatically generates the standard HSR/NTE/AKE/SP 3D shape-key face panel whenever any mesh on the character has shape keys (`add_shapekey_panel=True`).
+    - **Spotless Outliner**: leaves **only** the main `<CharacterName>` collection containing `<CharacterName>Rig` (with all meshes parented under it) and a single hidden/excluded `WGTS_<CharacterName>` subcollection holding all widgets, lighting empties, and helper objects (zero stray subcollections).
+    ```python
+    sw_api.rig.finalize_extension_rig(
+        context,
+        final_rig,
+        character_name=char_name,
+        game_id=GAME_ID,
+        meshes=all_meshes,
+        helper_collections=temp_helper_cols,
+        light_direction_game_type="ZENLESS_ZONE_ZERO",  # or your shader's base game
+        add_shapekey_panel=True,
+        apply_widget_pack=True,
+        stick_display=True,
+        widget_scale=height_scale,  # optional: e.g. <1.0 for chibi rigs
+    )
+    ```
+11. **Built-in Universal Base Toon Shader & Outlines (`gacha_base_toon`)**: If your new game doesn't have a custom shader `.blend`, you do **not** need to build one from scratch! Use Gacha Setup's built-in **Light-Direction-only** toon suite (`sw_api.materials.BASE_TOON_SHADER_ID = "gacha_base_toon"`), which ships 7 specialized templates (`GBT - Body`, `GBT - Skin`, `GBT - Face` with auto-SDF or body-matched shading, `GBT - Hair` with subtle angel-ring highlight, `GBT - Eyes`, `GBT - Metal`, `GBT - Glass`), zero `ShaderToRGB`, automatic `GBT - Light Vectors` GN + rig `Light Direction` bone at `(0,0,0)`, **optional Geometry Nodes inverted-hull outlines (`GBT - Outline`, EEVEE & Cycles safe, tinted per material, camera-distance scalable)**, and automatic `Character Settings -> Gacha Base Toon` controls:
+    ```python
+    sw_api.materials.apply_base_toon(
+        context,
+        armature,
+        game_id=GAME_ID,
+        textures_dir=char_dir,
+        material_jsons=json_index,                 # optional: auto-tunes Skin/Metal/Glass/Emission/AlphaClip
+        texture_map_by_material=per_mat_tex_paths, # optional: {"mat_name": {"diffuse": p, "normal": p, "mask": p}}
+        add_outlines=True,                         # optional: adds GBT - Outline GN + live Character Settings controls
+        outline_thickness=0.0022,
+        outline_color_mode="auto",                 # "auto" (base texture on cloth/hair + JSON color on face), "texture", or "custom"
+        outline_colors={"face": (0.25, 0.06, 0.06, 1.0)},  # optional per-material or per-role linear RGBA overrides
+    )
+    # Or attach outlines separately on any character / custom shader:
+    sw_api.materials.apply_base_toon_outlines(
+        context,
+        armature,
+        thickness=0.0022,
+        face_thickness_scale=0.60,
+        hair_thickness_scale=0.80,
+        use_distance_scale=True,
+        use_vertex_color=True,                     # reads Col.A to auto-thin/hide mouth corners, eyes & fine tips
+        outline_color_mode="auto",
+        materials_dir=char_dir,                    # auto-reads _OutlineColor from Unity/GI/HSR/UE JSONs
+        outline_colors=None,
+    )
+    ```
 
 ## UI & UX Philosophy (Where Every Control Belongs)
 
@@ -113,6 +161,11 @@ scope.register_game(
         wizard_operator="my_game.setup",    # Optional: operator called by "Setup Character" button
         model_formats=("fbx", "uemodel"),
         default_shader_id="my_game_toon",
+        manual_steps=(                      # Optional: replaces generic Manual -> Basic Steps & hides Advanced Steps
+            sw_api.ManualStepSpec("my_game.import_model", "Import Model", "IMPORT"),
+            sw_api.ManualStepSpec("my_game.setup_rig", "Build Rig", "OUTLINER_OB_ARMATURE"),
+        ),
+        show_manual_setup=True,             # Set False to hide the Manual panel completely for this game
         icon="STAR",                        # Optional: Blender built-in icon
         icon_path=str(ROOT / "assets/icon.png"),   # Optional: custom PNG in Game Selector
         change_logo=str(ROOT / "assets/logo.png"), # Optional: replaces top-left Gacha Setup logo
@@ -128,6 +181,7 @@ scope.register_game(
 )
 ```
 - If `wizard_operator` is omitted, you can draw your own complete setup UI (library browser, variant selector, import buttons) right under the Game Selector using `UISlotSpec(placement="below_game_selector")`.
+- **Custom (non-Rigify) rigs**: If your game creates its own rig with Blender 4+ bone collections, stamping the rig with `sw_api.character.stamp_game(rig, GAME_ID, char_name)` automatically renders all non-empty bone collections with visibility + solo (`★`) toggles inside the **Rig Layers** tab of Character Settings (internal/debug collections like `99 Internal`, `MCH`, `ORG`, `DEF` are grouped separately at the bottom).
 
 ### 2. Custom UI Slots (`UISlotSpec`)
 Three exact placements (`sw_api.VALID_UI_SLOT_PLACEMENTS`):
@@ -192,9 +246,12 @@ scope.register_shader(
         required_slots=("diffuse", "normal"),
         optional_slots=("lightmap", "shadow_ramp", "emissive"),
         slot_to_node={"diffuse": "SW_Diffuse", "normal": "SW_Normal"},
+        # Optional: skip built-in shader steps cleanly instead of post-cleanup in on_apply_shader
+        skip_pipeline_steps=("builtin_materials", "outlines", "head_driver", "lighting_panel", "compositor"),
     )
 )
 ```
+- **Skipping built-in game shader steps (`skip_pipeline_steps`)**: Portable aliases (`sw_api.PIPELINE_STEP_SKIP_ALIASES`): `"builtin_materials"`, `"outlines"`, `"head_driver"`, `"lighting_panel"` (skips 3D Lighting Panel attachment during rigging), `"face_rig"` (skips built-in face rig generation), `"compositor"`, `"color_management"`, `"ssr"` (or any exact `config_ui.json` step name). Non-builtin shaders automatically skip the game's built-in compositor unless `metadata={"use_game_compositor": True}` is set.
 - **Locked Shader Default Overrides**:
 ```python
 scope.register_shader_default_override(
@@ -306,22 +363,53 @@ Motion helpers: `sw_api.motion.parse_vpd_file(path)`, `map_mmd_bones(rig, names)
 ### 10. Character-Scoped Helpers (`api.character`)
 - `resolve_active_armature(context)`
 - `get_meshes(armature)`
-- `get_materials(context, armature)`
+- `get_materials(armature)` or `get_materials(context, armature)`
 - `detect_game(armature)`
 - `resolve_name(armature, fallback=None)`
 - `stamp_game(armature, game_id, char_name=None)`
-- `ensure_node_trees_isolated(armature, materials)`
+- `ensure_node_trees_isolated(armature, materials=None)` (auto-resolves materials when omitted)
 - `apply_physics(context, rig)` / `remove_physics(context, rig)`
 
-### 11. Optional Extension Auto-Updater (`ExtensionUpdateSource`)
+### 11. Universal Multishaders & Filtered Settings Sections
+Register a single shader for **all games** (built-in and future extension games) with `game_id="*"` (or a subset via `game_ids=(...)`), plus an optional `on_apply_shader(armature, meshes, materials, game_id, context)` adapter hook:
+```python
+scope.register_shader(
+    sw_api.ShaderDefinition(
+        id="my_universal_toon",
+        game_id="*",  # appears in every game + Global Settings → Universal Multishader
+        display_name="My Universal Toon",
+        blend_path=str(Path(__file__).parent / "shaders" / "universal.blend"),
+        role_templates={"body": "U_Body", "hair": "U_Hair", "face": "U_Face"},
+        on_apply_shader=adapt_channels_for_game,
+    )
+)
+scope.register_settings_section(
+    sw_api.SettingsSectionSpec(
+        id="my_universal_toon_ui",
+        game_id="*",
+        title="Universal Toon",
+        shader_ids=("my_universal_toon",),  # shown only on rigs using this shader
+        draw_callback=draw_toon_settings,
+    )
+)
+```
+
+### 12. Readiness, Capabilities, Events & Universal Rig Controls
+- **Readiness & version**: `sw_api.version`, `sw_api.is_ready()`, `sw_api.when_ready(register_fn, extension_id=EXT_ID)` (runs immediately if ready, or queues until `setup_wizard.register()` completes), `sw_api.supports("multishader" | "events" | "rig.universal_controls" | ...)`.
+- **Lifecycle events**: `scope.on(event_name, callback)` / `scope.off(...)` / `sw_api.emit(...)` — events: `"api_ready"`, `"character_setup_finished"`, `"rig_generated"`, `"materials_applied"`, `"character_selected"`, `"animation_imported"`. Listeners registered through `scope.on()` are automatically cleaned up on `scope.unregister_all()`.
+- **Universal bone controls**: `sw_api.rig.get_control(rig, "hand.L" | "head" | "hips" | "torso" | ...)` and `sw_api.rig.get_controls(rig, group="fingers" | "fingers.L" | "fingers.R" | "arms" | "legs" | "ik" | "fk" | "torso" | "face" | "all")`.
+- **Validator**: `sw_api.validate_extension(EXT_ID)` inspects all 16 `RegistryHub` registries (including rule-only / resolver-only / Lights+-only extensions).
+
+### 13. Per-Extension Updates (`ExtensionUpdateSource`)
+Registering an `ExtensionUpdateSource` adds a dedicated **Check for Updates** (and **Update** / **Open**) button directly on that extension's card in **Global Settings → Extensions**:
 ```python
 scope.register_extension_updater(
     sw_api.ExtensionUpdateSource(
         extension_id=EXT_ID,
-        display_name="My Extension",
+        name="My Extension",
         current_version="1.0.0",
         update_url="https://api.github.com/repos/user/repo/releases/latest",
-        channel="github_release",
+        update_channel="github_release",
         homepage_url="https://github.com/user/repo",
     )
 )
