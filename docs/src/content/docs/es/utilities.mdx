@@ -75,21 +75,18 @@ Para quienes necesitan configurarlo manualmente o desean comprender paso a paso 
 
 :::caution
 La sombra solo se puede ver al renderizar: no aparece en el viewport.
-
-**Hair Shadows no se puede usar al mismo tiempo que See Eye Through.**
 :::
 
 Añade sombras del cabello sobre el rostro del personaje en Blender 5.2 o posterior.
 
 1. En **Modo Objeto**, selecciona una malla del personaje o su armadura. El personaje necesita materiales llamados Face y Hair o Bangs para identificar el rostro y el cabello.
 2. En **Gacha Setup → Utilities**, pulsa **Hair Shadows**.
-3. Abre el **Compositor** y selecciona el grupo **Hair Shadows** del personaje. Ajusta **Offset X** y **Offset Y** para colocar la sombra, **Shadow Tint** para su color y **Strength** para su intensidad.
+3. **Renderiza** la escena para que el efecto aparezca en el **Compositor**.
+4. Abre el **Compositor** y selecciona el grupo **Hair Shadows** del personaje. Ajusta **Offset X** y **Offset Y** para colocar la sombra, **Shadow Tint** para su color y **Strength** para su intensidad.
 
 <video loop muted playsinline controls preload="none" style="width: 100%; border-radius: var(--sl-border-radius-md, 8px); margin: 1rem 0;">
   <source src={hairShadowVideo} type="video/mp4" />
 </video>
-
-La herramienta activa el compositor del visor automáticamente. Comprueba el resultado en un render. Si ejecutas la herramienta otra vez sobre el mismo personaje, se actualiza su efecto existente.
 
 ---
 
