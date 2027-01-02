@@ -51,7 +51,7 @@ def _find_sp_armature(context):
     for a in reversed(arms):
         for o in context.scene.objects:
             if o.type == "MESH" and (o.parent == a or any(m.type == "ARMATURE" and m.object == a for m in o.modifiers)):
-                if any(s.material and s.material.name.startswith("SP - ") for s in o.material_slots):
+                if any(s.material and (s.material.name.startswith("SP - ") or s.material.get("_sp_control")) for s in o.material_slots):
                     return a
     return arms[-1] if arms else None
 
@@ -65,7 +65,7 @@ def _get_sp_meshes(context, arm=None):
             linked = (o.parent == arm) or any(m.type == "ARMATURE" and m.object == arm for m in o.modifiers)
             if not linked:
                 continue
-        if any(s.material and s.material.name.startswith("SP - ") for s in o.material_slots):
+        if any(s.material and (s.material.name.startswith("SP - ") or s.material.get("_sp_control")) for s in o.material_slots):
             meshes.append(o)
     return meshes
 
