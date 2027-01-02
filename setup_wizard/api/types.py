@@ -131,6 +131,7 @@ PIPELINE_STEP_SKIP_ALIASES: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "lighting_panel": (
         "move_lighting_panel_to_char_collection",
     ),
+    "face_rig": (),
     "color_management": (
         "set_color_management_to_standard",
     ),
@@ -203,6 +204,19 @@ class ShaderDefinition:
         if any(s in self.skip_pipeline_steps for s in comp_steps):
             return True
         return not self.builtin
+
+    @property
+    def skips_lighting_panel(self) -> bool:
+        """True when the 3D Lighting Panel should not be attached during rigging."""
+        return (
+            "lighting_panel" in self.skip_pipeline_steps
+            or "move_lighting_panel_to_char_collection" in self.skip_pipeline_steps
+        )
+
+    @property
+    def skips_face_rig(self) -> bool:
+        """True when the game's built-in face rig should be skipped during rigging."""
+        return "face_rig" in self.skip_pipeline_steps
 
     def should_skip_step(self, step_name: str) -> bool:
         """Return True if ``step_name`` (from config_ui.json) should be skipped for this shader."""

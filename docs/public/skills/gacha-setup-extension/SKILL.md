@@ -247,11 +247,11 @@ scope.register_shader(
         optional_slots=("lightmap", "shadow_ramp", "emissive"),
         slot_to_node={"diffuse": "SW_Diffuse", "normal": "SW_Normal"},
         # Optional: skip built-in shader steps cleanly instead of post-cleanup in on_apply_shader
-        skip_pipeline_steps=("builtin_materials", "outlines", "head_driver", "compositor"),
+        skip_pipeline_steps=("builtin_materials", "outlines", "head_driver", "lighting_panel", "compositor"),
     )
 )
 ```
-- **Skipping built-in game shader steps (`skip_pipeline_steps`)**: Portable aliases (`sw_api.PIPELINE_STEP_SKIP_ALIASES`): `"builtin_materials"`, `"outlines"`, `"head_driver"`, `"compositor"`, `"lighting_panel"`, `"color_management"`, `"ssr"` (or any exact `config_ui.json` step name). Non-builtin shaders automatically skip the game's built-in compositor unless `metadata={"use_game_compositor": True}` is set.
+- **Skipping built-in game shader steps (`skip_pipeline_steps`)**: Portable aliases (`sw_api.PIPELINE_STEP_SKIP_ALIASES`): `"builtin_materials"`, `"outlines"`, `"head_driver"`, `"lighting_panel"` (skips 3D Lighting Panel attachment during rigging), `"face_rig"` (skips built-in face rig generation), `"compositor"`, `"color_management"`, `"ssr"` (or any exact `config_ui.json` step name). Non-builtin shaders automatically skip the game's built-in compositor unless `metadata={"use_game_compositor": True}` is set.
 - **Locked Shader Default Overrides**:
 ```python
 scope.register_shader_default_override(

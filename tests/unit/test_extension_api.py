@@ -760,18 +760,31 @@ def test_shader_definition_skip_pipeline_steps():
         id="nte_mmd_v1",
         game_id="NEVERNESS_TO_EVERNESS",
         display_name="NTE MMD Shader",
-        skip_pipeline_steps=("builtin_materials", "outlines", "head_driver", "compositor"),
+        skip_pipeline_steps=("builtin_materials", "outlines", "head_driver", "lighting_panel", "compositor"),
     )
     assert mmd.skips_compositor is True
+    assert mmd.skips_lighting_panel is True
+    assert mmd.skips_face_rig is False
     assert mmd.should_skip_step("import_materials") is True
     assert mmd.should_skip_step("replace_default_materials") is True
     assert mmd.should_skip_step("nte_setup_outlines") is True
     assert mmd.should_skip_step("setup_head_driver") is True
     assert mmd.should_skip_step("nte_setup_compositor_nodes") is True
+    assert mmd.should_skip_step("move_lighting_panel_to_char_collection") is True
     # Model import, textures, and rigging are never skipped
     assert mmd.should_skip_step("import_character_model") is False
     assert mmd.should_skip_step("import_character_textures") is False
     assert mmd.should_skip_step("rig_character") is False
+
+    # Opt-in face_rig skip
+    no_face = sw_api.ShaderDefinition(
+        id="no_face_shader",
+        game_id="NEVERNESS_TO_EVERNESS",
+        display_name="No Face",
+        skip_pipeline_steps=("face_rig",),
+    )
+    assert no_face.skips_face_rig is True
+    assert no_face.skips_lighting_panel is False
 
     # Non-builtin extension shader skips game compositor by default unless opted in
     ext_default = sw_api.ShaderDefinition(

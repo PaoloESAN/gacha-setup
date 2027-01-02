@@ -326,14 +326,20 @@ def invoke_next_step_ui(
     operator_to_execute = ComponentFunctionFactory.create_component_function(component_name)
     print(f"[DEBUG] Executing operator: {operator_to_execute}")
 
-    result = operator_to_execute(
-        'EXEC_DEFAULT',
+    op_kwargs = dict(
         next_step_idx=current_step_index + 1,
         invoker_type='invoke_next_step_ui',
         high_level_step_name=high_level_step_name,
         game_type=game_type,
         file_directory=file_directory or '',
     )
+    if component_name == 'rig_character' and active_ext_shader is not None:
+        if active_ext_shader.skips_lighting_panel:
+            op_kwargs['skip_lighting_panel'] = True
+        if active_ext_shader.skips_face_rig:
+            op_kwargs['skip_face_rig'] = True
+
+    result = operator_to_execute('EXEC_DEFAULT', **op_kwargs)
 
 
 _ACTIVE_CHARACTER_DIRECTORY = ""

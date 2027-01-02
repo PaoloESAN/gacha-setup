@@ -261,7 +261,7 @@ class GenshinImpactCharacterRigger(CharacterRigger):
 
         # Lighting Panel is an Armature, so it's important this goes after the armature variable initialization above
         # Genshin Shader >= v3.4
-        if character_rigger_props.set_up_lighting_panel:
+        if character_rigger_props.set_up_lighting_panel and not getattr(self.blender_operator, "skip_lighting_panel", False):
             for modifier in light_vectors_modifiers:
                 LightingPanel(self.lighting_panel_file_names.LIGHTING_PANEL_FILEPATH).set_up_lighting_panel(modifier)
 
@@ -404,7 +404,7 @@ class GenshinImpactCharacterRigger(CharacterRigger):
 
         # Sync gi_lighting_control_type and gi_light_mode tags with armature and scene
         if target_rig:
-            if character_rigger_props.set_up_lighting_panel:
+            if character_rigger_props.set_up_lighting_panel and not getattr(self.blender_operator, "skip_lighting_panel", False):
                 target_rig["gi_lighting_control_type"] = "PANEL"
                 target_rig["gi_light_mode"] = "0"
                 self.context.scene.gi_lighting_control_type = "PANEL"
@@ -1466,7 +1466,7 @@ class ZenlessZoneZeroCharacterRigger(CharacterRigger):
             # Bangboo builds its own body and facial rig and replaces the source
             # armature, so the regular ZZZ post-processing must not run afterward.
             rig, slots = bangboo_rig(src=armature)
-            if self.context.scene.character_rigger_props.set_up_lighting_panel:
+            if self.context.scene.character_rigger_props.set_up_lighting_panel and not getattr(self.blender_operator, "skip_lighting_panel", False):
                 _merge_bangboo_lighting_panel(self.context, rig)
             organize_bangboo_collections(rig, self.context)
             print('Bangboo rig built:', rig.name, '| face slots:', ', '.join(slots))
@@ -1475,7 +1475,10 @@ class ZenlessZoneZeroCharacterRigger(CharacterRigger):
         character_rigger_props: CharacterRiggerPropertyGroup = self.context.scene.character_rigger_props
         meshes_joined = not (bpy.data.objects.get('Body') and bpy.data.objects.get('Face'))
 
-        use_lighting_panel = character_rigger_props.set_up_lighting_panel
+        use_lighting_panel = (
+            character_rigger_props.set_up_lighting_panel
+            and not getattr(self.blender_operator, "skip_lighting_panel", False)
+        )
 
         try:
             bpy.ops.object.mode_set(mode='OBJECT')

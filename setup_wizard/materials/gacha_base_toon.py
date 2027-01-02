@@ -513,13 +513,32 @@ def apply_gacha_base_toon_adapter(
                 scalars = mjson.get("scalars") or {}
                 if "_EmissionIntensity" in floats and has_em:
                     core.inputs["Emission Strength"].default_value = float(floats["_EmissionIntensity"])
-                if "_BaseMapClipON" in floats and float(floats["_BaseMapClipON"] or 0.0) >= 0.5:
+                keywords_upper = {str(k).upper() for k in (mjson.get("keywords") or ())}
+                wants_clip = (
+                    ("_BaseMapClipON" in floats and float(floats["_BaseMapClipON"] or 0.0) >= 0.5)
+                    or "ENABLE_ALPHA_TEST" in keywords_upper
+                    or "_ALPHATEST_ON" in keywords_upper
+                )
+                if wants_clip:
                     if "Use Alpha Clip" in core.inputs:
                         core.inputs["Use Alpha Clip"].default_value = 1.0
                     if hasattr(mat, "blend_method"):
-                        mat.blend_method = "CLIP"
-                if "_BaseMapClipAlpha" in floats:
+                        try:
+                            mat.blend_method = "CLIP"
+                        except Exception:
+                            pass
+                    if hasattr(mat, "surface_render_method"):
+                        try:
+                            mat.surface_render_method = "DITHERED"
+                        except Exception:
+                            pass
+                if "_BaseMapClipAlpha" in floats and "Alpha Clip" in core.inputs:
                     core.inputs["Alpha Clip"].default_value = float(floats["_BaseMapClipAlpha"])
+                if "_CullMode" in floats and float(floats["_CullMode"]) == 0.0:
+                    try:
+                        mat.use_backface_culling = False
+                    except Exception:
+                        pass
                 if "Roughness" in scalars and lm_unpack is not None and not has_lm:
                     lm_unpack.inputs["Default Roughness"].default_value = float(scalars["Roughness"])
 
