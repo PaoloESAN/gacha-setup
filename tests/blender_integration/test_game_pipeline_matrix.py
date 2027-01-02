@@ -294,7 +294,7 @@ for pole_name, exp_rgb in (
     pb = rig.pose.bones.get(pole_name)
     if pb is not None:
         cs = pb.custom_shape
-        assert cs is not None and len(cs.data.vertices) == 6 and len(cs.data.edges) == 8, f"{pole_name}: bad pole arrow {cs}"
+        assert cs is not None and len(cs.data.vertices) == 48 and len(cs.data.edges) == 48, f"{pole_name}: bad Rigify sphere pole widget {cs}"
         _rgb_close(pb, exp_rgb)
     vis = rig.pose.bones.get("VIS-" + pole_name)
     if vis is not None:

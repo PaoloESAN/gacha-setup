@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from setup_wizard.api.registries import get_registry_hub
-from setup_wizard.ui.settings_engine.bindings import draw_registered_extension_sections
+from setup_wizard.ui.settings_engine.bindings import (
+    draw_registered_extension_sections,
+    has_visible_extension_sections,
+)
 
 try:
     import bpy
@@ -42,7 +45,7 @@ if bpy is not None:
                     return True
                 if getattr(arm, "gacha_settings_tab", "CHARACTER") != "CHARACTER":
                     return False
-                return bool(hub.settings_sections_for_game(game_id))
+                return has_visible_extension_sections(context, arm, game_id, hub=hub)
             except Exception:
                 return False
 

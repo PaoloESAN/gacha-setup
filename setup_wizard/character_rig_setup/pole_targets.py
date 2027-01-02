@@ -1,4 +1,5 @@
-"""Shared arrow poles and joint-following visualizers for every game."""
+"""Shared Rigify-base sphere poles and joint-following visualizers for every game."""
+import math
 import bpy
 from mathutils import Vector
 
@@ -33,8 +34,8 @@ def _widget_collection(rig):
     return get_or_create_char_wgts(owner, name)
 
 
-def create_pole_arrow_widget(name, radius=.70125, length=.935, collection=None):
-    """Create a 4-sided wireframe pyramid arrowhead widget matching Miyabi IK pole widget."""
+def create_pole_sphere_widget(name, radius=0.5, segments=16, collection=None):
+    """Create Rigify's default 3-orthogonal-circle wireframe sphere widget (radius=0.5)."""
     obj = bpy.data.objects.get(name)
     mesh = bpy.data.meshes.get(name)
     if not mesh:
@@ -42,18 +43,22 @@ def create_pole_arrow_widget(name, radius=.70125, length=.935, collection=None):
     else:
         mesh.clear_geometry()
 
-    verts = [
-        (0.0, length, 0.0),       # 0: reference vert (matching Miyabi)
-        (0.0, 0.0, -radius),      # 1: base -Z
-        (radius, 0.0, 0.0),       # 2: base +X
-        (0.0, 0.0, radius),       # 3: base +Z
-        (-radius, 0.0, 0.0),      # 4: base -X
-        (0.0, -length, 0.0),      # 5: apex tip (pointing outward away from joint)
-    ]
-    edges = [
-        (1, 2), (2, 3), (3, 4), (1, 4),  # base diamond
-        (1, 5), (2, 5), (3, 5), (4, 5),  # pyramid sides to apex
-    ]
+    verts = []
+    edges = []
+    for plane in ("XY", "YZ", "XZ"):
+        base = len(verts)
+        for i in range(segments):
+            ang = 2.0 * math.pi * i / segments
+            c = math.cos(ang) * radius
+            s = math.sin(ang) * radius
+            if plane == "XY":
+                verts.append((c, s, 0.0))
+            elif plane == "YZ":
+                verts.append((0.0, c, s))
+            else:
+                verts.append((c, 0.0, s))
+            edges.append((base + i, base + ((i + 1) % segments)))
+
     mesh.from_pydata(verts, edges, [])
     mesh.update()
 
@@ -70,6 +75,11 @@ def create_pole_arrow_widget(name, radius=.70125, length=.935, collection=None):
             # Reused WGTS can be excluded from the current view layer.
             pass
     return obj
+
+
+def create_pole_arrow_widget(name, radius=0.5, length=None, collection=None):
+    """Backwards-compatible alias that builds Rigify's base sphere pole widget."""
+    return create_pole_sphere_widget(name, radius=0.5, collection=collection)
 
 
 def create_pole_line_widget(name, collection=None):
@@ -173,7 +183,7 @@ def setup_pole_targets(rig, use_arm_ik_poles=None, use_leg_ik_poles=None):
             # Per-rig objects avoid borrowing widgets from another character.
             prefix = 'WGT-' + rig.name + '-' + limb
             widgets[limb] = (
-                create_pole_arrow_widget(prefix + '-Pole', collection=collection),
+                create_pole_sphere_widget(prefix + '-Pole', radius=0.5, collection=collection),
                 create_pole_line_widget(prefix + '-Line', collection),
             )
             for widget in widgets[limb]:
@@ -183,11 +193,6 @@ def setup_pole_targets(rig, use_arm_ik_poles=None, use_leg_ik_poles=None):
                     if previous != collection:
                         previous.objects.unlink(widget)
 
-        # Match elbow size even when the leg pole bone itself is longer.
-        reference = next((rig.data.bones.get(f'upper_arm_ik_target.{side}')
-                          for side in ('L', 'R')
-                          if rig.data.bones.get(f'upper_arm_ik_target.{side}')), None)
-        arrow_size = reference.length if reference else rig.data.bones[configs[0][0]].length
         for pole, vis, joint, parent, limb, enabled in configs:
             pb_pole, pb_vis = rig.pose.bones[pole], rig.pose.bones[vis]
             pb_parent = rig.pose.bones.get(parent)
@@ -253,10 +258,9 @@ def setup_pole_targets(rig, use_arm_ik_poles=None, use_leg_ik_poles=None):
                 variable.targets[0].data_path = pb_parent.path_from_id() + '["pole_vector"]'
                 driver.expression += ' or not pole'
             pb_pole.custom_shape = widgets[limb][0]
-            pb_pole.custom_shape_transform = pb_vis
-            pb_pole.use_custom_shape_bone_size = False
-            pb_pole.custom_shape_scale_xyz = (
-                -arrow_size if pole.endswith('.R') else arrow_size, arrow_size, arrow_size)
+            pb_pole.custom_shape_transform = None
+            pb_pole.use_custom_shape_bone_size = True
+            pb_pole.custom_shape_scale_xyz = (1.0, 1.0, 1.0)
             pb_pole.custom_shape_translation = (0, 0, 0)
             pb_pole.custom_shape_rotation_euler = (0, 0, 0)
         rig.update_tag()

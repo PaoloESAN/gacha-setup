@@ -83,6 +83,11 @@ Aquí puedes encontrar los lugares donde descargar modelos de personajes, textur
   - [Assets de Personajes](https://hjtstudio.com/ef) de **[jideeh](https://ko-fi.com/jideeh)**, **hiragara**, **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)**
   - [Assets de Personajes](https://drive.google.com/drive/folders/1HhYu3KYx01vCzc_O6Kd4TacP-XCQSLx7?usp=drive_link) de **hiragara**
 
+### Silver Palace
+
+- **Personajes:**
+  - [Assets de Personajes](https://hjtstudio.com/sp) de **[jideeh](https://ko-fi.com/jideeh)**, **hiragara**, **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)**
+
 ### Miliastra Wonderland
 
-- [MW Customizer](https://rehoyotoon.pages.dev/miliastra/customizer/) de **[HoyoToon](https://discord.com/invite/hoyotoon)**
+- [Wardrobe · HJT Studio](https://hjtstudio.com/Wardrobe/#gi) de **[jideeh](https://ko-fi.com/jideeh)**, **hiragara**, **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)**

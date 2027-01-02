@@ -264,6 +264,37 @@ def read_armature_prop_compat(
     return default
 
 
+def has_visible_extension_sections(
+    context: Any,
+    arm: Any,
+    game_id: str,
+    *,
+    hub: Optional[RegistryHub] = None,
+) -> bool:
+    """Return True only if at least one extension SettingsSectionSpec will actually draw for ``arm``."""
+    target_hub = hub or get_registry_hub()
+    sections = target_hub.settings_sections_for_game(game_id)
+    if not sections:
+        return False
+    active_shader_id = str(read_armature_prop_compat(arm, "gacha_active_shader_id", default="") or "")
+    for sec in sections:
+        if getattr(sec, "shader_ids", ()) and active_shader_id not in sec.shader_ids:
+            continue
+        sec_cat_id, _, _ = resolve_section_category(sec)
+        if not is_settings_category_visible(sec_cat_id):
+            continue
+        poll_fn = getattr(sec, "poll", None)
+        if callable(poll_fn):
+            try:
+                if not poll_fn(context, arm):
+                    continue
+            except Exception:
+                continue
+        if callable(getattr(sec, "draw_callback", None)) or getattr(sec, "controls", ()):
+            return True
+    return False
+
+
 def draw_registered_extension_sections(
     layout: Any,
     context: Any,

@@ -95,9 +95,8 @@ try:
     ]
     assert "CHARACTER_SETTINGS" in tab_ids, f"Missing CHARACTER_SETTINGS tab in {tab_ids}"
 
-    # Verify check_extension_updates exists on AddonPreferences
-    from setup_wizard.preferences import CharacterSetupWizardAddonPreferences
-    assert "check_extension_updates" in CharacterSetupWizardAddonPreferences.__annotations__
+    # Verify per-extension update operator is registered (global check_extension_updates was retired)
+    assert hasattr(bpy.ops.gacha, "check_extension_update")
 
     # Verify toggle_settings_category operator is registered
     assert hasattr(bpy.ops.gacha, "toggle_settings_category")

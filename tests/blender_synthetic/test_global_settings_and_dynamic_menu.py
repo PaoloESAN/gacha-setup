@@ -105,6 +105,7 @@ class FakeSelf:
         self.active_tab = tab
         self.enable_auto_shoulders = True
         self.enable_hair_clothes_physics = False
+        self.extra_game_shaders = ()
 for tab in ("GENERAL", "SHADERS", "RIG", "RIG_LAYERS", "EXTENSIONS"):
     GACHA_OT_OpenGlobalSettings.draw(FakeSelf(tab), bpy.context)
 assert "coll_torso_ik" in toggle_calls and "coll_props" in toggle_calls and "coll_lighting" in toggle_calls

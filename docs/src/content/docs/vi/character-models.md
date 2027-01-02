@@ -83,6 +83,11 @@ Tại đây bạn có thể tìm thấy những nơi để tải xuống mô hì
   - [Tài nguyên nhân vật](https://hjtstudio.com/ef) bởi **[jideeh](https://ko-fi.com/jideeh)**, **hiragara**, **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)**
   - [Tài nguyên nhân vật](https://drive.google.com/drive/folders/1HhYu3KYx01vCzc_O6Kd4TacP-XCQSLx7?usp=drive_link) bởi **hiragara**
 
+### Silver Palace
+
+- **Nhân vật:**
+  - [Tài nguyên nhân vật](https://hjtstudio.com/sp) bởi **[jideeh](https://ko-fi.com/jideeh)**, **hiragara**, **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)**
+
 ### Miliastra Wonderland
 
-- [MW Customizer](https://rehoyotoon.pages.dev/miliastra/customizer/) bởi **[HoyoToon](https://discord.com/invite/hoyotoon)**
+- [Wardrobe · HJT Studio](https://hjtstudio.com/Wardrobe/#gi) bởi **[jideeh](https://ko-fi.com/jideeh)**, **hiragara**, **[Gladius Tyrfing](https://www.patreon.com/cw/GladiusTyrfing)**
